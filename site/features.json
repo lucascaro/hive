@@ -293,5 +293,11 @@
     "blurb": "Claude and Pi pin the answers worth keeping, and they collect, titled and newest first, in a Pinned section of the inspector that you can copy from, unpin, or collapse.",
     "status": "shipped",
     "since": "Unreleased"
+  },
+  {
+    "title": "Run multi-agent workflows",
+    "blurb": "Open Workflows (⇧⌘R), trust a project's workflow files, start a run from a typed form, watch it on its graph and answer its questions as they come up.",
+    "status": "shipped",
+    "since": "Unreleased"
   }
 ]
