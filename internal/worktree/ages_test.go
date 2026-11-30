@@ -355,3 +355,31 @@ func TestListBranchesCommitTime(t *testing.T) {
 		t.Fatalf("fallback path: %+v", b)
 	}
 }
+
+// A warning git prints on stderr during a successful status is not a
+// dirty path: only stdout carries the answer. A failing status still
+// reports git's own stderr in the error.
+func TestUncommittedStatusReadsStdoutOnly(t *testing.T) {
+	skipNoGit(t)
+	repo := initRepo(t)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho 'warning: noisy but successful' >&2\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	dirty, last, err := UncommittedStatus(repo)
+	if err != nil || dirty || !last.IsZero() {
+		t.Fatalf("clean worktree with stderr warning: got (%v, %v, %v), want (false, zero, nil)", dirty, last, err)
+	}
+
+	notRepo := t.TempDir()
+	if _, _, err := UncommittedStatus(notRepo); err == nil || !strings.Contains(err.Error(), "not a git repository") {
+		t.Fatalf("failing status: err = %v, want git's stderr in it", err)
+	}
+}
