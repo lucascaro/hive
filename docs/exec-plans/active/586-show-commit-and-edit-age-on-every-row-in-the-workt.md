@@ -189,3 +189,13 @@ None.
 - **2026-11-30 iter 1** — verdict: COMMENT; mergeable: MERGEABLE; findings_hash: cd998cd1896422b04f498e9851f1a5ac0b1b5d6ae1a5c0ef1070bc9a7b3a7996; threads_open: 0; action: escalated:risky-fix-needs-human-decision; head_sha: 9c1b395.
 - **2026-11-30 iter 1 (resumed run)** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: 4e4cd9f.
 - **2026-11-30 iter 2 (inline)** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: (this commit). Reviewed only the follow-up commit, which applies iter-1 MINOR #1: `UncommittedStatus` pins `LC_ALL=C`/`LANG=C` like the package's other git calls, and the stdout-only test passes under `LC_ALL=de_DE.UTF-8`. MINOR #2 (exact time only in a hover title) was left as is, because making every age span focusable would add tab stops to every row. Inline review, not isolated.
+
+## Gate verdict
+
+- **2026-11-30** — verdict: PASS; phase: —; checks: 13 passed / 0 failed / 0 followups; followups: none; one-line: all 7 success criteria and all 6 non-goals hold; docs and changeset are accurate; no decision records apply; CI is green on 59bc928.
+  - 2026-11-30 dimensions:
+    - acceptance — PASS — criteria 1–5 and 7 are proven by tests (`TestListWorktrees_Ages` against git's `%ct`, dom/unit/e2e). The independent validator first marked criterion 6 NEEDS_FOLLOWUP for thin timing evidence. It was closed in-gate with a main-vs-branch `ListWorktrees` benchmark on the real hive repo (11 worktrees, gh stubbed, 2 interleaved rounds × 9 runs): main medians were 617/561 ms and the branch medians 574/585 ms, a difference within noise.
+    - non-goals — PASS — no sidebar file touched; no filter, hide, badge or threshold; no session-activity time; dirty flag unchanged; no bulk action.
+    - doc accuracy — PASS — `.changesets/586-worktree-ages.md` (`type: added`, so no regression declaration applies) and a `site/features.json` entry with `since: "Unreleased"`. The README ⌘E row, DESIGN.md and docs/plugins.md name only frames and are still accurate.
+    - decision records — PASS — `hs-decision check`: 0 rules ok; no accepted records.
+  - 2026-11-30 proposed records: none — verdict set no direction
