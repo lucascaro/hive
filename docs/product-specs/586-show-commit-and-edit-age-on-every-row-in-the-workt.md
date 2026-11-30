@@ -5,7 +5,8 @@ type: enhancement
 complexity: M
 priority: P2
 pr: 587
-stage: GATE
+shipped: 2026-11-30
+stage: DONE
 ---
 
 # Show commit and edit age on every row in the Worktrees panel
@@ -14,7 +15,7 @@ stage: GATE
 - **Type:** enhancement
 - **Complexity:** M
 - **Priority:** P2
-- **Exec plan:** [docs/exec-plans/active/586-show-commit-and-edit-age-on-every-row-in-the-workt.md](../exec-plans/active/586-show-commit-and-edit-age-on-every-row-in-the-workt.md)
+- **Exec plan:** [docs/exec-plans/completed/586-show-commit-and-edit-age-on-every-row-in-the-workt.md](../exec-plans/completed/586-show-commit-and-edit-age-on-every-row-in-the-workt.md)
 
 ## Problem
 
