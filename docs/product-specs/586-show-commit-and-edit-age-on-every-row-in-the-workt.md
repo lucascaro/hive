@@ -4,7 +4,8 @@ title: "Show commit and edit age on every row in the Worktrees panel"
 type: enhancement
 complexity: M
 priority: P2
-stage: IMPLEMENT
+pr: 587
+stage: REVIEW
 ---
 
 # Show commit and edit age on every row in the Worktrees panel

@@ -3,8 +3,8 @@
 - **Spec:** [docs/product-specs/586-show-commit-and-edit-age-on-every-row-in-the-workt.md](../../product-specs/586-show-commit-and-edit-age-on-every-row-in-the-workt.md)
 - **Issue:** #586
 - **Status:** active
-- **PR:** —
-- **Branch:** —
+- **PR:** #587
+- **Branch:** feature/586-worktree-ages
 
 ## Summary
 
