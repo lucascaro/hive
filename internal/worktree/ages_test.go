@@ -383,3 +383,23 @@ func TestUncommittedStatusReadsStdoutOnly(t *testing.T) {
 		t.Fatalf("failing status: err = %v, want git's stderr in it", err)
 	}
 }
+
+// Past the cap, only the first maxEditStats paths are read: a newer
+// path beyond it is not seen.
+func TestNewestEditCapsStatCalls(t *testing.T) {
+	root := t.TempDir()
+	for name, at := range map[string]time.Time{"a": tOld, "b": tEdit, "c": tFuture} {
+		writeFile(t, filepath.Join(root, name), name)
+		pin(t, filepath.Join(root, name), at)
+	}
+	prev := maxEditStats
+	maxEditStats = 2
+	t.Cleanup(func() { maxEditStats = prev })
+	if got := newestEdit(root, []string{"a", "b", "c"}); !got.Equal(tEdit) {
+		t.Fatalf("capped newestEdit = %v, want %v", got, tEdit)
+	}
+	maxEditStats = 3
+	if got := newestEdit(root, []string{"a", "b", "c"}); !got.Equal(tFuture) {
+		t.Fatalf("uncapped newestEdit = %v, want %v", got, tFuture)
+	}
+}

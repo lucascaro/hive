@@ -531,7 +531,17 @@ func parseStatusZ(out string) []string {
 // ancestor directory — deleting a file moves its parent's mtime — and
 // that walk never climbs past root. Any other lstat failure skips the
 // path: the edit time is display-only and must never become an error.
+//
+// At most maxEditStats paths are stat'd. git has already walked them
+// all inside its own timeout, so on a local disk this is cheap, but a
+// huge un-ignored tree on a slow filesystem must not stall the panel:
+// past the cap the edit time comes from the paths already read.
+// ponytail: count cap, not a deadline. Add a time budget only if a slow
+// filesystem shows up with fewer than maxEditStats dirty paths.
 func newestEdit(root string, paths []string) time.Time {
+	if len(paths) > maxEditStats {
+		paths = paths[:maxEditStats]
+	}
 	var newest time.Time
 	for _, rel := range paths {
 		t, ok := editTimeOf(root, rel)
@@ -541,6 +551,9 @@ func newestEdit(root string, paths []string) time.Time {
 	}
 	return newest
 }
+
+// maxEditStats bounds newestEdit. A var only so a test can lower it.
+var maxEditStats = 10_000
 
 func editTimeOf(root, rel string) (time.Time, bool) {
 	rel = filepath.Clean(filepath.FromSlash(rel))

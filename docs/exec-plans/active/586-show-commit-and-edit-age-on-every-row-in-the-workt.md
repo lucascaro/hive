@@ -172,6 +172,8 @@ Per the loop's rules, no third round was run. I also tested `git log --stdin --i
 - **2026-11-29** — `TestInspectLastEditNeverChangesVerdict` became `TestInspectReportsLastEditWithoutChangingTheVerdict`. It asserts every field except `LastEdit`/`Uncommitted` is identical between the clean and dirty Inspect results. The "unstatable path" half moved to `TestUncommittedStatusSkipsUnstatablePath` (newestEdit on a chmod-0 directory): `git status` itself refuses an unreadable directory, so that state cannot be produced through Inspect.
 - **2026-11-29** — Criterion 6 measured on the hive repo (11 worktrees, warm cache): `CommitTimes` took 7.8 ms for all HEADs. `UncommittedStatus` over all worktrees took 157 ms against 276 ms for the old status command (noise; no regression).
 
+- **2026-11-30** — Review iter 1 escalated the unbounded per-path lstat in `newestEdit`. The operator chose a path-count cap: `maxEditStats = 10_000`, after which the edit time comes from the paths already read. A deadline was rejected as timing-dependent and harder to test.
+
 ## Progress
 
 - **2026-11-29** — Research complete; stage → PLAN.
