@@ -980,6 +980,50 @@ describe('keyboard', () => {
     expect(rows()[0].querySelector('.worktree-subject')).toBeNull();
   });
 
+  // Ages are what a cleanup pass reads: commit always, edit only on a
+  // dirty worktree, exact time on hover.
+  it('shows commit and edit ages with the exact time on hover', async () => {
+    const commit = new Date(Date.now() - 21 * 86_400_000).toISOString();
+    const edit = new Date(Date.now() - 2 * 3600_000).toISOString();
+    await openWith(
+      payload({
+        worktrees: [
+          { path: '/repo/.worktrees/c', branch: 'c', commit_time: commit },
+          {
+            path: '/repo/.worktrees/d',
+            branch: 'd',
+            uncommitted: true,
+            commit_time: commit,
+            edit_time: edit,
+          },
+        ],
+        orphan_branches: [{ name: 'o', commit_time: commit }],
+      }),
+    );
+    const byPath = (p: string) =>
+      rows().find((r) => r.getAttribute('data-path') === p) as Element;
+    const clean = byPath('/repo/.worktrees/c').querySelector('.worktree-age');
+    expect(clean?.textContent).toBe('committed 3w ago');
+    const dirty = byPath('/repo/.worktrees/d').querySelector('.worktree-age');
+    expect(dirty?.textContent).toBe('committed 3w ago · edited 2h ago');
+    const spans = [...(dirty?.querySelectorAll('span') ?? [])];
+    expect(spans.map((s) => s.getAttribute('title'))).toEqual([
+      new Date(commit).toLocaleString(),
+      new Date(edit).toLocaleString(),
+    ]);
+    expect(branchRows()[0].querySelector('.worktree-age')?.textContent).toBe(
+      'committed 3w ago',
+    );
+  });
+
+  // An older daemon sends no times: no age line, not an empty one.
+  it('omits the age line when the payload has no times', async () => {
+    await openWith(
+      payload({ worktrees: [{ path: '/repo/.worktrees/c', branch: 'c' }] }),
+    );
+    expect(rows()[0].querySelector('.worktree-age')).toBeNull();
+  });
+
   it('refreshes on (r)', async () => {
     await openWith(payload());
     ListWorktrees.mockClear();

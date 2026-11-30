@@ -72,6 +72,49 @@ test('⌘E opens the worktree browser for the active project', async ({
   await expect(mainRow(page)).toBeVisible();
 });
 
+test('rows show how old their work is, newest first within a group', async ({
+  page,
+}) => {
+  const ago = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+  await boot(page);
+  // Both idle (clean, no sessions): same group, so recency decides —
+  // "a-old" would sort first by name.
+  await seed(
+    page,
+    [
+      { path: '/mock/.worktrees/a-old', branch: 'a-old', commit_time: ago(90) },
+      { path: '/mock/.worktrees/z-new', branch: 'z-new', commit_time: ago(3) },
+      {
+        ...DIRTY,
+        commit_time: ago(21),
+        edit_time: new Date(Date.now() - 2 * 3600_000).toISOString(),
+      },
+    ],
+    [{ name: 'stale', commit_time: ago(400) }],
+  );
+  await page.keyboard.press(`${mod}+e`);
+  await expect(row(page, 'z-new').locator('.worktree-age')).toHaveText(
+    'committed 3d ago',
+  );
+  await expect(row(page, 'dirty').locator('.worktree-age')).toHaveText(
+    'committed 3w ago · edited 2h ago',
+  );
+  await expect(
+    page.locator(
+      '#worktrees-branches .worktree-row[data-branch="stale"] .worktree-age',
+    ),
+  ).toHaveText('committed 1y ago');
+  const order = await page
+    .locator('#worktrees-list .worktree-row[data-kind="idle"]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-path')));
+  expect(order).toEqual(['/mock/.worktrees/z-new', '/mock/.worktrees/a-old']);
+  // The exact time is a hover away.
+  await expect(
+    row(page, 'z-new').locator('.worktree-age span').first(),
+  ).toHaveAttribute('title', /\d/);
+});
+
 test('⌘E again closes it', async ({ page }) => {
   await boot(page);
   await seed(page, [CLEAN]);

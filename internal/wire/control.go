@@ -1624,6 +1624,14 @@ type WorktreeInfo struct {
 	// what the branch name alone never says. Empty for a detached
 	// worktree, and for anything the branch listing did not cover.
 	Subject string `json:"subject,omitempty"`
+	// CommitTime is the committer date of the worktree's HEAD, RFC 3339.
+	// Empty when it could not be read (or from an older daemon) — clients
+	// render no age then, never a guessed one.
+	CommitTime string `json:"commit_time,omitempty"`
+	// EditTime is the newest mtime among the worktree's uncommitted
+	// paths, RFC 3339. Set only alongside Uncommitted; empty when clean,
+	// unreadable, and always for the main checkout, which is not probed.
+	EditTime string `json:"edit_time,omitempty"`
 }
 
 // BranchInfo describes a local branch with no worktree — the
@@ -1638,6 +1646,9 @@ type BranchInfo struct {
 	Merged bool `json:"merged,omitempty"`
 	// Subject is the first line of the branch tip's commit message.
 	Subject string `json:"subject,omitempty"`
+	// CommitTime is the tip's committer date, RFC 3339; empty when
+	// unreadable.
+	CommitTime string `json:"commit_time,omitempty"`
 }
 
 // WorktreesResp is the daemon's answer to LIST_WORKTREES and to every

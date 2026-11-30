@@ -140,6 +140,20 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 		branches, branchesErr = worktree.ListBranches(root)
 		branchesElapsed = time.Since(branchesStart)
 	}()
+	// Every worktree's HEAD commit date, main and detached included, in
+	// one git spawn alongside the rest.
+	var (
+		commitTimes map[string]time.Time
+		commitsDone = make(chan struct{})
+	)
+	go func() {
+		defer close(commitsDone)
+		heads := make([]string, 0, len(trees))
+		for _, t := range trees {
+			heads = append(heads, t.Head)
+		}
+		commitTimes = worktree.CommitTimes(root, heads)
+	}()
 	claims := r.sessionsByWorktree()
 	mainPath := worktree.ResolvePath(root)
 
@@ -180,6 +194,9 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 				info.Uncommitted, info.Unpushed, info.Unknown = st.Uncommitted, st.Unpushed, st.Unknown
 				info.Upstream = st.Upstream
 				info.Merged = st.Merged || ghConfirms(root, t.Branch, ghSet)
+				if st.Uncommitted {
+					info.EditTime = rfc3339(st.LastEdit)
+				}
 			}
 			resp.Worktrees[i] = info
 		}(i, t, info)
@@ -201,15 +218,18 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 			continue
 		}
 		resp.OrphanBranches = append(resp.OrphanBranches, wire.BranchInfo{
-			Name:     b.Name,
-			Upstream: b.Upstream,
-			Ahead:    b.Ahead,
-			Merged:   b.Merged || ghConfirms(root, b.Name, ghSet),
-			Subject:  b.Subject,
+			Name:       b.Name,
+			Upstream:   b.Upstream,
+			Ahead:      b.Ahead,
+			Merged:     b.Merged || ghConfirms(root, b.Name, ghSet),
+			Subject:    b.Subject,
+			CommitTime: rfc3339(b.CommitTime),
 		})
 	}
+	<-commitsDone
 	for i := range resp.Worktrees {
 		resp.Worktrees[i].Subject = subjects[resp.Worktrees[i].Branch]
+		resp.Worktrees[i].CommitTime = rfc3339(commitTimes[strings.ToLower(trees[i].Head)])
 	}
 	sort.Slice(resp.OrphanBranches, func(i, j int) bool {
 		return resp.OrphanBranches[i].Name < resp.OrphanBranches[j].Name
@@ -221,6 +241,15 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 		branchesElapsed.Round(time.Millisecond),
 		inspectElapsed.Round(time.Millisecond))
 	return resp, nil
+}
+
+// rfc3339 formats t for the wire, "" for the zero time so the field is
+// omitted rather than sent as year 1.
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // managedPath validates that path is a worktree hive may act on: it

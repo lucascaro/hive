@@ -136,12 +136,15 @@ export type MockWorktree = {
   merged?: boolean;
   upstream?: string;
   session_ids?: string[];
+  commit_time?: string;
+  edit_time?: string;
 };
 export type MockBranch = {
   name: string;
   upstream?: string;
   ahead?: number;
   merged?: boolean;
+  commit_time?: string;
 };
 
 /** One captured idea, mirroring wire.IdeaInfo (snake_case). */
