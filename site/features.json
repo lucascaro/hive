@@ -247,6 +247,12 @@
     "since": "2.10.0"
   },
   {
+    "title": "See how old each worktree is",
+    "blurb": "The Worktrees panel (⌘E) shows when each worktree was last committed to and, if it has uncommitted changes, when they were last edited — newest first, so abandoned ones are easy to spot.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
     "title": "Quit or restart the menu bar on its own",
     "blurb": "The menu bar now has Quit Menu Bar, Restart Menu Bar and a Start at Login checkmark that leave your daemon and running agents alone.",
     "status": "shipped",

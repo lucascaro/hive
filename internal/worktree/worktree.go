@@ -450,17 +450,32 @@ func agentConfigExcludes(worktreePath string) []string {
 // fallback copy from the user's own file needs recorded provenance; a
 // spurious prompt there beats deleting real work.
 func HasUncommitted(worktreePath string) (bool, error) {
+	dirty, _, err := UncommittedStatus(worktreePath)
+	return dirty, err
+}
+
+// UncommittedStatus is HasUncommitted plus how recently the uncommitted
+// work was touched: the newest mtime among the paths git status lists.
+// Same command, same exclusions, same errors — the edit time is read
+// from the list git already produced, one lstat per path, so it costs
+// no extra spawn and can never turn a clean/dirty answer into an error.
+//
+// lastEdit is zero when the worktree is clean, or when no listed path
+// yielded a time. Ignored files never count: git status does not list
+// them.
+func UncommittedStatus(worktreePath string) (dirty bool, lastEdit time.Time, err error) {
 	if _, err := os.Stat(worktreePath); err != nil {
 		if os.IsNotExist(err) {
-			return false, nil
+			return false, time.Time{}, nil
 		}
 		// EACCES, EIO...: we could not look, which is not "clean".
-		return false, fmt.Errorf("stat worktree: %w", err)
+		return false, time.Time{}, fmt.Errorf("stat worktree: %w", err)
 	}
 	// -uall is load-bearing: without it git collapses an untracked
 	// directory to a single "?? .claude/" entry and never descends far
-	// enough for the pathspec exclusions below to match.
-	args := append([]string{"-C", worktreePath, "status", "--porcelain", "-uall", "--", "."},
+	// enough for the pathspec exclusions below to match. -z keeps a path
+	// holding spaces, quotes or a newline one field.
+	args := append([]string{"-C", worktreePath, "status", "--porcelain", "-z", "-uall", "--", "."},
 		agentConfigExcludes(worktreePath)...)
 	// Bounded like the rest of the read path: this runs once per
 	// candidate in the daemon's orphan-worktree scan, and a `git
@@ -470,14 +485,84 @@ func HasUncommitted(worktreePath string) (bool, error) {
 	cmd := proc.CommandContext(ctx, "git", args...)
 	// Read-only probe: never take the optional index.lock (see inventory.go git()).
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.CombinedOutput()
+	// stdout alone is the answer; stderr only explains a failure. Mixed
+	// together, a warning on a successful run would read as a dirty path.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return false, fmt.Errorf("git status: timed out after %s", readTimeout)
+			return false, time.Time{}, fmt.Errorf("git status: timed out after %s", readTimeout)
 		}
-		return false, fmt.Errorf("git status: %s", strings.TrimSpace(string(out)))
+		return false, time.Time{}, fmt.Errorf("git status: %s", strings.TrimSpace(stderr.String()+string(out)))
 	}
-	return len(strings.TrimSpace(string(out))) > 0, nil
+	paths := parseStatusZ(string(out))
+	if len(paths) == 0 {
+		return false, time.Time{}, nil
+	}
+	return true, newestEdit(worktreePath, paths), nil
+}
+
+// parseStatusZ returns the current-side path of every entry in
+// `git status --porcelain -z` output. Each entry is "XY <path>"; a
+// rename or copy (R or C in either column) is followed by one more
+// field holding the source path, which is consumed and dropped — the
+// source no longer exists, and timing it would read a moved file as a
+// deletion.
+func parseStatusZ(out string) []string {
+	fields := strings.Split(out, "\x00")
+	var paths []string
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		xy := f[:2]
+		paths = append(paths, f[3:])
+		if strings.ContainsAny(xy, "RC") {
+			i++
+		}
+	}
+	return paths
+}
+
+// newestEdit returns the newest mtime among paths (relative to root).
+// A path that no longer exists contributes its nearest existing
+// ancestor directory — deleting a file moves its parent's mtime — and
+// that walk never climbs past root. Any other lstat failure skips the
+// path: the edit time is display-only and must never become an error.
+func newestEdit(root string, paths []string) time.Time {
+	var newest time.Time
+	for _, rel := range paths {
+		t, ok := editTimeOf(root, rel)
+		if ok && t.After(newest) {
+			newest = t
+		}
+	}
+	return newest
+}
+
+func editTimeOf(root, rel string) (time.Time, bool) {
+	rel = filepath.Clean(filepath.FromSlash(rel))
+	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return time.Time{}, false
+	}
+	for {
+		fi, err := os.Lstat(filepath.Join(root, rel))
+		if err == nil {
+			return fi.ModTime(), true
+		}
+		if !os.IsNotExist(err) {
+			return time.Time{}, false
+		}
+		if rel == "." {
+			return time.Time{}, false
+		}
+		// Gone: try the directory that held it. filepath.Dir of a
+		// single-element path is ".", which is root itself — the last
+		// step, so the walk ends inside the worktree.
+		rel = filepath.Dir(rel)
+	}
 }
 
 // AddToGitignore appends pattern as a new line to <gitRoot>/.gitignore,

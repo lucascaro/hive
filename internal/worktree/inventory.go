@@ -5,9 +5,11 @@
 package worktree
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -223,8 +225,9 @@ type BranchInfo struct {
 	Upstream    string // "" = no upstream configured
 	Ahead       int
 	HasWorktree bool
-	Merged      bool   // reachable from the default ref
-	Subject     string // first line of the branch tip's commit message
+	Merged      bool      // reachable from the default ref
+	Subject     string    // first line of the branch tip's commit message
+	CommitTime  time.Time // the tip's committer date; zero when unreadable
 }
 
 // ListBranches returns every local branch with worktree and
@@ -278,8 +281,12 @@ func forEachBranch(repoRoot, base string) ([]BranchInfo, error) {
 	// %(worktreepath) is empty for branches with no worktree; the
 	// separator is \x00 so branch names containing spaces survive.
 	// %(subject) is the tip's commit subject — one line, and free
-	// here, where asking per branch would be a spawn each.
-	const format = "%(refname:short)%00%(upstream:short)%00%(worktreepath)%00%(subject)"
+	// here, where asking per branch would be a spawn each. The same goes
+	// for %(committerdate:unix), the tip's age.
+	//
+	// Field order: refname, upstream, worktreepath, subject,
+	// committerdate[, ahead-behind]. The parser indexes by position.
+	const format = "%(refname:short)%00%(upstream:short)%00%(worktreepath)%00%(subject)%00%(committerdate:unix)"
 	batched := base != ""
 	f := format
 	if batched {
@@ -305,7 +312,7 @@ func forEachBranch(repoRoot, base string) ([]BranchInfo, error) {
 			continue
 		}
 		parts := strings.Split(line, "\x00")
-		if len(parts) < 4 || parts[0] == "" {
+		if len(parts) < 5 || parts[0] == "" {
 			continue
 		}
 		b := BranchInfo{
@@ -313,10 +320,11 @@ func forEachBranch(repoRoot, base string) ([]BranchInfo, error) {
 			Upstream:    parts[1],
 			HasWorktree: parts[2] != "",
 			Subject:     parts[3],
+			CommitTime:  unixTime(parts[4]),
 		}
-		if batched && len(parts) > 4 {
+		if batched && len(parts) > 5 {
 			// "<ahead> <behind>"; an unresolvable base prints nothing.
-			if ahead, _, ok := strings.Cut(parts[4], " "); ok {
+			if ahead, _, ok := strings.Cut(parts[5], " "); ok {
 				b.Ahead, _ = strconv.Atoi(ahead)
 			}
 		} else {
@@ -325,6 +333,114 @@ func forEachBranch(repoRoot, base string) ([]BranchInfo, error) {
 		list = append(list, b)
 	}
 	return list, nil
+}
+
+// unixTime parses a decimal Unix timestamp, zero on anything else.
+func unixTime(s string) time.Time {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || n <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(n, 0)
+}
+
+// CommitTimes returns the committer date of each commit in shas, keyed
+// by the lowercased sha. One `git cat-file --batch` answers them all:
+// unlike `git log <shas…>`, it reports an absent object as "<sha>
+// missing" and carries on, so one worktree whose HEAD was gc'd (or a
+// prunable entry) does not cost every other row its age. The shas go
+// on stdin, never argv, so a repo with hundreds of worktrees cannot hit
+// ARG_MAX or Windows' command-line limit.
+//
+// Display only: any failure yields a partial or empty map, never an
+// error.
+func CommitTimes(repoRoot string, shas []string) map[string]time.Time {
+	out := map[string]time.Time{}
+	seen := map[string]bool{}
+	var in strings.Builder
+	for _, sha := range shas {
+		sha = strings.ToLower(strings.TrimSpace(sha))
+		// Empty, or all zeros (an unborn HEAD; any hash length).
+		if strings.Trim(sha, "0") == "" || seen[sha] {
+			continue
+		}
+		seen[sha] = true
+		in.WriteString(sha)
+		in.WriteByte('\n')
+	}
+	if len(seen) == 0 {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	cmd := proc.CommandContext(ctx, "git", "-C", repoRoot, "cat-file", "--batch")
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	// os/exec copies Stdin on its own goroutine while stdout is read, so
+	// a large input cannot deadlock against a full output pipe.
+	cmd.Stdin = strings.NewReader(in.String())
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return out
+	}
+	if err := cmd.Start(); err != nil {
+		return out
+	}
+	parseCatFileBatch(bufio.NewReader(stdout), out)
+	// Drain whatever a parse stop left behind, then reap.
+	_, _ = io.Copy(io.Discard, stdout)
+	_ = cmd.Wait()
+	return out
+}
+
+// parseCatFileBatch reads `git cat-file --batch` output into out.
+// Each object is "<sha> <type> <size>\n" followed by exactly <size>
+// bytes and a LF; an absent one is "<sha> missing\n". The body is
+// read by its size, never by line, so a commit message — blank lines,
+// a line starting "committer ", any length — cannot desync the stream.
+func parseCatFileBatch(r *bufio.Reader, out map[string]time.Time) {
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			continue // "<sha> missing", "<sha> ambiguous"
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || size < 0 {
+			return // framing lost; stop rather than misread
+		}
+		body := make([]byte, size+1) // + trailing LF
+		if _, err := io.ReadFull(r, body); err != nil {
+			return
+		}
+		if fields[1] != "commit" {
+			continue
+		}
+		if t := committerTime(body[:size]); !t.IsZero() {
+			out[strings.ToLower(fields[0])] = t
+		}
+	}
+}
+
+// committerTime reads the committer date from a raw commit object.
+// Only the header — up to the first blank line — is searched, and the
+// timestamp is the second-to-last field: the name before it may hold
+// spaces and '>'.
+func committerTime(raw []byte) time.Time {
+	header, _, _ := strings.Cut(string(raw), "\n\n")
+	for _, l := range strings.Split(header, "\n") {
+		if !strings.HasPrefix(l, "committer ") {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) < 3 {
+			return time.Time{}
+		}
+		return unixTime(f[len(f)-2])
+	}
+	return time.Time{}
 }
 
 // forEachConcurrently runs fn for indices [0,n) over a bounded worker
@@ -581,6 +697,9 @@ type Status struct {
 	// heuristic (see squashMerged) that only ever errs towards false,
 	// so Unpushed commits on a merged branch are not lost work.
 	Merged bool
+	// LastEdit is the newest mtime among the uncommitted paths; zero when
+	// clean or unreadable. Display only — it never feeds Pristine.
+	LastEdit time.Time
 }
 
 // Pristine reports whether the worktree can be removed without losing
@@ -610,11 +729,11 @@ func Inspect(repoRoot, worktreePath string) (Status, error) {
 		s.Unknown = true
 		return s, fmt.Errorf("stat worktree: %w", err)
 	}
-	dirty, err := HasUncommitted(worktreePath)
+	dirty, lastEdit, err := UncommittedStatus(worktreePath)
 	if err != nil {
 		return s, err
 	}
-	s.Uncommitted = dirty
+	s.Uncommitted, s.LastEdit = dirty, lastEdit
 
 	// Branch of THIS worktree, not the repo's current branch — hence
 	// -C worktreePath. Detached HEAD yields "HEAD"; treat that as no
