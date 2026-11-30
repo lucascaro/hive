@@ -5,7 +5,7 @@ type: enhancement
 complexity: M
 priority: P2
 pr: 587
-stage: REVIEW
+stage: GATE
 ---
 
 # Show commit and edit age on every row in the Worktrees panel
