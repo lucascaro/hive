@@ -181,3 +181,7 @@ Per the loop's rules, no third round was run. I also tested `git log --stdin --i
 ## Open questions
 
 None.
+
+## PR convergence ledger
+
+- **2026-11-30 iter 1** — verdict: COMMENT; mergeable: MERGEABLE; findings_hash: cd998cd1896422b04f498e9851f1a5ac0b1b5d6ae1a5c0ef1070bc9a7b3a7996; threads_open: 0; action: escalated:risky-fix-needs-human-decision; head_sha: 9c1b395.
