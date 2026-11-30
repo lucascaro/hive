@@ -187,3 +187,5 @@ None.
 ## PR convergence ledger
 
 - **2026-11-30 iter 1** — verdict: COMMENT; mergeable: MERGEABLE; findings_hash: cd998cd1896422b04f498e9851f1a5ac0b1b5d6ae1a5c0ef1070bc9a7b3a7996; threads_open: 0; action: escalated:risky-fix-needs-human-decision; head_sha: 9c1b395.
+- **2026-11-30 iter 1 (resumed run)** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: 4e4cd9f.
+- **2026-11-30 iter 2 (inline)** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: (this commit). Reviewed only the follow-up commit, which applies iter-1 MINOR #1: `UncommittedStatus` pins `LC_ALL=C`/`LANG=C` like the package's other git calls, and the stdout-only test passes under `LC_ALL=de_DE.UTF-8`. MINOR #2 (exact time only in a hover title) was left as is, because making every age span focusable would add tab stops to every row. Inline review, not isolated.

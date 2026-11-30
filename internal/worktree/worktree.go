@@ -484,7 +484,7 @@ func UncommittedStatus(worktreePath string) (dirty bool, lastEdit time.Time, err
 	defer cancel()
 	cmd := proc.CommandContext(ctx, "git", args...)
 	// Read-only probe: never take the optional index.lock (see inventory.go git()).
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
 	// stdout alone is the answer; stderr only explains a failure. Mixed
 	// together, a warning on a successful run would read as a dirty path.
 	var stderr strings.Builder
