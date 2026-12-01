@@ -950,7 +950,11 @@ const eventReadDeadline = 2 * time.Second
 // cover a slow `hive idea` round-trip and short enough that a session
 // child cannot park a goroutine for the daemon's lifetime.
 // Var, not const, so the tests can shrink it.
-var sessionModeIdleDeadline = 30 * time.Second
+var sessionModeIdleDeadline = func() *atomic.Int64 {
+	v := new(atomic.Int64)
+	v.Store(int64(30 * time.Second))
+	return v
+}()
 
 // serveEventsOnly is serve for the events socket: the HELLO must be
 // ModeEvent (one state report) or ModeSession (the narrowed idea
@@ -1002,7 +1006,7 @@ func (d *Daemon) serveEventsOnly(ctx context.Context, conn net.Conn) {
 		// it gets an idle deadline rather than the control socket's
 		// none. `hive idea` writes its verb immediately and exits;
 		// anything that connects and sits there is not doing that.
-		_ = conn.SetReadDeadline(time.Now().Add(sessionModeIdleDeadline))
+		_ = conn.SetReadDeadline(time.Now().Add(time.Duration(sessionModeIdleDeadline.Load())))
 		d.mu.Lock()
 		if d.clients == nil {
 			d.mu.Unlock()
@@ -1478,7 +1482,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 			// never cut off and one that goes quiet is. Only restricted
 			// connections are bounded: a GUI control connection is idle
 			// by design between user actions.
-			_ = conn.SetReadDeadline(time.Now().Add(sessionModeIdleDeadline))
+			_ = conn.SetReadDeadline(time.Now().Add(time.Duration(sessionModeIdleDeadline.Load())))
 		}
 		ft, payload, err := wire.ReadFrame(conn)
 		if err != nil {
