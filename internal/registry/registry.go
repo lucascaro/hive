@@ -1358,6 +1358,8 @@ func (r *Registry) load() error {
 		return err
 	}
 
+	sweepStaleTemps(dir, pdir)
+
 	// Load projects first, so session->project lookups during
 	// migration succeed.
 	var pidx ProjectIndexFile

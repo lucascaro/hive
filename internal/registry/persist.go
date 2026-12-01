@@ -242,3 +242,20 @@ func (r *Registry) removeSessionDir(id string) {
 		log.Printf("registry: remove session dir for %s: %v", id, err)
 	}
 }
+
+// sweepStaleTemps removes *.json.tmp-* files that writeFile left behind
+// when the process died between CreateTemp and rename. Run from load(),
+// before any writer exists, over the session and project trees (the
+// directory itself plus one level of per-entity subdirectories).
+func sweepStaleTemps(roots ...string) {
+	for _, root := range roots {
+		for _, pat := range []string{"*.json.tmp-*", "*/*.json.tmp-*"} {
+			matches, _ := filepath.Glob(filepath.Join(root, pat))
+			for _, m := range matches {
+				if err := os.Remove(m); err != nil {
+					log.Printf("registry: remove stale temp %s: %v", m, err)
+				}
+			}
+		}
+	}
+}

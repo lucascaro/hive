@@ -148,9 +148,46 @@ func TestLoadQuarantinesCorruptProjectAndLogs(t *testing.T) {
 	if _, ok := r.projects["good"]; !ok {
 		t.Fatal("healthy project lost")
 	}
+	// The sidebar lists sessions only under known projects, so a session
+	// of the quarantined project is moved to the default one, loudly.
 	r.MigrateOrphanSessions()
-	if got := r.entries["s1"].ProjectID; got != "bad" {
-		t.Fatalf("session silently reassigned to %q", got)
+	if got := r.entries["s1"].ProjectID; got != "good" {
+		t.Fatalf("session left on missing project: %q", got)
+	}
+	if l := buf.String(); !strings.Contains(l, "session s1 names missing project bad") {
+		t.Fatalf("reassignment not logged with session and project ids: %q", l)
+	}
+}
+
+func TestLoadSweepsStaleTemps(t *testing.T) {
+	stateDir := t.TempDir()
+	stale := []string{
+		filepath.Join(SessionsDir(stateDir), "s1", "session.json.tmp-123"),
+		filepath.Join(SessionsDir(stateDir), "index.json.tmp-456"),
+		filepath.Join(ProjectsDir(stateDir), "p1", "project.json.tmp-789"),
+		filepath.Join(ProjectsDir(stateDir), "index.json.tmp-1"),
+	}
+	keep := filepath.Join(SessionsDir(stateDir), "s1", "session.json")
+	for _, p := range append(stale, keep) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Registry{stateDir: stateDir, entries: map[string]*Entry{}, projects: map[string]*Project{}, ideas: map[string]*IdeaFile{}}
+	captureLog(t)
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stale {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("stale temp survived: %s (%v)", p, err)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("real state file removed: %v", err)
 	}
 }
 

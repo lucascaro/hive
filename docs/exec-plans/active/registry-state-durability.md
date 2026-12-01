@@ -55,7 +55,7 @@ by `load()`. Run `go test -race ./internal/registry/...`.
 ## Risks
 
 - `Open` on a state dir with corrupt files renames them; a second run no longer sees them. Intended.
-- Sessions of a quarantined project keep their dangling `ProjectID`: nothing reassigns them today (`MigrateOrphanSessions` only handles empty ids). Surfacing that is a follow-up.
-- Temp files from a crash mid-write (`*.tmp-*`) are not swept.
+- Sessions of a quarantined project: the sidebar lists sessions only under known projects, so MigrateOrphanSessions now also moves sessions naming an unknown project to the default project, logging session id and old project id (also the quarantined file directory name).
+- load() sweeps *.json.tmp-* leftovers from crashes in the sessions and projects trees.
 
 ## PR convergence ledger
