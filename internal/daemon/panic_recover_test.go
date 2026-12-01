@@ -51,3 +51,38 @@ func TestControlFramePanicClosesOnlyThatConnection(t *testing.T) {
 	}
 	readControlFrame(t, ok, wire.FrameSessions, 5*time.Second)
 }
+
+// A handler that panics holding d.mu without releasing it must end in the
+// fatal path, not in a daemon that answers nobody.
+func TestControlFramePanicLeavingLockHeldIsFatal(t *testing.T) {
+	skipOnWindows(t)
+	old := lockProbeTimeout
+	lockProbeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { lockProbeTimeout = old })
+
+	d := startTestDaemon(t)
+	wedged := make(chan string, 1)
+	d.onWedged = func(msg string) {
+		wedged <- msg
+		d.mu.Unlock() // let the test daemon shut down
+	}
+	hook := func(ft wire.FrameType) {
+		if ft == wire.FrameListProjects {
+			d.mu.Lock()
+			panic("injected panic holding d.mu")
+		}
+	}
+	d.frameHook.Store(&hook)
+
+	c := dial(t, d)
+	defer c.Close()
+	handshake(t, c, wire.Hello{Mode: wire.ModeControl})
+	if err := wire.WriteJSON(c, wire.FrameListProjects, struct{}{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	select {
+	case <-wedged:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a panic that left d.mu held was neither fatal nor recovered: daemon is wedged")
+	}
+}

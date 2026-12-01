@@ -69,6 +69,9 @@ type Daemon struct {
 	// frameHook, when set, runs at the top of handleControlFrame. Tests
 	// use it to panic inside a handler; production leaves it nil.
 	frameHook atomic.Pointer[func(wire.FrameType)]
+	// onWedged replaces the fatal re-panic when a recovered panic left a
+	// lock held. Tests only.
+	onWedged func(string)
 
 	// createFn, when set, replaces reg.Create for ModeCreate. Tests use
 	// it to make a create slow; production leaves it nil.
@@ -754,14 +757,57 @@ func (d *Daemon) removeOwnSocket() {
 // loud crash (which the crash-output file records) for a silent
 // deadlock. This boundary sits above those regions, so it only catches
 // panics whose unwinding already released every `defer`-guarded lock.
-// Caveat: a lock released by a plain Unlock() that the panic skipped
-// stays held and the next caller blocks. Keep lock regions short and
-// `defer`-guarded so that unwinding is clean.
-func recoverConn(where string, conn net.Conn) {
-	if r := recover(); r != nil {
-		log.Printf("hived: panic in %s, closing connection: %v\n%s", where, r, debug.Stack())
-		_ = conn.Close()
+// A lock released by a plain Unlock() that the panic skipped would stay
+// held and hang every later request, which is worse than the crash. So
+// after recovering, the daemon and registry mutexes are probed; if either
+// stays unavailable for lockProbeTimeout the panic is made fatal again
+// (d.wedged), and the crash output keeps the trace.
+//
+// It is also deferred in serveControl, whose frame loop is where handlers
+// run: deferred there it runs BEFORE serveConn's own d.mu cleanup, which
+// would otherwise block on a wedged d.mu and hide the failure as a hang.
+func (d *Daemon) recoverConn(where string, conn net.Conn) {
+	r := recover()
+	if r == nil {
+		return
 	}
+	log.Printf("hived: panic in %s, closing connection: %v\n%s", where, r, debug.Stack())
+	_ = conn.Close()
+	if !d.locksHealthy() {
+		msg := fmt.Sprintf("lock left held by panic in %s: %v", where, r)
+		log.Printf("hived: FATAL: %s", msg)
+		d.wedged(msg)
+	}
+}
+
+// lockProbeTimeout bounds the post-recovery lock probe. Var so tests can
+// shrink it.
+var lockProbeTimeout = 2 * time.Second
+
+// locksHealthy reports whether d.mu and the registry's mutex can be
+// taken. Both are probed within one shared budget.
+func (d *Daemon) locksHealthy() bool {
+	deadline := time.Now().Add(lockProbeTimeout)
+	for {
+		if d.mu.TryLock() {
+			d.mu.Unlock()
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return d.reg.LockHealthy(time.Until(deadline))
+}
+
+// wedged ends the process loudly. A var-free seam: tests set onWedged.
+func (d *Daemon) wedged(msg string) {
+	if d.onWedged != nil {
+		d.onWedged(msg)
+		return
+	}
+	panic("hived: " + msg)
 }
 
 // serve dispatches on the HELLO mode. ctx is the daemon's Run context
@@ -772,7 +818,7 @@ func (d *Daemon) serve(ctx context.Context, conn net.Conn) { d.serveConn(ctx, co
 // serveConn is serve for a connection that may have arrived on a
 // plugin's socket (tag non-nil). See pluginTag.
 func (d *Daemon) serveConn(ctx context.Context, conn net.Conn, tag *pluginTag) {
-	defer recoverConn("serveConn", conn)
+	defer d.recoverConn("serveConn", conn)
 	d.mu.Lock()
 	if d.clients == nil {
 		d.mu.Unlock()
@@ -918,7 +964,7 @@ var sessionModeIdleDeadline = 30 * time.Second
 // on the hottest short-lived path the daemon has. ModeSession is
 // long-lived and does join it.
 func (d *Daemon) serveEventsOnly(ctx context.Context, conn net.Conn) {
-	defer recoverConn("serveEventsOnly", conn)
+	defer d.recoverConn("serveEventsOnly", conn)
 	defer conn.Close()
 	// The HELLO read needs its own deadline: serveEvent only sets one
 	// for the frame after it, so a dialer that connects and then stalls
@@ -1142,6 +1188,7 @@ func capBytes(s string, n int) string {
 
 // serveControl handles a session-management connection.
 func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hello, tag *pluginTag) {
+	defer d.recoverConn("serveControl", conn)
 	// A ModeSession connection comes from a program running inside a
 	// session, over the events socket. It gets the idea verbs and
 	// nothing else — see wire.ModeSession.
@@ -1255,7 +1302,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		// the reconnect path every client already has, which starts with
 		// a fresh snapshot. On the normal path (stop) the conn is being
 		// torn down anyway, and a second Close is harmless.
-		defer recoverConn("serveControl fan-out", conn)
+		defer d.recoverConn("serveControl fan-out", conn)
 		defer conn.Close()
 		// Initial snapshot — projects first so the client can resolve
 		// session.project_id without a roundtrip. A restricted client
