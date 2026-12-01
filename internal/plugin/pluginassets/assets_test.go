@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -32,11 +33,74 @@ func fixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	// A secret beside the install dir must never be reachable.
-	if err := os.WriteFile(filepath.Join(state, "plugins.json"), []byte("{}"), 0o600); err != nil {
+	// The installed set, with notes enabled. It sits beside the install
+	// dir and must itself never be reachable.
+	if err := os.WriteFile(filepath.Join(state, StoreFile), []byte(`{"plugins":[{"id":"notes","enabled":true}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return state
+}
+
+// A symlink inside the plugin dir must not reach outside it: a link to
+// ~/.ssh would otherwise be served to the webview.
+func TestAssetHandler_RefusesSymlinkOutOfPluginDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks require elevated privileges on Windows")
+	}
+	state := fixture(t)
+	dir := filepath.Join(state, InstallDir, "notes")
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"leak.js":  outside,
+		"store.js": filepath.Join(state, StoreFile),
+		"up":       state,
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"/plugins/notes/leak.js", "/plugins/notes/store.js", "/plugins/notes/up/" + StoreFile} {
+		if rec := serve(t, state, p); rec.Code != http.StatusNotFound {
+			t.Errorf("%s through a symlink: code %d body %q, want 404", p, rec.Code, rec.Body.String())
+		}
+	}
+	// A link that stays inside the plugin dir is fine.
+	if err := os.Symlink("ui.mjs", filepath.Join(dir, "alias.mjs")); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(t, state, "/plugins/notes/alias.mjs"); rec.Code != http.StatusOK {
+		t.Errorf("in-dir symlink: code %d", rec.Code)
+	}
+}
+
+// Only an installed, enabled plugin's files are served.
+func TestAssetHandler_ServesOnlyEnabledPlugins(t *testing.T) {
+	for name, store := range map[string]string{
+		"disabled": `{"plugins":[{"id":"notes","enabled":false}]}`,
+		"unlisted": `{"plugins":[{"id":"other","enabled":true}]}`,
+		"missing":  "",
+		"corrupt":  "{",
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := fixture(t)
+			path := filepath.Join(state, StoreFile)
+			var err error
+			if store == "" {
+				err = os.Remove(path)
+			} else {
+				err = os.WriteFile(path, []byte(store), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec := serve(t, state, "/plugins/notes/ui.mjs"); rec.Code != http.StatusNotFound {
+				t.Errorf("code %d, want 404", rec.Code)
+			}
+		})
+	}
 }
 
 func TestAssetHandler_ServesModuleWithJSMime(t *testing.T) {

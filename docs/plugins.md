@@ -115,7 +115,14 @@ A plugin is installed from either:
   `user@host:path`. Hive makes a shallow clone and **pins the commit it
   cloned**; it never pulls. Reinstall to update. Git and ssh never
   prompt: a repository that needs a password or an unknown host key
-  fails the install instead.
+  fails the install instead. The clone ignores your global git config
+  (so a credential helper set there is not used; ssh keys still work),
+  runs no hooks, filters or LFS, and fetches no submodules. The
+  checkout is then copied like a local directory: `.git` and symlinks
+  are dropped.
+
+Hive serves a plugin's UI files only while the plugin is enabled, and
+never through a symlink that leads outside its install directory.
 
 Installing an id that is already installed is refused; remove it first.
 

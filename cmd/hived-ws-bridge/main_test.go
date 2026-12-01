@@ -431,6 +431,10 @@ func TestBridge_ServesPluginAssetsWithCORS(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ui.mjs"), []byte("export default 1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Only an enabled plugin's files are served.
+	if err := os.WriteFile(filepath.Join(state, "plugins.json"), []byte(`{"plugins":[{"id":"notes","enabled":true}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(newMux(filepath.Join(t.TempDir(), "none.sock"), state))
 	t.Cleanup(srv.Close)
 	resp, err := http.Get(srv.URL + "/plugins/notes/ui.mjs")

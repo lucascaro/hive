@@ -17,8 +17,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/lucascaro/hive/internal/proc"
 )
 
 // Read-path timeout. Every function here shells out to git for
@@ -32,14 +30,15 @@ const (
 	probeConcurrency = 8
 )
 
-// git runs `git -C dir <args…>` with a bounded timeout and a C locale.
-// The locale pin keeps error-text matching meaningful on non-English
-// systems, the same reason gitWorktreeAdd pins it.
+// git runs `git -C dir <args…>` through gitCmd with a bounded timeout,
+// returning stdout and stderr combined.
 func git(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	cmd, err := gitCmd(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git %s: timed out after %s", args[0], timeout)
@@ -373,8 +372,10 @@ func CommitTimes(repoRoot string, shas []string) map[string]time.Time {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, "git", "-C", repoRoot, "cat-file", "--batch")
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	cmd, err := gitCmd(ctx, repoRoot, "cat-file", "--batch")
+	if err != nil {
+		return out
+	}
 	// os/exec copies Stdin on its own goroutine while stdout is read, so
 	// a large input cannot deadlock against a full output pipe.
 	cmd.Stdin = strings.NewReader(in.String())
@@ -593,16 +594,21 @@ func gitPatchIDs(repoRoot string, args ...string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 
-	producer := proc.CommandContext(ctx, "git", append([]string{"-C", repoRoot}, args...)...)
-	producer.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	producer, err := gitCmd(ctx, repoRoot, args...)
+	if err != nil {
+		return nil, err
+	}
 	pipe, err := producer.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
 	// --stable so the id does not depend on the order git happened to
 	// emit the hunks in.
-	consumer := proc.CommandContext(ctx, "git", "-C", repoRoot, "patch-id", "--stable")
-	consumer.Env = producer.Env
+	consumer, err := gitCmd(ctx, repoRoot, "patch-id", "--stable")
+	if err != nil {
+		pipe.Close()
+		return nil, err
+	}
 	consumer.Stdin = pipe
 	if err := producer.Start(); err != nil {
 		return nil, err
