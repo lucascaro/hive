@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // windowGeometry is the on-disk shape of <stateDir>/window.json.
@@ -26,7 +26,7 @@ type windowGeometry struct {
 }
 
 func windowStatePath() string {
-	return filepath.Join(registry.StateDir(), "window.json")
+	return filepath.Join(statedir.Path(), "window.json")
 }
 
 func loadWindowGeometry() (*windowGeometry, bool) {

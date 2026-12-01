@@ -29,7 +29,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // Spawn starts hivebar detached, best-effort.
@@ -50,7 +50,7 @@ func Spawn() {
 	// the real one for the lock or, worse, win it and start reporting
 	// the wrong daemon. Same guard, and the same reasoning, as the
 	// orphan-worktree reclaim in internal/daemon.
-	if registry.StateDirOverridden() {
+	if statedir.Overridden() {
 		return
 	}
 	app, err := locate()
@@ -70,7 +70,7 @@ func Spawn() {
 	// Restart Menu Bar uses), and only once `open` succeeded, SIGTERM the
 	// old one — the kernel then drops its flock. Killing first would
 	// leave no menu bar at all if the launch failed.
-	lock := filepath.Join(registry.StateDir(), LockFile)
+	lock := filepath.Join(statedir.Path(), LockFile)
 	stalePid, stale := staleHolder(lock, buildinfo.BuildID())
 	stale = stale && isHivebar(stalePid)
 	cmd := exec.Command("open", openArgs(app, stale)...)

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // insideSession runs `hived <args…>` as an agent's shell would: HIVE_SOCKET
@@ -20,7 +20,7 @@ func insideSession(t *testing.T, d *spawnedDaemon, sessionID string, args ...str
 	cmd := exec.Command(hivedBinary(t), args...)
 	cmd.Env = append(os.Environ(),
 		"HIVE_SESSION_ID="+sessionID,
-		"HIVE_SOCKET="+daemon.EventSocketPath(d.sockPath),
+		"HIVE_SOCKET="+statedir.EventSocketPath(d.sockPath),
 		"HIVE_SESSION_TOKEN="+sessionToken(t, d, sessionID),
 	)
 	var so, se strings.Builder

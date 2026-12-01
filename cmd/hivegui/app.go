@@ -15,7 +15,7 @@ import (
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/notify"
 	"github.com/lucascaro/hive/internal/qos"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 	"github.com/wailsapp/wails/v2/pkg/menu"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -51,7 +51,7 @@ type App struct {
 
 	// activeSocket is the socket this GUI talks to, resolved once on
 	// the first dial and reused by the restart path. Normally it is
-	// daemon.SocketPath(); across the 2026-09 socket move it can be the
+	// statedir.SocketPath(); across the 2026-09 socket move it can be the
 	// OLD path, when a pre-move daemon is still serving it. Connecting
 	// to that daemon rather than starting a second one beside it is what
 	// makes the migration ride the existing stale-daemon banner: it
@@ -221,7 +221,7 @@ func NewApp(launchDir string) *App {
 	// the same with the same directory; each process reloads on mtime
 	// change, so the GUI writing the file is all the daemon needs to
 	// see a new custom agent.
-	agent.SetCustomDir(registry.StateDir())
+	agent.SetCustomDir(statedir.Path())
 	return &App{
 		launchDir: launchDir,
 		attaches:  make(map[string]*wire.Client),

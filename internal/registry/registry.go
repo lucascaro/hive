@@ -29,6 +29,7 @@ import (
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/agentstate"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 	"github.com/lucascaro/hive/internal/worktree"
 )
@@ -1263,7 +1264,7 @@ func (r *Registry) applyAgentSpawn(opts *session.Options, id, agentID string) {
 // metadata on disk is loaded; live sessions are not auto-started.
 func Open(stateDir string) (*Registry, error) {
 	if stateDir == "" {
-		stateDir = StateDir()
+		stateDir = statedir.Path()
 	}
 	r := &Registry{
 		inboxSend:         agent.SendToClaude,

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
 	"github.com/lucascaro/hive/internal/dictation"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -126,7 +126,7 @@ func (c *Client) session() error {
 	// Refuse an impostor before handshaking with it: hivebar never
 	// creates the directory (the daemon or the GUI does), so a check is
 	// all that is wanted here.
-	if err := hdaemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return err
 	}
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
