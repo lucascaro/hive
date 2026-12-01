@@ -31,6 +31,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,10 @@ type Daemon struct {
 	// listWorktreesHook, when set, replaces reg.ListWorktrees for the
 	// inventory every worktree mutation ends with. Tests only.
 	listWorktreesHook func(projectID string) (wire.WorktreesResp, error)
+
+	// frameHook, when set, runs at the top of handleControlFrame. Tests
+	// use it to panic inside a handler; production leaves it nil.
+	frameHook atomic.Pointer[func(wire.FrameType)]
 
 	// createFn, when set, replaces reg.Create for ModeCreate. Tests use
 	// it to make a create slow; production leaves it nil.
@@ -738,6 +743,27 @@ func (d *Daemon) removeOwnSocket() {
 	}
 }
 
+// recoverConn is the one recover in the connection-serving path. It is
+// deferred first in each per-connection goroutine, so it runs last: a
+// panic while serving one client is logged with its stack, that client's
+// connection is closed, and the daemon (and every PTY it hosts) lives on.
+//
+// Deliberately NOT placed in any region that holds r.mu, Session.mu or
+// d.mu, nor around code that runs under them. A panic there may leave
+// the lock held or state half-mutated, and recovering would trade a
+// loud crash (which the crash-output file records) for a silent
+// deadlock. This boundary sits above those regions, so it only catches
+// panics whose unwinding already released every `defer`-guarded lock.
+// Caveat: a lock released by a plain Unlock() that the panic skipped
+// stays held and the next caller blocks. Keep lock regions short and
+// `defer`-guarded so that unwinding is clean.
+func recoverConn(where string, conn net.Conn) {
+	if r := recover(); r != nil {
+		log.Printf("hived: panic in %s, closing connection: %v\n%s", where, r, debug.Stack())
+		_ = conn.Close()
+	}
+}
+
 // serve dispatches on the HELLO mode. ctx is the daemon's Run context
 // (not a per-connection one): registry work it reaches — the post-spawn
 // agent-session-id capture in particular — outlives this connection.
@@ -746,6 +772,7 @@ func (d *Daemon) serve(ctx context.Context, conn net.Conn) { d.serveConn(ctx, co
 // serveConn is serve for a connection that may have arrived on a
 // plugin's socket (tag non-nil). See pluginTag.
 func (d *Daemon) serveConn(ctx context.Context, conn net.Conn, tag *pluginTag) {
+	defer recoverConn("serveConn", conn)
 	d.mu.Lock()
 	if d.clients == nil {
 		d.mu.Unlock()
@@ -891,6 +918,7 @@ var sessionModeIdleDeadline = 30 * time.Second
 // on the hottest short-lived path the daemon has. ModeSession is
 // long-lived and does join it.
 func (d *Daemon) serveEventsOnly(ctx context.Context, conn net.Conn) {
+	defer recoverConn("serveEventsOnly", conn)
 	defer conn.Close()
 	// The HELLO read needs its own deadline: serveEvent only sets one
 	// for the frame after it, so a dialer that connects and then stalls
@@ -1227,6 +1255,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		// the reconnect path every client already has, which starts with
 		// a fresh snapshot. On the normal path (stop) the conn is being
 		// torn down anyway, and a second Close is harmless.
+		defer recoverConn("serveControl fan-out", conn)
 		defer conn.Close()
 		// Initial snapshot — projects first so the client can resolve
 		// session.project_id without a roundtrip. A restricted client
@@ -1754,6 +1783,9 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 	// A request that carries a req_id has every ERROR it raises echo it
 	// and may be answered with an ACK; see withReqID.
 	ops = ops.withReqID(peekReqID(payload))
+	if h := d.frameHook.Load(); h != nil {
+		(*h)(ft)
+	}
 	// One gate for the whole verb set rather than a check per case: a
 	// verb added later is refused for a restricted client by default,
 	// which is the direction a mistake here should fail in.
