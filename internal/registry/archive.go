@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/lucascaro/hive/internal/agent"
@@ -32,6 +33,11 @@ func ArchivedDir(stateDir string) string {
 var (
 	syncFile = func(f *os.File) error { return f.Sync() }
 	syncDir  = func(dir string) error {
+		// Windows cannot open a directory for Sync (Access is denied);
+		// NTFS journals the rename itself, so there is nothing to flush.
+		if runtime.GOOS == "windows" {
+			return nil
+		}
 		d, err := os.Open(dir)
 		if err != nil {
 			return err
