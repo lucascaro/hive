@@ -26,8 +26,8 @@ import (
 	"github.com/lucascaro/hive/internal/daemon"
 	"github.com/lucascaro/hive/internal/menubar"
 	"github.com/lucascaro/hive/internal/qos"
-	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // installCrashOutput sends what the Go runtime writes as the process dies
@@ -110,7 +110,7 @@ func main() {
 
 	// Tee logs to a file under the state dir so the GUI's auto-spawned
 	// daemon (whose stdout/stderr are /dev/null) leaves a paper trail.
-	stateDir := registry.StateDir()
+	stateDir := statedir.Path()
 
 	// Point the agent catalog at the user's agents.json. The daemon
 	// needs this as much as the GUI does: registry entries persist
@@ -126,7 +126,7 @@ func main() {
 	// out the race with hivegui doing the same thing.
 	menubar.Spawn()
 
-	if f, err := registry.OpenLogFile("hived.log"); err == nil {
+	if f, err := statedir.OpenLog("hived.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hived: log tee to %s", filepath.Join(stateDir, "hived.log"))
 		installCrashOutput(f)

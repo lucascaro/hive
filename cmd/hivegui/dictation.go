@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -20,7 +20,7 @@ import (
 // spawn (spawnedHived) before the boot connect could.
 func (a *App) dictationDial() (*wire.Client, error) {
 	sock := a.socketPath()
-	if err := hdaemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return nil, err
 	}
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)

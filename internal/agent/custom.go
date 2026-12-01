@@ -62,7 +62,7 @@ var (
 // CustomFileName, and is called once at startup by both hived and
 // hivegui. The directory is injected rather than imported because
 // internal/registry imports this package, so calling
-// registry.StateDir() here would be an import cycle.
+// statedir.Path() here would be an import cycle.
 func SetCustomDir(dir string) {
 	customMu.Lock()
 	defer customMu.Unlock()

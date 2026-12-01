@@ -28,7 +28,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/laya"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 	"github.com/lucascaro/hive/internal/worktree"
 )
@@ -560,7 +560,7 @@ func (a *App) UpdateProject(id, name, color, cwd string, order int) error {
 func (a *App) LaunchDir() string { return a.launchDir }
 
 // StateDirID identifies the daemon registry this GUI is attached to,
-// as the first 8 hex chars of sha256(registry.StateDir()).
+// as the first 8 hex chars of sha256(statedir.Path()).
 //
 // Every hivegui process shares ONE webview localStorage — WKWebView
 // keys its store on the bundle id, not on the socket — while each
@@ -576,7 +576,7 @@ func (a *App) StateDirID() string {
 	// Cleaned first: the same directory spelled two ways (trailing
 	// slash, a relative path) would otherwise hash to different buckets
 	// and silently start that instance from a clean slate.
-	sum := sha256.Sum256([]byte(filepath.Clean(registry.StateDir())))
+	sum := sha256.Sum256([]byte(filepath.Clean(statedir.Path())))
 	return hex.EncodeToString(sum[:])[:8]
 }
 

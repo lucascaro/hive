@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -147,7 +147,7 @@ func msgAs(t *testing.T, d *spawnedDaemon, sessionID, token string, args ...stri
 	cmd := exec.Command(hivedBinary(t), append([]string{"msg"}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"HIVE_SESSION_ID="+sessionID,
-		"HIVE_SOCKET="+daemon.EventSocketPath(d.sockPath),
+		"HIVE_SOCKET="+statedir.EventSocketPath(d.sockPath),
 		"HIVE_SESSION_TOKEN="+token,
 	)
 	out, err := cmd.CombinedOutput()

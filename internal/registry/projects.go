@@ -153,7 +153,7 @@ func (r *Registry) ScanOrphanWorktrees() []OrphanWorktreeCandidate {
 // dir), so an isolated dev daemon — HIVE_STATE_DIR set — must not
 // reap: every prod-owned worktree would look unclaimed in its
 // registry and get force-removed. Daemon startup gates this call on
-// registry.StateDirOverridden().
+// statedir.Overridden().
 func (r *Registry) ReclaimOrphanWorktrees(ctx context.Context, candidates []OrphanWorktreeCandidate) {
 	for _, c := range candidates {
 		if ctx.Err() != nil {

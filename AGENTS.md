@@ -67,7 +67,7 @@ The hard rules from `DESIGN.md` that most often bite in review:
   protocol. No `os/exec` / `creack/pty` / `internal/session` imports in
   `cmd/hivegui/` or `frontend/`.
 - The registry is the only writer of persisted state under
-  `registry.StateDir()`; writes are atomic (temp + rename).
+  `statedir.Path()`; writes are atomic (temp + rename).
 
 Package one-liners (full detail in `DESIGN.md`):
 
@@ -75,6 +75,8 @@ Package one-liners (full detail in `DESIGN.md`):
 |------|---------|
 | `internal/wire/` | Versioned IPC frames (types + framing, no I/O). GUI ⇄ daemon protocol. |
 | `internal/session/` | PTY lifecycle, VT parsing, scrollback buffer. One `Session` per child process. |
+| `internal/statedir/` | Leaf: state-dir and socket-path resolution, plus the size-capped diagnostic logs (`hived.log` etc., rotated at runtime). Imports nothing from Hive, so the GUI and hivebar can use it without linking the registry. |
+| `internal/archtest/` | Tests only: enforces the layer rules and the GUI/hivebar "no PTY, no registry" rule over the full `go list -deps` graph, per GOOS. |
 | `internal/registry/` | Daemon's source of truth: sessions, projects, ordering, metadata + persistence. |
 | `internal/daemon/` (`cmd/hived/`) | Multi-session PTY host; Unix socket, dispatch by HELLO mode (`control`/`attach`/`create`). |
 | `internal/agent/` | Canonical agent catalog + human-readable name generation. |

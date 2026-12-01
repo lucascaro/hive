@@ -42,6 +42,7 @@ import (
 	"github.com/lucascaro/hive/internal/plugin"
 	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/transcript"
 	"github.com/lucascaro/hive/internal/wire"
 )
@@ -49,7 +50,7 @@ import (
 // Config configures a Daemon.
 type Config struct {
 	SocketPath string // empty → SocketPath()
-	StateDir   string // empty → registry.StateDir()
+	StateDir   string // empty → statedir.Path()
 	// BootstrapSession, if non-zero, makes the daemon create a default
 	// session at startup so a fresh GUI has something to attach to.
 	BootstrapSession session.Options
@@ -246,12 +247,12 @@ func (d *Daemon) stopping() bool {
 func New(cfg Config) (*Daemon, error) {
 	sock := cfg.SocketPath
 	if sock == "" {
-		sock = SocketPath()
+		sock = statedir.SocketPath()
 	}
-	if err := EnsureSocketDir(sock); err != nil {
+	if err := statedir.EnsureSocketDir(sock); err != nil {
 		return nil, fmt.Errorf("daemon: socket dir: %w", err)
 	}
-	evsock := EventSocketPath(sock)
+	evsock := statedir.EventSocketPath(sock)
 	// The lock comes before the socket probe below, not after: that
 	// probe unlinks what it decides is stale, and a start that goes on
 	// to lose the lock would first have deleted a live daemon's socket
@@ -266,7 +267,7 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	stateDir := cfg.StateDir
 	if stateDir == "" {
-		stateDir = registry.StateDir()
+		stateDir = statedir.Path()
 	}
 	lock, err := acquireStateLock(stateDir)
 	if err != nil {
@@ -372,7 +373,7 @@ func New(cfg Config) (*Daemon, error) {
 	// that directory with prod and would otherwise reap prod's
 	// worktrees as orphans.
 	var orphanCandidates []registry.OrphanWorktreeCandidate
-	if registry.StateDirOverridden() {
+	if statedir.Overridden() {
 		log.Printf("hived: HIVE_STATE_DIR set; skipping orphan-worktree reclaim to protect foreign worktrees")
 	} else {
 		orphanCandidates = reg.ScanOrphanWorktrees()
@@ -443,10 +444,10 @@ func New(cfg Config) (*Daemon, error) {
 // dir and no business refusing to start because the user's real Hive
 // is up.
 func legacyDaemonBlocking(cfgSocket string) (string, bool) {
-	if cfgSocket != "" && cfgSocket != SocketPath() {
+	if cfgSocket != "" && cfgSocket != statedir.SocketPath() {
 		return "", false
 	}
-	return LegacyDaemonAlive()
+	return statedir.LegacyDaemonAlive()
 }
 
 // resolveHivedPath resolves the absolute path of the running hived

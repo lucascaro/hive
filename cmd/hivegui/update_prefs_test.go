@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// isolateStateDir points registry.StateDir() at a temp dir for the
+// isolateStateDir points statedir.Path() at a temp dir for the
 // lifetime of the test, so nothing here can read or write the user's
 // real Hive state.
 func isolateStateDir(t *testing.T) string {

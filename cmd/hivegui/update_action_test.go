@@ -13,8 +13,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // TestMain points the two platform seams at stubs that fail loudly.
@@ -29,7 +28,7 @@ func TestMain(m *testing.M) {
 	// Package-wide isolation, belt to the seams' braces. The seams stop
 	// the paths we know reach a real daemon; this stops the ones we
 	// haven't thought of. Without it, anything resolving
-	// daemon.SocketPath() or registry.StateDir() without setting these
+	// statedir.SocketPath() or statedir.Path() without setting these
 	// itself lands on the developer's live Hive — which is exactly how a
 	// test in this file SIGTERM'd a running daemon and restarted five
 	// sessions. Individual tests still override with t.Setenv; this is
@@ -325,8 +324,8 @@ func TestApplyClearsStagedStateAfterASuccessfulSwap(t *testing.T) {
 // package can reach the developer's live daemon or real state
 // directory — which has happened, and cost five running sessions.
 func TestPackageIsIsolatedFromRealHiveState(t *testing.T) {
-	sock := hdaemon.SocketPath()
-	state := registry.StateDir()
+	sock := statedir.SocketPath()
+	state := statedir.Path()
 
 	if sock == "" || state == "" {
 		t.Fatal("socket or state dir resolved empty")
@@ -335,7 +334,7 @@ func TestPackageIsIsolatedFromRealHiveState(t *testing.T) {
 	// rather than a hard-coded path, so this keeps meaning something
 	// when the default moves.
 	t.Setenv("HIVE_SOCKET", "")
-	if real := hdaemon.SocketPath(); sock == real {
+	if real := statedir.SocketPath(); sock == real {
 		t.Errorf("SocketPath() = %q — the real daemon socket; tests can kill a live hived", sock)
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(state, home) {

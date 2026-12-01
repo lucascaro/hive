@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
 	"github.com/lucascaro/hive/internal/dictation"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // enclosingAppBundle walks up from p to the nearest .app directory,
@@ -139,7 +139,7 @@ func RestartDaemon(shutdown func()) error {
 // Resolved per call rather than cached: hivebar's client loop
 // reconnects forever, and the very next reconnect after a restart must
 // find the NEW daemon. Delete with daemon.LegacySocketPath.
-func activeSocket() string { return hdaemon.ActiveSocketPath() }
+func activeSocket() string { return statedir.ActiveSocketPath() }
 
 // socketDead reports whether nothing answers on sock within budget.
 // Dialling, not signalling: a zombie daemon answers signal(0) forever

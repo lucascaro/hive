@@ -133,6 +133,7 @@ jobs:
           - label: Linux
             os: ubuntu-latest
             biome: true      # platform-independent, so Linux leg only
+            go_race: true
             go_e2e: true
             e2e_mock: true
             e2e_real: true
@@ -325,6 +326,17 @@ jobs:
         run: go test ./...
         env:
           TERM: dumb  # deterministic golden file output (no ANSI colors)
+
+      - name: Test (Go, race detector)
+        if: matrix.go_race
+        # The daemon runs three interacting locks (Registry.mu, gitMu,
+        # Session.mu) and many goroutines; a concurrent map write is a
+        # fatal error recover() cannot catch. Linux only: about a minute
+        # on top of the plain run, and the race runtime is the same
+        # everywhere.
+        run: go test -race -count=1 ./internal/... ./cmd/hived/...
+        env:
+          TERM: dumb
 
       - name: Test (Go e2e — real hived binary)
         if: matrix.go_e2e

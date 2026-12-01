@@ -85,7 +85,7 @@ Why a wire mode and not a file drop:
   daemon's existing dispatch own the connection lifecycle.
 - **Same binary.** The hook command is `hived hook` — the daemon binary
   in client mode, already on disk next to the GUI, already knows the
-  socket path resolution (`daemon.SocketPath`). No shell script to
+  socket path resolution (`statedir.SocketPath`). No shell script to
   install, no Node dependency for Claude's side.
 - **Authentication by inheritance.** The daemon injects
   `HIVE_SESSION_ID`, `HIVE_SOCKET` and a fresh per-spawn

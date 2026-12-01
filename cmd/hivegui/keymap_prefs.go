@@ -19,7 +19,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -33,7 +33,7 @@ type Keymap struct {
 }
 
 func keymapPath() string {
-	return filepath.Join(registry.StateDir(), "keymap.json")
+	return filepath.Join(statedir.Path(), "keymap.json")
 }
 
 // loadKeymap reads keymap.json. A missing file means "every default", not

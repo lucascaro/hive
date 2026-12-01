@@ -38,9 +38,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/daemon"
 	"github.com/lucascaro/hive/internal/plugin/pluginassets"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -152,7 +151,7 @@ func defaultPaths() (sock, state string) {
 			defer os.Setenv(k, v)
 		}
 	}
-	return filepath.Clean(daemon.SocketPath()), filepath.Clean(registry.StateDir())
+	return filepath.Clean(statedir.SocketPath()), filepath.Clean(statedir.Path())
 }
 
 // requireLoopback rejects any -addr that is not bound to the loopback

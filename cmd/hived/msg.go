@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -101,8 +101,8 @@ func sendMsg(ref, text string, queue bool, stdout io.Writer) error {
 	if sessionID, sock, err := ideaEnv(); err == nil {
 		return sendMsgFromSession(sessionID, sock, ref, text, stdout)
 	}
-	sock := daemon.ActiveSocketPath()
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	sock := statedir.ActiveSocketPath()
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return err
 	}
 	conn, err := net.DialTimeout("unix", sock, ideaDialTimeout)
