@@ -27,6 +27,7 @@ func TestLogRotatesAtRuntimeWithoutReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = l.Close() })                      // Windows cannot remove an open file
 	if _, err := l.Write([]byte("aaaaaaaa\n")); err != nil { // 9 bytes, under cap
 		t.Fatal(err)
 	}
@@ -48,9 +49,11 @@ func TestOpenLogRotatesOversizedFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "y.log"), []byte(strings.Repeat("z", 20)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenLog("y.log"); err != nil {
+	l, err := OpenLog("y.log")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = l.Close() })
 	if st, _ := os.Stat(filepath.Join(dir, "y.log")); st.Size() != 0 {
 		t.Errorf("fresh log size = %d, want 0", st.Size())
 	}
