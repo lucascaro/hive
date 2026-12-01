@@ -6,10 +6,12 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -90,7 +92,11 @@ func requestPlanReviewAs(t *testing.T, d *Daemon, id, tok string, req wire.PlanR
 	}); err != nil {
 		t.Fatalf("write hello: %v", err)
 	}
-	if err := wire.WriteJSON(c, wire.FramePlanReviewRequest, req); err != nil {
+	// A refused HELLO can close the connection before this write lands
+	// (a slow runner, -race). That is the refusal arriving early, not a
+	// failure here: callers that expect one assert on the ERROR frame.
+	if err := wire.WriteJSON(c, wire.FramePlanReviewRequest, req); err != nil &&
+		!errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("write request: %v", err)
 	}
 	return c
