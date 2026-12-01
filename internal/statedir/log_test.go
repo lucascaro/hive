@@ -61,3 +61,30 @@ func TestOpenLogRotatesOversizedFile(t *testing.T) {
 		t.Errorf("no .1: %v", err)
 	}
 }
+
+func TestOnRotateReceivesNewFile(t *testing.T) {
+	dir := shrinkCap(t, 10)
+	l, err := OpenLog("z.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	var got *os.File
+	calls := 0
+	l.OnRotate(func(f *os.File) {
+		calls++
+		_ = l.File() // must not deadlock: hook runs outside the lock
+		got = f
+	})
+	_, _ = l.Write([]byte("aaaaaaaa\n"))
+	if calls != 0 {
+		t.Fatalf("hook fired without rotation")
+	}
+	_, _ = l.Write([]byte("bbbbbbbb\n"))
+	if calls != 1 || got == nil || got != l.File() {
+		t.Fatalf("calls=%d got=%v; want 1 call with the current file", calls, got)
+	}
+	if got.Name() != filepath.Join(dir, "z.log") {
+		t.Errorf("hook file = %s", got.Name())
+	}
+}

@@ -29,6 +29,7 @@ type Log struct {
 	path string
 	f    *os.File
 	n    int64
+	hook func(*os.File)
 }
 
 // OpenLog opens name under the state dir for appending. Best-effort:
@@ -80,26 +81,45 @@ func (l *Log) rotate() {
 	_ = l.open()
 }
 
+// OnRotate registers fn to be called with the new file after each
+// runtime rotation (not the rotation inside OpenLog). fn runs with no
+// Log lock held, so it may call File or Write. Use it to re-point
+// anything holding the old descriptor, e.g. debug.SetCrashOutput.
+func (l *Log) OnRotate(fn func(*os.File)) {
+	l.mu.Lock()
+	l.hook = fn
+	l.mu.Unlock()
+}
+
 // Write implements io.Writer; it is safe for concurrent use. A log that
 // could not be reopened swallows the write rather than failing callers
 // (log.Printf has nowhere to report it).
 func (l *Log) Write(p []byte) (int, error) {
+	n, hook, nf, err := l.write(p)
+	if hook != nil && nf != nil {
+		hook(nf)
+	}
+	return n, err
+}
+
+func (l *Log) write(p []byte) (n int, hook func(*os.File), nf *os.File, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.f == nil {
 		if l.open() != nil {
-			return len(p), nil
+			return len(p), nil, nil, nil
 		}
 	}
 	if l.n > 0 && l.n+int64(len(p)) > logCap {
 		l.rotate()
 		if l.f == nil {
-			return len(p), nil
+			return len(p), nil, nil, nil
 		}
+		hook, nf = l.hook, l.f
 	}
-	n, err := l.f.Write(p)
+	n, err = l.f.Write(p)
 	l.n += int64(n)
-	return n, err
+	return n, hook, nf, err
 }
 
 // Close closes the file; later writes reopen it.
