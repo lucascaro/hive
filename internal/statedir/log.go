@@ -45,6 +45,9 @@ func OpenLog(name string) (*Log, error) {
 	}
 	if l.n >= logCap {
 		l.rotate() // oversized from a previous run
+		if l.f == nil {
+			return nil, os.ErrInvalid
+		}
 	}
 	return l, nil
 }
@@ -63,30 +66,52 @@ func (l *Log) open() error {
 	return nil
 }
 
-// rotate moves the file aside and reopens a fresh one. A failed rename
-// is ignored — worst case we keep appending to the oversized file,
-// which beats losing logging. If the reopen fails the old handle stays
-// in use.
+// rotate closes the file, moves it aside and reopens a fresh one. The
+// close comes first because Windows cannot rename an open file. A failed
+// rename is ignored — worst case we keep appending to the oversized
+// file, which beats losing logging. If the reopen fails, f is nil and
+// writes are dropped until the next rotation attempt succeeds.
 func (l *Log) rotate() {
-	old := l.f
-	_ = os.Rename(l.path, l.path+".1")
-	if err := l.open(); err != nil {
-		l.f = old
-		return
+	if l.f != nil {
+		l.f.Close()
+		l.f = nil
 	}
-	old.Close()
+	_ = os.Rename(l.path, l.path+".1")
+	_ = l.open()
 }
 
-// Write implements io.Writer; it is safe for concurrent use.
+// Write implements io.Writer; it is safe for concurrent use. A log that
+// could not be reopened swallows the write rather than failing callers
+// (log.Printf has nowhere to report it).
 func (l *Log) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.f == nil {
+		if l.open() != nil {
+			return len(p), nil
+		}
+	}
 	if l.n > 0 && l.n+int64(len(p)) > logCap {
 		l.rotate()
+		if l.f == nil {
+			return len(p), nil
+		}
 	}
 	n, err := l.f.Write(p)
 	l.n += int64(n)
 	return n, err
+}
+
+// Close closes the file; later writes reopen it.
+func (l *Log) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
 }
 
 // File is the file currently being written. It changes on rotation, so
