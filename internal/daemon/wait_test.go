@@ -451,9 +451,9 @@ func TestWaitedRoundTrips(t *testing.T) {
 // outlive it, then answer.
 func TestWaitSessionSurvivesPastTheSessionIdleDeadline(t *testing.T) {
 	skipOnWindows(t)
-	orig := sessionModeIdleDeadline
-	sessionModeIdleDeadline = 150 * time.Millisecond
-	t.Cleanup(func() { sessionModeIdleDeadline = orig })
+	orig := sessionModeIdleDeadline.Load()
+	sessionModeIdleDeadline.Store(int64(150 * time.Millisecond))
+	t.Cleanup(func() { sessionModeIdleDeadline.Store(orig) })
 
 	d := startTestDaemon(t)
 	caller := bootstrapSessionID(t, d)
@@ -477,7 +477,7 @@ func TestWaitSessionSurvivesPastTheSessionIdleDeadline(t *testing.T) {
 	if err := wire.WriteJSON(c, wire.FrameWaitSession, wire.WaitSessionReq{SessionID: "worker"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * sessionModeIdleDeadline)
+	time.Sleep(5 * time.Duration(sessionModeIdleDeadline.Load()))
 	reportTool(t, d, wire.AgentEvent{SessionID: e.ID, Kind: wire.AgentEventIdle})
 
 	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
