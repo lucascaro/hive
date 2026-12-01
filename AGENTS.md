@@ -401,7 +401,7 @@ These skills are provided by [hivesmith](https://github.com/lucascaro/hivesmith)
 - **TRIAGE** — Classify (bug/enhancement), set complexity (S/M/L), accept or reject, set priority in BACKLOG.md.
 - **RESEARCH** — Explore relevant code, document findings in the feature file's Research section. For deep dives, create `research/<slug>/RESEARCH.md`.
 - **PLAN** — Write implementation steps, files to change, test strategy, risks. Get user approval before advancing.
-- **IMPLEMENT** — Create branch, code, test, update CHANGELOG.md and docs per the Documentation Maintenance rules above, open PR referencing `Fixes #<number>`.
+- **IMPLEMENT** — Create branch, code, test, add a `.changesets/` entry and update docs per the Documentation Maintenance rules above, open PR referencing `Fixes #<number>`.
 - **DONE** — After PR merge, move file to `features/completed/`, update BACKLOG.md (remove from Active, add to Completed).
 
 ### GitHub Labels
@@ -436,13 +436,6 @@ Key routing rules:
 - Save progress, checkpoint, resume → invoke checkpoint
 - Code quality, health check → invoke health
 
-## Knowledge Graph (Graphify)
-
-This repository uses Graphify to maintain a structural map of its logic and assets.
-
-- **Orientation:** Always read `graphify-out/GRAPH_REPORT.md` before attempting repo-wide refactors.
-- **Workflow:** If you need to understand how module A connects to module B, use `graphify query`.
-- **Sync:** Run `graphify . --update` after every significant file change to ensure your local map remains accurate.
 
 ## Project-specific verification
 
@@ -511,13 +504,13 @@ Canonical lifecycle: `TRIAGE → RESEARCH → PLAN → IMPLEMENT → REVIEW → 
 
 The legacy `features/` layout is read with one-release fallback; new work lands in `docs/`.
 
-**Changelog:** user-visible changes go under `## [Unreleased]` in `CHANGELOG.md` via `/hs-changelog-update`. `/hs-release` stamps the date and cuts the tag — do not edit release dates by hand.
+**Changelog:** user-visible changes add a `.changesets/<slug>.md` entry via `/hs-changelog-update`; `CHANGELOG.md` is generated from them and never edited by hand. `/hs-release` stamps the date and cuts the tag — do not edit release dates by hand.
 
 **Build / test / lint commands** — `/hs-feature-implement` expects all of these to pass before opening a PR:
 
-- **Build:** `<command>`
-- **Lint:** `<command>`
-- **Tests:** `<command>`
-- **Everything:** `<single command that runs all of the above>`
+- **Build:** `./build.sh`
+- **Lint:** `for os in darwin linux windows; do GOOS=$os go vet ./...; done`, `npx biome ci .` and `npm run typecheck` (in `cmd/hivegui/frontend`), `scripts/ui-lint.sh`
+- **Tests:** `scripts/test.sh` (go · unit · dom · e2e); `npm run test:e2e:real` for the real-daemon suite
+- **Everything:** no single command yet — run the lint line, then `scripts/test.sh`
 <!-- END HIVESMITH -->
 
