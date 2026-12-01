@@ -144,5 +144,10 @@ drivers in system config are admin-installed and stay as they are.
   were not run locally; CI runs the runner images' git.
 - Asset gating reads `plugins.json` on every request. It is a small file,
   and requests are few (one module and one stylesheet per plugin load).
+- Windows, unverified: if a GUI asset read holds `plugins.json` open while
+  the daemon's atomic save renames over it, the rename may fail (Go's
+  `os.Open` does not request `FILE_SHARE_DELETE`). `SetEnabled` would then
+  return an error and the user retries. The window is the duration of a
+  single read. Filed as a follow-up.
 
 ## PR convergence ledger
