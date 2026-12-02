@@ -34,23 +34,30 @@ import (
 // (an unrecovered panic, a fatal error such as a concurrent map write, a
 // SIGQUIT goroutine dump) to f. Without it all three go to stderr, which
 // is /dev/null for a GUI-spawned daemon, and one panic kills every agent
-// with no trace. It is hived.log rather than a separate file: one place to
-// look, the trace lands right after the log lines that led up to it, and
-// SetCrashOutput duplicates the descriptor so the O_APPEND writes cannot
-// interleave with log's. Best-effort: failure only costs the trace.
+// with no trace. Best-effort: failure only costs the trace.
 func installCrashOutput(f *os.File) {
 	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
 		log.Printf("hived: crash output: %v", err)
 	}
 }
 
-// crashOutputFollows installs crash output on the log's current file and
-// re-installs it after every rotation. SetCrashOutput dups the descriptor
-// it is given, so without the hook a trace would go to hived.log.1 after
-// one rotation and to an unlinked file after two.
-func crashOutputFollows(l *statedir.Log) {
-	installCrashOutput(l.File())
-	l.OnRotate(installCrashOutput)
+// crashLogName is the file crash traces go to. It is not hived.log:
+// SetCrashOutput keeps its own duplicate of the descriptor for the life
+// of the process, and on Windows that open handle stops hived.log from
+// being renamed, which would silently end its rotation. Crashes are rare,
+// so this file is append-only and never rotated.
+const crashLogName = "hived-crash.log"
+
+// openCrashOutput points crash output at crashLogName under dir.
+// SetCrashOutput dups the descriptor, so ours is closed straight away.
+func openCrashOutput(dir string) {
+	f, err := os.OpenFile(filepath.Join(dir, crashLogName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		log.Printf("hived: crash output: %v", err)
+		return
+	}
+	installCrashOutput(f)
+	_ = f.Close()
 }
 
 func main() {
@@ -138,8 +145,8 @@ func main() {
 	if f, err := statedir.OpenLog("hived.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hived: log tee to %s", filepath.Join(stateDir, "hived.log"))
-		crashOutputFollows(f)
 	}
+	openCrashOutput(stateDir)
 
 	// Opt out of OS execution-speed throttling. The daemon needs this more
 	// than the GUI does: it is spawned detached with no window, so Windows

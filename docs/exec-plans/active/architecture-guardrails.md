@@ -21,7 +21,7 @@ Spec: [architecture-guardrails](../../product-specs/architecture-guardrails.md)
 
 ## Steps
 - Move `StateDir`/`StateDirOverridden` to `statedir.Path`/`Overridden`; callers moved, no alias.
-- Move `OpenLogFile` to `statedir.OpenLog` returning `*Log` (an io.Writer, with `File()` for one-shot uses like `SetCrashOutput`); rotate on write past the cap.
+- Move `OpenLogFile` to `statedir.OpenLog` returning `*Log` (an io.Writer); rotate on write past the cap.
 - Move the socket path and dir-check helpers from `internal/daemon/socket.go` to `internal/statedir/socket.go`; `listenUnix` stays in daemon.
 - Add archtest; prove by mutation (import session from hivegui, registry from hivebar).
 - CI step, DESIGN.md and AGENTS.md updates.
@@ -33,7 +33,7 @@ Spec: [architecture-guardrails](../../product-specs/architecture-guardrails.md)
 statedir tests move with the code, plus new rotation tests (at runtime and at open); archtest mutation; `go test -race` over the target packages; vet on three GOOS.
 
 ## Risks
-- `hived.log` rotation changes `File()` identity; `SetCrashOutput` dups the fd, so it keeps the generation it was given (it follows the file into `.1`). Acceptable; noted in the PR.
+- Crash output and rotation conflict if they share `hived.log`. `SetCrashOutput` holds a duplicate handle for the process lifetime. On Windows that handle blocks the rename, so rotation silently stops. Elsewhere, traces follow the old file into `.1` and then into an unlinked inode. Resolved: crash traces go to a separate, never-rotated `hived-crash.log` (see the daemon-crash-safety decision log). `TestCrashOutputLeavesLogRotating` pins this on all three CI OSes.
 - A second capped-log implementation now sits beside `internal/plugin/log.go` (left untouched to avoid colliding with the concurrent plugin hardening PR). Follow-up: have plugin use `statedir`.
 
 ## PR convergence ledger
