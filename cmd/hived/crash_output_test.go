@@ -48,39 +48,43 @@ func TestInstallCrashOutputCapturesPanic(t *testing.T) {
 
 const crashRotateHelperEnv = "HIVED_CRASH_ROTATE_HELPER"
 
-// TestCrashOutputFollowsLogRotation: after the log rotates twice, a
-// panic's trace must land in the current hived.log, not in the rotated
-// or deleted file the original descriptor pointed at.
-func TestCrashOutputFollowsLogRotation(t *testing.T) {
-	if os.Getenv(crashRotateHelperEnv) != "" {
+// TestCrashOutputLeavesLogRotating: with crash output installed, hived.log
+// must still rotate (on Windows a handle held on it blocks the rename),
+// and a later panic's trace must land in hived-crash.log.
+func TestCrashOutputLeavesLogRotating(t *testing.T) {
+	if dir := os.Getenv(crashRotateHelperEnv); dir != "" {
 		l, err := statedir.OpenLog("hived.log")
 		if err != nil {
 			os.Exit(3)
 		}
-		crashOutputFollows(l)
+		openCrashOutput(dir)
 		chunk := []byte(strings.Repeat("x", 1<<20-1) + "\n")
-		for i := 0; i < 20; i++ { // 20 MiB: two rotations at the 8 MiB cap
+		for i := 0; i < 20; i++ { // 20 MiB: past the 8 MiB cap twice
 			if _, err := l.Write(chunk); err != nil {
 				os.Exit(4)
 			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "hived.log.1")); err != nil {
+			os.Exit(5)
 		}
 		panic("hived-rotate-crash-marker")
 	}
 
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashOutputFollowsLogRotation$")
-	cmd.Env = append(os.Environ(), crashRotateHelperEnv+"=1", "HIVE_STATE_DIR="+dir, "HIVE_SOCKET="+filepath.Join(dir, "s.sock"))
-	if err := cmd.Run(); err == nil {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashOutputLeavesLogRotating$")
+	cmd.Env = append(os.Environ(), crashRotateHelperEnv+"="+dir, "HIVE_STATE_DIR="+dir, "HIVE_SOCKET="+filepath.Join(dir, "s.sock"))
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 5 {
+		t.Fatal("hived.log did not rotate with crash output installed")
+	}
+	if err == nil {
 		t.Fatal("helper exited cleanly; expected a panic")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "hived.log.1")); err != nil {
-		t.Fatalf("log never rotated: %v", err)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "hived.log"))
+	b, err := os.ReadFile(filepath.Join(dir, crashLogName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(b), "hived-rotate-crash-marker") {
-		t.Fatal("panic trace missing from the current hived.log after rotation")
+		t.Fatalf("panic trace missing from %s", crashLogName)
 	}
 }
