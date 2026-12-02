@@ -31,14 +31,14 @@ func moduleRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(wd, "..", ".."))
 }
 
-// trackSources opens every Go file under cmd/ and internal/ so `go test`
+// trackSources opens every Go file under cmd/, internal/ and plugins/ so `go test`
 // records them as inputs. The import graph comes from a `go list` child
 // the test cache cannot see; without this, adding a forbidden import
 // would replay a cached pass.
 func trackSources(t *testing.T) {
 	t.Helper()
 	root := moduleRoot(t)
-	for _, dir := range []string{"cmd", "internal"} {
+	for _, dir := range []string{"cmd", "internal", "plugins"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".go") {
 				if f, err := os.Open(p); err == nil {
@@ -132,8 +132,8 @@ func TestLayerDirection(t *testing.T) {
 		pkg       string
 		forbidden []string
 	}{
-		{"internal/wire", []string{"internal/"}}, // any Hive package (self excluded below)
-		{"internal/statedir", []string{"internal/"}},
+		{"internal/wire", []string{""}}, // "" = any Hive package (self excluded below)
+		{"internal/statedir", []string{""}},
 		{"internal/session", []string{"internal/registry", "internal/daemon"}},
 		{"internal/agent", []string{"internal/registry", "internal/daemon"}},
 		{"internal/worktree", []string{"internal/registry", "internal/daemon"}},
@@ -151,7 +151,7 @@ func TestLayerDirection(t *testing.T) {
 					continue
 				}
 				for _, f := range c.forbidden {
-					if dep == mod+f || (strings.HasSuffix(f, "/") && strings.HasPrefix(dep, mod+f)) {
+					if dep == mod+f || ((f == "" || strings.HasSuffix(f, "/")) && strings.HasPrefix(dep, mod+f)) {
 						t.Errorf("%s must not depend on %s", c.pkg, strings.TrimPrefix(dep, mod))
 					}
 				}
