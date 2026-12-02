@@ -1,10 +1,11 @@
 ---
 issue: 597
+pr: 598
 title: Open plain-text file:// links in a session
 type: enhancement
 complexity: S
 priority: P2
-stage: IMPLEMENT
+stage: REVIEW
 ---
 
 # Open plain-text file:// links in a session

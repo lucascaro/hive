@@ -3,8 +3,8 @@
 - **Spec:** [docs/product-specs/597-open-plain-text-file-links-in-a-session.md](../../product-specs/597-open-plain-text-file-links-in-a-session.md)
 - **Issue:** #597
 - **Status:** active
-- **PR:**
-- **Branch:**
+- **PR:** #598
+- **Branch:** feature/597-open-plain-text-file-links
 
 ## Summary
 
@@ -180,5 +180,6 @@ Independent reviewer (hs-reviewer subagent), two rounds.
 ## Progress
 
 - **2026-12-02** — Spec, issue #597, research done.
+- **2026-12-02** — Implemented; unit, dom, e2e, biome, typecheck and ui-lint green. xterm's Linkifier source confirms one activation per cell, earliest-registered provider first (OscLinkProvider), pinned by a real-pointer e2e. PR #598 opened.
 
 ## PR convergence ledger
