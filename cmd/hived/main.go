@@ -44,6 +44,15 @@ func installCrashOutput(f *os.File) {
 	}
 }
 
+// crashOutputFollows installs crash output on the log's current file and
+// re-installs it after every rotation. SetCrashOutput dups the descriptor
+// it is given, so without the hook a trace would go to hived.log.1 after
+// one rotation and to an unlinked file after two.
+func crashOutputFollows(l *statedir.Log) {
+	installCrashOutput(l.File())
+	l.OnRotate(installCrashOutput)
+}
+
 func main() {
 	// `hived hook` is a first positional subcommand, dispatched before
 	// flag.Parse so it never has to agree with the daemon's flag set
@@ -129,7 +138,7 @@ func main() {
 	if f, err := statedir.OpenLog("hived.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hived: log tee to %s", filepath.Join(stateDir, "hived.log"))
-		installCrashOutput(f)
+		crashOutputFollows(f)
 	}
 
 	// Opt out of OS execution-speed throttling. The daemon needs this more
