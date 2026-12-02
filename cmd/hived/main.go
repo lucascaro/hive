@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +29,20 @@ import (
 	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/session"
 )
+
+// installCrashOutput sends what the Go runtime writes as the process dies
+// (an unrecovered panic, a fatal error such as a concurrent map write, a
+// SIGQUIT goroutine dump) to f. Without it all three go to stderr, which
+// is /dev/null for a GUI-spawned daemon, and one panic kills every agent
+// with no trace. It is hived.log rather than a separate file: one place to
+// look, the trace lands right after the log lines that led up to it, and
+// SetCrashOutput duplicates the descriptor so the O_APPEND writes cannot
+// interleave with log's. Best-effort: failure only costs the trace.
+func installCrashOutput(f *os.File) {
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		log.Printf("hived: crash output: %v", err)
+	}
+}
 
 func main() {
 	// `hived hook` is a first positional subcommand, dispatched before
@@ -114,6 +129,7 @@ func main() {
 	if f, err := registry.OpenLogFile("hived.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hived: log tee to %s", filepath.Join(stateDir, "hived.log"))
+		installCrashOutput(f)
 	}
 
 	// Opt out of OS execution-speed throttling. The daemon needs this more

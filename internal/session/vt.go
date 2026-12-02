@@ -12,8 +12,11 @@ package session
 import (
 	"bytes"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hinshun/vt10x"
 )
@@ -118,7 +121,54 @@ type VT struct {
 	// be told about again, because our snapshot preamble (DECSTR) clears
 	// them and the program never re-sends them. See decmodes.go.
 	decModes decModeTracker
+
+	// panics counts emulator panics recovered by guard; lastPanicLog is
+	// when the last one was logged. Guarded by mu.
+	panics       int
+	lastPanicLog time.Time
+	// testPanic, when set, is called at the top of every guarded entry
+	// point (with its name) so a test can inject a panic. Tests only.
+	testPanic func(op string)
 }
+
+// panicLogEvery rate-limits the recovered-panic log line per VT (one VT
+// is one session): a malformed stream that panics on every read must not
+// flood hived.log.
+const panicLogEvery = time.Minute
+
+// guard is deferred, AFTER v.mu.Lock's own `defer v.mu.Unlock()`, by
+// every method that drives the emulator. Defers run LIFO, so guard runs
+// while v.mu is still held and the method then returns normally to its
+// caller: any lock the caller holds around it (Session.mu in deliver)
+// is released by the caller's own defer exactly as on a clean return.
+// Nothing here recovers in Session's or the registry's critical
+// sections, only in the VT's own: the panic came from vt10x, whose only
+// state is v.term, and guard replaces that wholesale, so no half-mutated
+// emulator survives. The raw ring and history are plain byte slices
+// updated before the emulator is entered, and stay valid.
+//
+// The recovered method returns its named results' zero values. The
+// session's PTY child and the byte stream fanned out to clients are
+// untouched: only the server-side mirror used for reattach snapshots
+// and state detection is reset to a blank screen of the same size.
+func (v *VT) guard(op string, cols, rows int) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	v.panics++
+	if v.panics == 1 || time.Since(v.lastPanicLog) >= panicLogEvery {
+		v.lastPanicLog = time.Now()
+		log.Printf("session vt: panic in %s (#%d), emulator reset to blank %dx%d: %v\n%s",
+			op, v.panics, cols, rows, r, debug.Stack())
+	}
+	v.term = vt10x.New(vt10x.WithSize(cols, rows))
+	v.preScratch = nil
+}
+
+// size is the grid size to rebuild after a panic. Read before the
+// emulator is touched, so a panic inside it cannot take it with it.
+func (v *VT) size() (cols, rows int) { return v.term.Size() }
 
 // Title returns the window title the program most recently set via
 // OSC 0 / OSC 2, or "" when it never set one. Taken under the same mutex
@@ -132,6 +182,8 @@ type VT struct {
 func (v *VT) Title() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	cols, rows := v.size()
+	defer v.guard("Title", cols, rows)
 	return v.term.Title()
 }
 
@@ -175,7 +227,11 @@ func (v *VT) Write(p []byte) (int, error) {
 	v.appendRing(p)
 	v.decModes.feed(p)
 
-	cols, rows := v.term.Size()
+	cols, rows := v.size()
+	defer v.guard("Write", cols, rows)
+	if v.testPanic != nil {
+		v.testPanic("Write")
+	}
 	// The eviction heuristic can only see rows-1 lines of scroll per pass
 	// (it looks for the pre-write row that became the new top row). A PTY
 	// read is up to 64 KiB — on a high-output session that is hundreds of
@@ -684,6 +740,10 @@ func (v *VT) Resize(cols, rows int) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	defer v.guard("Resize", cols, rows)
+	if v.testPanic != nil {
+		v.testPanic("Resize")
+	}
 	v.term.Resize(cols, rows)
 	return nil
 }
@@ -703,7 +763,11 @@ func (v *VT) RenderSnapshot() []byte {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	cols, rows := v.term.Size()
+	cols, rows := v.size()
+	defer v.guard("RenderSnapshot", cols, rows)
+	if v.testPanic != nil {
+		v.testPanic("RenderSnapshot")
+	}
 	if cols <= 0 || rows <= 0 {
 		return []byte("\x1b[!p\x1b[3J\x1b[2J\x1b[H")
 	}
@@ -1018,6 +1082,8 @@ func writeColor(buf *bytes.Buffer, c vt10x.Color, isFG bool) {
 func (v *VT) ScreenText() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	cols, rows := v.size()
+	defer v.guard("ScreenText", cols, rows)
 	return v.screenTextLocked()
 }
 
@@ -1028,6 +1094,8 @@ func (v *VT) ScreenText() string {
 func (v *VT) ScreenSnapshot() (string, uint64) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	cols, rows := v.size()
+	defer v.guard("ScreenSnapshot", cols, rows)
 	return v.screenTextLocked(), v.screenDigestLocked()
 }
 
@@ -1070,6 +1138,8 @@ func (v *VT) screenTextLocked() string {
 func (v *VT) ScreenDigest() uint64 {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	cols, rows := v.size()
+	defer v.guard("ScreenDigest", cols, rows)
 	return v.screenDigestLocked()
 }
 
