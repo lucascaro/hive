@@ -24,7 +24,10 @@ Workflow worktrees can be cut from any commit-ish (`docs/plugins.md` ~:496), so 
 1. Folder trust is its own per-project setting, stored with the project. It defaults to **not trusted** for new projects. Existing projects keep their current effective trust (migration), so nothing changes silently for current users.
 2. The add-project and edit-project dialogs show a "Trust this folder's agent config (hooks, MCP servers)" choice that names the consequence.
 3. Starting a session in an untrusted project shows a non-blocking notice once, with a way to grant trust.
-4. Worktrees inherit trust only when their base is a branch of the project's own `origin`/local branches. They don't inherit it for arbitrary fetched commits.
+   - Claude ACP: the untrusted setting is enforced (no `.claude` hooks, `.mcp.json` or `apiKeyHelper`).
+   - Codex and Pi: their adapters run folder config regardless, so Hive cannot enforce the setting. Before such a session starts in an untrusted project, Hive asks for confirmation that names what will run. The plan must check whether each adapter offers a flag to suppress folder config and use it if so.
+4. Worktrees inherit trust only when their base commit is reachable from a ref the project already trusted at the time trust was granted, such as `origin/<default>` or a branch recorded with the grant. A local branch name alone is not proof of provenance, because a user can point one at a fetched foreign commit.
+5. Migration: if the new rule revokes trust from an existing worktree, Hive shows it once on that worktree's row, with a way to re-grant.
 
 ## Success criteria
 1. Registry tests:

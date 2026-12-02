@@ -20,10 +20,12 @@ The macOS updater pins the Team ID and runs `codesign --strict -R` and `spctl` b
 
 ## Desired behavior
 Pick one in the plan:
-- **(a) Detached signature.** Sign `checksums.txt` with an ed25519 key (minisign or Go's `crypto/ed25519`) whose public key is compiled into the GUI. The private key lives only in CI secrets. The updater refuses a release whose signature is missing or invalid, and says so plainly.
+- **(a) Detached signature.** Sign `checksums.txt` with an ed25519 key (minisign or Go's `crypto/ed25519`) whose public key is compiled into the GUI. The private key never reaches CI (see key custody below). The updater refuses a release whose signature is missing or invalid, and says so plainly.
 - **(b) Authenticode.** Sign the Windows binaries, and have the updater verify the publisher before swapping. Needs a certificate, which costs money and needs provisioning.
 
 The recommendation is (a): no certificate cost, works the same for all platforms, and can be added for Linux later.
+
+**Key custody is the whole point.** If the signing key is a CI secret readable by the release workflow, a compromised workflow can sign a malicious manifest, which defeats (a). The signing step must sit outside the workflow's control: the maintainer signs `checksums.txt` locally (or with a hardware key) after CI uploads the artifacts, and the release is published only once the signature is attached. The plan must state who holds the key and how it is rotated.
 
 ## Success criteria
 1. A tampered `checksums.txt`, a missing `.sig`, or a signature from the wrong key each makes the update refuse with a clear message. Tested.

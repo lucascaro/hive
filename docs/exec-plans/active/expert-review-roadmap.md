@@ -44,7 +44,7 @@ Order follows dependency and leverage. Each item gets an exec plan before code.
    - Ship the frame table and allowlist policy first (the security win), then capabilities, then codegen.
    - It unblocks 3, 8 and 9.
 2. [windows-update-signature](../../product-specs/windows-update-signature.md) (P1, M). Independent. Key custody is the user's decision.
-3. [explicit-folder-trust](../../product-specs/explicit-folder-trust.md) (P1, M). Independent.
+3. [explicit-folder-trust](../../product-specs/explicit-folder-trust.md) (P1, M). Can start before 1. Item 1 only gives its trust setting a capability-gated wire shape.
 4. [workflow-engine-review-and-completion](../../product-specs/workflow-engine-review-and-completion.md) (P1, L). Review first, then the agreed finish line.
 5. [context-sidebar-attention-queue](../../product-specs/context-sidebar-attention-queue.md) (P1, L). Needs a design pass first. It will also host the workflow GUI and plan review.
 6. [cross-agent-orchestration-parity](../../product-specs/cross-agent-orchestration-parity.md) (P2, M). Goes with 4, since the engine is the proposed cross-agent orchestrator.

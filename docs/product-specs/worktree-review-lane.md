@@ -20,7 +20,7 @@ As agents get more capable, the bottleneck moves from writing code to reviewing 
 
 ## Desired behavior
 1. From a session or a worktree row, open a read-only review view of the worktree's changes against its base branch: file list with +/- counts, then a unified diff per file. It includes uncommitted changes.
-2. Line comments: select lines, write a comment. "Send to agent" delivers all pending comments as one message through the existing `SEND_TO_SESSION` path, formatted as `file:line` references.
+2. Line comments: select lines, write a comment. "Send to agent" delivers all pending comments as one message through the existing `SEND_TO_SESSION` path, formatted as `file:line` references against the worktree's current content. A comment on a deleted line, or in a deleted file, carries the diff side, the base revision and the quoted deleted text instead, so the agent can locate it.
 3. Optional **checks**: a per-project command (test/lint). It runs in the worktree after the agent's turn ends (idle), or on demand. Pass/fail and its age show on the session row, and the failure output can be sent to the agent the same way.
 4. Actions: open the file in the configured editor (existing ⇧⌘-click editor), and open or create a PR via `gh` when available.
 

@@ -35,7 +35,7 @@ Claude now ships native agent teams, which overlap the agent-led track for Claud
 ## Desired behavior
 1. A capability matrix, agent × {state detection, message delivery, plan review, result submission, spawn, wait}, committed to `docs/design-docs/agent-orchestration.md`. It is generated from the agent catalog where possible, so it can't drift.
 2. A uniform delivery contract. Every agent receives a message as one turn, never as split lines:
-   - Use bracketed paste where the target has enabled it (mode 2004 is already tracked).
+   - Use bracketed paste where the target has enabled it (the session VT records mode 2004 in a private field; add an exported accessor on `Session` for `internal/registry/deliver.go` to read).
    - Refuse delivery to plain shell sessions unless explicitly forced, so a message is never run line-by-line as commands.
 3. `hived session wait` and `list` give the same state semantics for every agent, documenting which tier (hook, ACP or heuristic) reported each state.
 4. Decide, with the user, how the agent-led track (391) and the engine relate. Proposed: the engine is the cross-agent orchestrator; 389/390 stay as primitives; 391 stays parked unless the engine needs it.

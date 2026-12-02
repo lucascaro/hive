@@ -509,8 +509,8 @@ The legacy `features/` layout is read with one-release fallback; new work lands 
 **Build / test / lint commands** — `/hs-feature-implement` expects all of these to pass before opening a PR:
 
 - **Build:** `./build.sh`
-- **Lint:** `for os in darwin linux windows; do GOOS=$os go vet ./...; done`, `npx biome ci .` and `npm run typecheck` (in `cmd/hivegui/frontend`), `scripts/ui-lint.sh`
+- **Lint:** `(for os in darwin linux windows; do GOOS=$os go vet ./... || exit 1; done)` (the subshell fails on the first failing GOOS), `npx biome ci .` and `npm run typecheck` (in `cmd/hivegui/frontend`), `scripts/ui-lint.sh`
 - **Tests:** `scripts/test.sh` (go · unit · dom · e2e); `npm run test:e2e:real` for the real-daemon suite
-- **Everything:** no single command yet — run the lint line, then `scripts/test.sh`
+- **Everything:** no single command yet — run `./build.sh`, the lint line, `scripts/test.sh`, then `npm run test:e2e:real`
 <!-- END HIVESMITH -->
 
