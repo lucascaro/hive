@@ -13,6 +13,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 | P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
 | P2 | — | In-house VT emulator (replace hinshun/vt10x) | IMPLEMENT | [in-house-vt-emulator](in-house-vt-emulator.md) |
+| P2 | — | Small UX and accessibility fixes: dialog hints, reduced motion, link targets | IMPLEMENT | [small-ux-a11y-fixes](small-ux-a11y-fixes.md) |
 | — | #142 | vt snapshot: CJK / wide-char column misalignment | TRIAGE | [142-vt-snapshot-cjk-wide-char-column-misalignment](142-vt-snapshot-cjk-wide-char-column-misalignment.md) |
 | P3 | #512 | Handoff: an agent passes its work to a new session | RESEARCH | [512-handoff-an-agent-passes-its-work-to-a-new-session](512-handoff-an-agent-passes-its-work-to-a-new-session.md) |
 | P3 | — | Move SocketPath out of internal/daemon so clients stop linking the daemon | TRIAGE | [331-move-socketpath-out-of-internal-daemon](331-move-socketpath-out-of-internal-daemon.md) |

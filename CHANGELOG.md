@@ -29,6 +29,7 @@ Confirmation dialogs now show their keys — `[enter]` to choose and `[esc]` to 
 The new-session launcher no longer runs off the bottom of the window for a project near the bottom of the sidebar: it opens above the project header when it does not fit below, and scrolls when the window is too short for either.
 The menu bar now restarts when Hive starts from a newer build, so it no longer keeps showing the old version until you log out.
 Reopening or unarchiving a session while its close is still finishing is now refused with "still closing; try again" instead of silently losing the reopened session's files and pins.
+The New/Edit project dialog now shows its `[enter]` and `[esc]` hints, the grid tile attention pulse honours reduced motion and matches the sidebar rhythm, and hovering a terminal link shows where it really goes. A link whose text looks like a URL for a different site now asks before opening.
 Windows: pasting with Ctrl+Shift+V while the clipboard holds an image and no text no longer fails with "paste failed: The operation completed successfully." In Claude Code and Codex sessions Hive now sends the agent its image-paste key (Alt+V), so the agent attaches the image itself; other sessions show "Clipboard holds an image, not text" instead.
 
 ### Security
