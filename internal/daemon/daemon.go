@@ -1479,7 +1479,18 @@ func (d *Daemon) pluginRefusal(principal string, ft wire.FrameType, payload []by
 		return why
 	}
 	own, _ := wire.ParsePrincipal(principal)
+	const hooksWhy = "running repo hooks outside the sandbox is the user's choice"
 	switch ft {
+	case wire.FrameCreateProject:
+		var req wire.CreateProjectReq
+		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks {
+			return hooksWhy
+		}
+	case wire.FrameUpdateProject:
+		var req wire.UpdateProjectReq
+		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks != nil && *req.RunWorktreeHooks {
+			return hooksWhy
+		}
 	case wire.FrameResolvePrompt:
 		var req wire.ResolvePromptReq
 		if jsonUnmarshal(payload, &req) == nil && req.Paste {
