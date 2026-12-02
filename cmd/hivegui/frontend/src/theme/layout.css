@@ -182,7 +182,7 @@ body.resizing-sidebar #app { transition: none; }
 }
 
 #terms.grid .term-host.in-grid.attention {
-  animation: hive-tile-attention 1.2s ease-in-out infinite;
+  animation: hive-tile-attention var(--motion-pulse) ease-in-out infinite;
 }
 
 #minimized-tray {
