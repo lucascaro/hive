@@ -184,3 +184,13 @@ Independent reviewer (hs-reviewer subagent), two rounds.
 
 ## PR convergence ledger
 - **2026-12-02 iter 1** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: 339fceb.
+
+## Gate verdict
+
+- **2026-12-02** — verdict: PASS; phase: —; checks: 14 passed / 0 failed / 0 followups; followups: none; one-line: all 6 success criteria met, 4 non-goals respected, docs accurate, no accepted decision records.
+  - 2026-12-02 dimensions:
+    - acceptance — PASS — vitest file-links 44/44, e2e file-links 7/7, `go test -run 'Launchable|OpenFile'` ok; no Go diff; DOM test pins remote-host never reaching ResolveFilePaths.
+    - non-goals — PASS — modifier gesture untouched, no allowlist, query/fragment dropped, `allowedURL` unchanged.
+    - doc accuracy — PASS — changeset schema ok, README row and features.json blurb updated, whats-new test 20/20, CHANGELOG/index untouched.
+    - decision records — PASS — `hs-decision check`: 0 rule(s) ok; no accepted records.
+  - 2026-12-02 proposed records: none — verdict set no direction
