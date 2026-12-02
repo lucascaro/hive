@@ -5,7 +5,7 @@ title: Open plain-text file:// links in a session
 type: enhancement
 complexity: S
 priority: P2
-stage: REVIEW
+stage: GATE
 ---
 
 # Open plain-text file:// links in a session

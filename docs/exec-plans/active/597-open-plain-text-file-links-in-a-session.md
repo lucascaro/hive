@@ -183,3 +183,4 @@ Independent reviewer (hs-reviewer subagent), two rounds.
 - **2026-12-02** — Implemented; unit, dom, e2e, biome, typecheck and ui-lint green. xterm's Linkifier source confirms one activation per cell, earliest-registered provider first (OscLinkProvider), pinned by a real-pointer e2e. PR #598 opened.
 
 ## PR convergence ledger
+- **2026-12-02 iter 1** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: 339fceb.
