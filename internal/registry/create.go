@@ -1049,7 +1049,7 @@ func (r *Registry) addWorktree(ctx context.Context, e *Entry, spec wire.CreateSp
 	_, statErr := os.Stat(p.wtPath)
 	existedBefore := statErr == nil
 	branchExistedBefore := worktree.BranchExists(root, p.wtBranch)
-	cerr := worktree.CreateWorktreeAt(ctx, root, p.wtBranch, p.wtPath, base)
+	cerr := worktree.CreateWorktreeAt(r.hooksCtx(ctx, p.projectID), root, p.wtBranch, p.wtPath, base)
 	// Claim only what is actually there afterwards. A pre-add stat
 	// alone would claim a delete-right over a still-empty path for the
 	// whole of an indefinite park (an add that fails on "invalid

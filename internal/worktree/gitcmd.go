@@ -37,16 +37,20 @@ import (
 //
 // args may start with `-c key=value` pairs; the subcommand follows them.
 func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
-	hooks, err := noHooksPath()
-	if err != nil {
-		return nil, fmt.Errorf("worktree: no-hooks path: %w", err)
-	}
 	full := []string{"-C", dir}
-	for _, ev := range configHookEvents {
-		full = append(full, "-c", "hook."+ev+".enabled=false")
+	// A project that opted in (WithHooks) gets its own hooks on the
+	// `git worktree add` that creates a worktree, and nowhere else.
+	if !(hooksAllowed(ctx) && isWorktreeAdd(args)) {
+		hooks, err := noHooksPath()
+		if err != nil {
+			return nil, fmt.Errorf("worktree: no-hooks path: %w", err)
+		}
+		for _, ev := range configHookEvents {
+			full = append(full, "-c", "hook."+ev+".enabled=false")
+		}
+		full = append(full, "-c", "core.hooksPath="+hooks)
 	}
 	full = append(full,
-		"-c", "core.hooksPath="+hooks,
 		"-c", "core.fsmonitor=false",
 		"-c", "protocol.ext.allow=never",
 		"-c", "commit.gpgSign=false",
@@ -66,6 +70,35 @@ func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) 
 	cmd := proc.CommandContext(ctx, "git", full...)
 	cmd.Env = gitEnv()
 	return cmd, nil
+}
+
+type hooksKey struct{}
+
+// WithHooks marks ctx as coming from a project that opted in to running
+// the repo's own git hooks (post-checkout, e.g. husky or npm install) when
+// Hive creates a worktree. gitCmd honours it for `git worktree add` only;
+// every other git call keeps hooks off. The hooks run as the daemon,
+// outside any agent sandbox, which is why it is opt-in per project.
+func WithHooks(ctx context.Context, on bool) context.Context {
+	if !on {
+		return ctx
+	}
+	return context.WithValue(ctx, hooksKey{}, true)
+}
+
+func hooksAllowed(ctx context.Context) bool {
+	on, _ := ctx.Value(hooksKey{}).(bool)
+	return on
+}
+
+// isWorktreeAdd reports whether args (after any leading -c pairs) is
+// `worktree add`.
+func isWorktreeAdd(args []string) bool {
+	i := 0
+	for i+1 < len(args) && args[i] == "-c" {
+		i += 2
+	}
+	return i+1 < len(args) && args[i] == "worktree" && args[i+1] == "add"
 }
 
 // diffFamily are the subcommands that honour diff.external and textconv

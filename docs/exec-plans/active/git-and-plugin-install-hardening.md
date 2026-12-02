@@ -68,7 +68,7 @@ every key below are still agent-writable.
 
 | Key / mechanism | Runs code on | Agent-writable | Decision | Why |
 |---|---|---|---|---|
-| hooks dir (`.git/hooks`, `core.hooksPath`) | worktree add, commit, merge, fetch, push, branch | yes | **off** (`core.hooksPath`→/dev/null or empty dir) | No daemon operation needs the user's hooks. User-visible: `post-checkout` hooks (husky, npm install) no longer run in Hive-created worktrees. |
+| hooks dir (`.git/hooks`, `core.hooksPath`) | worktree add, commit, merge, fetch, push, branch | yes | **off** (`core.hooksPath`→/dev/null or empty dir) | No daemon operation needs the user's hooks. Exception, per-project opt-in (`run_worktree_hooks`, default off): the `git worktree add` that creates a worktree for that project keeps the repo's hooks (`WithHooks` in `gitcmd.go`); everything else stays off. |
 | config hooks (`hook.<ev>.command`, git 2.54+) | same events | yes | **off** per event (`hook.<ev>.enabled=false`) | As above. |
 | `core.fsmonitor` | status, diff, add, checkout | yes | **off** | A performance aid; the daemon's calls are bounded and short. |
 | `diff.external` | porcelain `diff`, `log -p`, `show` | yes | **off** (`--no-ext-diff`) | Output is parsed (patch ids, patches); an external diff would also corrupt it. |
@@ -124,7 +124,12 @@ drivers in system config are admin-installed and stay as they are.
 - Mutations, each run with the fix staged first:
   - dropping `core.fsmonitor=false` fails 4 subtests;
   - dropping the diff flags fails ListBranches and DumpPatch;
-  - dropping `core.hooksPath` fails CreateWorktreeAt.
+  - dropping `core.hooksPath` fails CreateWorktreeAt;
+  - `TestWithHooks_OnlyWorktreeAddRunsHooks`: with the opt-in, CreateWorktreeAt,
+    AddNewBranch and AddExistingBranch fire exactly post-checkout; without it
+    nothing; other git calls under an opted-in ctx fire nothing. Mutations:
+    ignoring the opt-in fails the `/on` cases, honouring it for every git call
+    fails the "other git calls" case.
 - `TestInstallGit_StripsSymlinksAndGitDir`, `TestInstallGit_UserConfigRunsNothing`:
   traps in global config (template hook, fsmonitor, filter) and in system
   config (`core.hooksPath`, LFS smudge/process). Mutations: dropping the
@@ -137,7 +142,12 @@ drivers in system config are admin-installed and stay as they are.
 ## Risks
 
 - Users relying on `post-checkout` hooks in Hive-created worktrees lose
-  them. This is called out in the changeset.
+  them unless the project opts in (Edit project > "Run this repo's git hooks
+  when creating worktrees", off by default). Opted-in hooks run as the daemon,
+  outside any agent sandbox, and an agent can plant one in `.git/hooks`, so
+  the option is a deliberate trade the user makes per project. The add keeps
+  fsmonitor/ext-diff/textconv/ext/signing hardening; only hooks come back.
+  `buildinfo.DaemonContract` is bumped (43) because the field is new on the wire.
 - A git that rejects `--no-textconv`/`--no-ext-diff` on a diff-family
   command. Both are long-standing diff options. The package's actual uses
   (`diff`, `diff-index`, `log`) pass the suite on git 2.55. Older releases

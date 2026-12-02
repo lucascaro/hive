@@ -158,3 +158,68 @@ func TestDaemonGit_RepoConfigRunsNothing(t *testing.T) {
 		})
 	}
 }
+
+// TestWithHooks_OnlyWorktreeAddRunsHooks: a project that opted in gets its
+// post-checkout hook on the add that creates a worktree, and still none of
+// the other traps; the same ctx on any other git call runs nothing.
+func TestWithHooks_OnlyWorktreeAddRunsHooks(t *testing.T) {
+	head := func(t *testing.T, repo string) string {
+		out, err := safeGit(context.Background(), repo, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out[:len(out)-1])
+	}
+	ops := []struct {
+		name string
+		run  func(t *testing.T, ctx context.Context, repo string)
+	}{
+		{"CreateWorktreeAt", func(t *testing.T, ctx context.Context, repo string) {
+			if err := CreateWorktreeAt(ctx, repo, "fresh", filepath.Join(t.TempDir(), "n"), "main"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"AddNewBranch", func(t *testing.T, ctx context.Context, repo string) {
+			if err := AddNewBranch(ctx, repo, "fresh", filepath.Join(t.TempDir(), "n"), head(t, repo)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"AddExistingBranch", func(t *testing.T, ctx context.Context, repo string) {
+			mustGit(t, repo, "branch", "other")
+			if err := AddExistingBranch(ctx, repo, "other", filepath.Join(t.TempDir(), "n")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, op := range ops {
+		t.Run(op.name+"/on", func(t *testing.T) {
+			repo, markers := trappedRepo(t)
+			op.run(t, WithHooks(context.Background(), true), repo)
+			got := firedTraps(t, markers)
+			if len(got) != 1 || got[0] != "post-checkout" {
+				t.Errorf("opted-in %s fired %v; want exactly [post-checkout]", op.name, got)
+			}
+		})
+		t.Run(op.name+"/off", func(t *testing.T) {
+			repo, markers := trappedRepo(t)
+			op.run(t, WithHooks(context.Background(), false), repo)
+			if got := firedTraps(t, markers); len(got) != 0 {
+				t.Errorf("%s fired %v without opt-in", op.name, got)
+			}
+		})
+	}
+	t.Run("other git calls stay hook-free", func(t *testing.T) {
+		repo, markers := trappedRepo(t)
+		ctx := WithHooks(context.Background(), true)
+		if _, err := safeGit(ctx, repo, "worktree", "list"); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, repo, "branch", "x")
+		if _, err := safeGit(ctx, repo, "checkout", "-q", "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := firedTraps(t, markers); len(got) != 0 {
+			t.Errorf("non-add git call fired %v under WithHooks", got)
+		}
+	})
+}

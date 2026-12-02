@@ -12,7 +12,7 @@ What works:
 - Multi-session daemon (`hived`) — sessions persist across GUI restart
 - Wails-based desktop GUI with xterm.js — full keyboard control,
   font scaling, dark theme
-- Projects (name, color, working dir) — sidebar tree
+- Projects (name, color, working dir) — sidebar tree. Per project, opt in to running the repo's git hooks (post-checkout, e.g. npm install) when Hive creates a worktree; off by default
 - Agent launcher (Claude, Codex, Gemini, Copilot, Aider, Pi, shell) — hide the
   agents you don't use and pin favourites to the top in Settings → Agents
 - ACP sessions: pick **ACP** instead of **Terminal** in the launcher
