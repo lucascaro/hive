@@ -1,17 +1,18 @@
 ---
 issue: 597
 pr: 598
+shipped: 2026-12-02
 title: Open plain-text file:// links in a session
 type: enhancement
 complexity: S
 priority: P2
-stage: GATE
+stage: DONE
 ---
 
 # Open plain-text file:// links in a session
 
 - **Issue:** #597
-- **Exec plan:** [docs/exec-plans/active/597-open-plain-text-file-links-in-a-session.md](../exec-plans/active/597-open-plain-text-file-links-in-a-session.md)
+- **Exec plan:** [docs/exec-plans/completed/597-open-plain-text-file-links-in-a-session.md](../exec-plans/completed/597-open-plain-text-file-links-in-a-session.md)
 
 ## Problem
 

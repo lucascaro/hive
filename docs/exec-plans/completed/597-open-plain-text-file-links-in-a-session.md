@@ -2,7 +2,7 @@
 
 - **Spec:** [docs/product-specs/597-open-plain-text-file-links-in-a-session.md](../../product-specs/597-open-plain-text-file-links-in-a-session.md)
 - **Issue:** #597
-- **Status:** active
+- **Status:** completed
 - **PR:** #598
 - **Branch:** feature/597-open-plain-text-file-links
 
