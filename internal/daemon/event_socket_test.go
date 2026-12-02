@@ -467,9 +467,9 @@ func sessionConn(t *testing.T, d *Daemon, sessionID string) net.Conn {
 // connection, which is idle by design between user actions, is not.
 func TestSessionModeIdleDeadlineHangsUpQuietConnections(t *testing.T) {
 	skipOnWindows(t)
-	orig := sessionModeIdleDeadline
-	sessionModeIdleDeadline = 150 * time.Millisecond
-	t.Cleanup(func() { sessionModeIdleDeadline = orig })
+	orig := sessionModeIdleDeadline.Load()
+	sessionModeIdleDeadline.Store(int64(150 * time.Millisecond))
+	t.Cleanup(func() { sessionModeIdleDeadline.Store(orig) })
 
 	d := startTestDaemon(t)
 	id := bootstrapSessionID(t, d)
@@ -493,7 +493,7 @@ func TestSessionModeIdleDeadlineHangsUpQuietConnections(t *testing.T) {
 	if _, err := wire.ReadJSON(ctl, &w); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(4 * sessionModeIdleDeadline)
+	time.Sleep(4 * time.Duration(sessionModeIdleDeadline.Load()))
 	if err := wire.WriteJSON(ctl, wire.FrameListSessions, wire.ListSessionsReq{}); err != nil {
 		t.Fatalf("control connection was hung up on: %v", err)
 	}

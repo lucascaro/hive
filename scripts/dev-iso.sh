@@ -154,7 +154,7 @@ if [[ $do_reset -eq 1 ]]; then
 fi
 mkdir -p "$iso_dir/state"
 # hived and the GUI both refuse a socket directory reachable by group or
-# other (see internal/daemon.CheckSocketDir), and mkdir here obeys the
+# other (see internal/statedir.CheckSocketDir), and mkdir here obeys the
 # umask, which is commonly 022.
 chmod 700 "$iso_dir"
 

@@ -44,7 +44,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/dictation"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // iconTemplate is a template image: black plus alpha only, which macOS
@@ -102,10 +102,10 @@ func main() {
 	// A bundled agent has no terminal, so its stderr goes nowhere.
 	// Tee to the state dir beside hived.log — the same reasoning that
 	// put hived's log there.
-	if f, err := registry.OpenLogFile("hivebar.log"); err == nil {
+	if f, err := statedir.OpenLog("hivebar.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hivebar: log tee to %s",
-			filepath.Join(registry.StateDir(), "hivebar.log"))
+			filepath.Join(statedir.Path(), "hivebar.log"))
 	}
 
 	// Exit quietly, not loudly: both hived and hivegui spawn hivebar

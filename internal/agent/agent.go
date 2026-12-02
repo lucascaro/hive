@@ -138,7 +138,7 @@ type SpawnInfo struct {
 	// (os.Executable(), resolved through filepath.EvalSymlinks once at
 	// daemon start); "" if it could not be resolved.
 	HivedPath string
-	// StateDir is registry.StateDir() for this daemon.
+	// StateDir is statedir.Path() for this daemon.
 	StateDir string
 	// SessionID is the Hive session being spawned; "" when the caller
 	// has none (tests).

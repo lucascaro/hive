@@ -15,7 +15,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/menubar"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/wailsapp/wails/v2"
 )
 
@@ -57,7 +57,7 @@ func resolveLaunchDir() string {
 // "Restart Hive doesn't restart the daemon" report could not be
 // diagnosed from the machine it happened on.
 func setupLogFile() {
-	f, err := registry.OpenLogFile("hivegui.log")
+	f, err := statedir.OpenLog("hivegui.log")
 	if err != nil {
 		return
 	}

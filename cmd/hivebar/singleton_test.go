@@ -14,7 +14,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/menubar"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // Both hived and hivegui spawn hivebar best-effort, and launchd may
@@ -23,7 +23,7 @@ import (
 // could ship.
 func TestSingletonRefusesASecondInstance(t *testing.T) {
 	t.Setenv("HIVE_STATE_DIR", t.TempDir())
-	if !registry.StateDirOverridden() {
+	if !statedir.Overridden() {
 		t.Fatal("HIVE_STATE_DIR did not take effect; this test would lock the real state dir")
 	}
 
@@ -51,7 +51,7 @@ func TestSingletonRefusesASecondInstance(t *testing.T) {
 // user with no menu bar at all.
 func TestClaimSingletonWaitsForRelease(t *testing.T) {
 	t.Setenv("HIVE_STATE_DIR", t.TempDir())
-	if !registry.StateDirOverridden() {
+	if !statedir.Overridden() {
 		t.Fatal("HIVE_STATE_DIR did not take effect")
 	}
 	release, ok := claimSingleton(0)
@@ -71,7 +71,7 @@ func TestClaimSingletonWaitsForRelease(t *testing.T) {
 
 func TestClaimSingletonWaitGivesUp(t *testing.T) {
 	t.Setenv("HIVE_STATE_DIR", t.TempDir())
-	if !registry.StateDirOverridden() {
+	if !statedir.Overridden() {
 		t.Fatal("HIVE_STATE_DIR did not take effect")
 	}
 	release, ok := claimSingleton(0)
@@ -92,7 +92,7 @@ func TestClaimSingletonWaitGivesUp(t *testing.T) {
 // left running from before an update.
 func TestClaimSingletonRecordsBuild(t *testing.T) {
 	t.Setenv("HIVE_STATE_DIR", t.TempDir())
-	if !registry.StateDirOverridden() {
+	if !statedir.Overridden() {
 		t.Fatal("HIVE_STATE_DIR did not take effect")
 	}
 	release, ok := claimSingleton(0)
@@ -100,7 +100,7 @@ func TestClaimSingletonRecordsBuild(t *testing.T) {
 		t.Fatal("claim failed")
 	}
 	defer release()
-	b, err := os.ReadFile(filepath.Join(registry.StateDir(), menubar.LockFile))
+	b, err := os.ReadFile(filepath.Join(statedir.Path(), menubar.LockFile))
 	if err != nil {
 		t.Fatal(err)
 	}

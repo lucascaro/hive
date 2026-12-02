@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/agent"
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -163,7 +163,7 @@ func planReviewOutput(raw []byte, sock, sessionID string) []byte {
 // user answered its own dialog) is what withdraws the review.
 func requestPlanReview(sock string, req wire.PlanReviewRequest) (wire.PlanReviewDecision, error) {
 	var dec wire.PlanReviewDecision
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return dec, err
 	}
 	conn, err := net.DialTimeout("unix", sock, hookDialTimeout)
@@ -687,7 +687,7 @@ func sendHookEvents(sock string, evs []wire.AgentEvent) error {
 	// The hook reports what the user is doing. Check the socket
 	// directory before handing that to whatever is listening: the path
 	// arrives in an inherited environment variable.
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return err
 	}
 	conn, err := net.DialTimeout("unix", sock, hookDialTimeout)

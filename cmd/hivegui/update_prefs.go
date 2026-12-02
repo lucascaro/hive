@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // Update channels. "release" tracks tagged GitHub releases; "latest"
@@ -36,7 +36,7 @@ type UpdateSettings struct {
 }
 
 func updateSettingsPath() string {
-	return filepath.Join(registry.StateDir(), "update.json")
+	return filepath.Join(statedir.Path(), "update.json")
 }
 
 // normalizeChannel maps anything unrecognised — including the empty
@@ -81,7 +81,7 @@ func loadUpdateSettings() (UpdateSettings, error) {
 // never leave a half-written file that the next load refuses to parse.
 func saveUpdateSettings(s UpdateSettings) error {
 	s.Channel = normalizeChannel(s.Channel)
-	dir := registry.StateDir()
+	dir := statedir.Path()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}
