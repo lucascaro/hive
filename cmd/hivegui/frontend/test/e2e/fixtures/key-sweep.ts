@@ -250,7 +250,9 @@ export async function fireMenu(page: Page, event: string) {
 }
 
 /** Installs a plugin from /plugins/<id> through Settings → Plugins (the
- * mock's Confirm accepts), waits for it to be active, and closes
+ * mock's Confirm accepts), waits for its UI to finish loading (status
+ * 'active': a 'loading' entry exists first but has registered no
+ * commands, so a command run then is declined), and closes
  * Settings. Opens Settings by its menu event, not a key, so it works
  * whichever platform the page was forced to. */
 export async function installPlugin(page: Page, id: string) {
@@ -266,7 +268,7 @@ export async function installPlugin(page: Page, id: string) {
       page.evaluate(async (pid) => {
         const url = '/src/store/store.ts';
         const m = await import(/* @vite-ignore */ url);
-        return Object.keys(m.appStore.getState().pluginUI).includes(pid);
+        return m.appStore.getState().pluginUI[pid]?.status === 'active';
       }, id),
     )
     .toBe(true);
