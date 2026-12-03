@@ -196,8 +196,8 @@
     "status": "planned"
   },
   {
-    "title": "Signed and notarized builds",
-    "blurb": "Release zips are SHA-256 verified but not yet signed.",
+    "title": "Signed Windows updates",
+    "blurb": "Windows updates are checked against a SHA-256 manifest today; publisher signatures are coming.",
     "status": "planned"
   },
   {
