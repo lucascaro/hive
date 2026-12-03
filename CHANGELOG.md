@@ -33,6 +33,7 @@ The menu bar now restarts when Hive starts from a newer build, so it no longer k
 Session and project state now survives a power loss or crash: files are fsynced, a corrupt state file is set aside as `.corrupt-<time>` and logged instead of silently dropping the session or project, a session waiting on the worktree choice stays parked after a damaged index, and a failed create no longer reappears after restart.
 Reopening or unarchiving a session while its close is still finishing is now refused with "still closing; try again" instead of silently losing the reopened session's files and pins.
 The New/Edit project dialog now shows its `[enter]` and `[esc]` hints, the grid tile attention pulse honours reduced motion and matches the sidebar rhythm, and hovering a terminal link shows where it really goes. A link whose text looks like a URL for a different site now asks before opening.
+What's New no longer lists signed builds as a future feature. macOS releases have been signed and notarized since 2.7.0. Signed Windows updates are listed as planned instead.
 Windows: pasting with Ctrl+Shift+V while the clipboard holds an image and no text no longer fails with "paste failed: The operation completed successfully." In Claude Code and Codex sessions Hive now sends the agent its image-paste key (Alt+V), so the agent attaches the image itself; other sessions show "Clipboard holds an image, not text" instead.
 
 ### Security

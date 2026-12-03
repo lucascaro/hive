@@ -10,13 +10,22 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 |----------|-------|-------|-------|------|
 | P1 | #527 | Build the workflow engine: bundled plugin running typed TS workflows over ACP sessions | RESEARCH | [527-build-the-workflow-engine-bundled-plugin-running-typ](527-build-the-workflow-engine-bundled-plugin-running-typ.md) |
 | P1 | #529 | Workflow engine B: headless engine core (validator, interpreter, checkpoint log, trust sandbox) | GATE | [529-workflow-engine-b-headless-engine-core-validator-in](529-workflow-engine-b-headless-engine-core-validator-in.md) |
+| P1 | — | Context sidebar redesign with an attention queue | PLAN | [context-sidebar-attention-queue](context-sidebar-attention-queue.md) |
 | P1 | — | Daemon crash safety: capture crashes and contain per-connection panics | IMPLEMENT | [daemon-crash-safety](daemon-crash-safety.md) |
+| P1 | — | Make agent folder trust an explicit choice | PLAN | [explicit-folder-trust](explicit-folder-trust.md) |
 | P1 | — | Harden every daemon git call and plugin git installs | IMPLEMENT | [git-and-plugin-install-hardening](git-and-plugin-install-hardening.md) |
 | P1 | — | Registry state durability: no silent loss, no wrong revival | IMPLEMENT | [registry-state-durability](registry-state-durability.md) |
+| P1 | — | Authenticate Windows updates, not just checksum them | PLAN | [windows-update-signature](windows-update-signature.md) |
+| P1 | — | Wire frame descriptor table: one source for dispatch, policy, capabilities and clients | PLAN | [wire-frame-descriptor-table](wire-frame-descriptor-table.md) |
+| P1 | — | Workflow engine: review the design against reality, then finish it | PLAN | [workflow-engine-review-and-completion](workflow-engine-review-and-completion.md) |
 | P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
+| P2 | — | Orchestration that works the same across agents | PLAN | [cross-agent-orchestration-parity](cross-agent-orchestration-parity.md) |
 | P2 | — | In-house VT emulator (replace hinshun/vt10x) | IMPLEMENT | [in-house-vt-emulator](in-house-vt-emulator.md) |
+| P2 | — | Stop repo-local git config from running code through the daemon | TRIAGE | [repo-local-git-exec-keys](repo-local-git-exec-keys.md) |
 | P2 | — | Small UX and accessibility fixes: dialog hints, reduced motion, link targets | IMPLEMENT | [small-ux-a11y-fixes](small-ux-a11y-fixes.md) |
+| P2 | — | Terminal output performance: measure first, then fix the hot paths | PLAN | [terminal-output-perf](terminal-output-perf.md) |
+| P2 | — | Review lane: see and comment on an agent's changes per worktree | PLAN | [worktree-review-lane](worktree-review-lane.md) |
 | — | #142 | vt snapshot: CJK / wide-char column misalignment | TRIAGE | [142-vt-snapshot-cjk-wide-char-column-misalignment](142-vt-snapshot-cjk-wide-char-column-misalignment.md) |
 | P3 | #512 | Handoff: an agent passes its work to a new session | RESEARCH | [512-handoff-an-agent-passes-its-work-to-a-new-session](512-handoff-an-agent-passes-its-work-to-a-new-session.md) |
 | P3 | — | Move SocketPath out of internal/daemon so clients stop linking the daemon | TRIAGE | [331-move-socketpath-out-of-internal-daemon](331-move-socketpath-out-of-internal-daemon.md) |
@@ -24,6 +33,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 | — | — | Agent-control credential and switch | TRIAGE | [554-agent-control-credential-and-switch](554-agent-control-credential-and-switch.md) |
 | P3 | — | Let a plugin ask for a refused power through its manifest | TRIAGE | [555-plugin-capability-grants](555-plugin-capability-grants.md) |
 | P3 | — | Migrate the frontend to CSS Modules | TRIAGE | [frontend-css-modules](frontend-css-modules.md) |
+| P3 | — | Decompose the registry Entry and unify closed and archived sessions | PLAN | [registry-entry-decomposition](registry-entry-decomposition.md) |
 
 ## Completed
 
