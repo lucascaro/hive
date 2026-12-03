@@ -7,7 +7,7 @@
 // Moved verbatim from main.js: the SessionTerm class plus the font
 // helpers and ensureTerm factory that manage its instances.
 
-import type { ILinkProvider } from '@xterm/xterm';
+import type { IBufferRange, ILinkProvider } from '@xterm/xterm';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -56,6 +56,8 @@ import {
 } from '../store/store.js';
 import { allTerms, getTerm, setTerm } from '../store/terms.js';
 import { flashStatus, reportFailure } from './dom.js';
+import { openChoiceDialog } from './modals/choice-dialog.js';
+import { linkTargetLabel, linkTextMismatch } from '../lib/osc-link.js';
 import { mustEl } from './el.js';
 import { cmdOrCtrl, isMac } from '../lib/platform.js';
 import {
@@ -300,6 +302,40 @@ export class SessionTerm {
   // shell's live cwd is deliberately not tracked (no OSC 7) — a path
   // printed after a `cd` simply fails the existence check and gets no
   // underline.
+  // Opens an OSC 8 link, confirming first when its visible text reads as
+  // a URL for a different host than the real target.
+  async _openOscLink(uri: string, range: IBufferRange): Promise<void> {
+    const text = this._rangeText(range);
+    if (linkTextMismatch(text, uri)) {
+      const answer = await openChoiceDialog({
+        title: 'Open link?',
+        detail: uri,
+        note: `The link reads "${text}" but opens ${linkTargetLabel(uri)}.`,
+        choices: [
+          { label: 'Cancel', value: 'cancel' },
+          { label: 'Open', value: 'open' },
+        ],
+        defaultValue: 'open',
+      });
+      if (answer !== 'open') return;
+    }
+    OpenURL(uri).catch(reportFailure('open link'));
+  }
+
+  // The text drawn under a link's range (1-based, inclusive end).
+  _rangeText(range: IBufferRange): string {
+    const buf = this.term.buffer.active;
+    let out = '';
+    for (let y = range.start.y; y <= range.end.y; y++) {
+      const line = buf.getLine(y - 1);
+      if (!line) continue;
+      const from = y === range.start.y ? range.start.x - 1 : 0;
+      const to = y === range.end.y ? range.end.x : undefined;
+      out += line.translateToString(true, from, to);
+    }
+    return out;
+  }
+
   _baseDir(): string {
     return resolveSessionCwd(this.info) ?? '';
   }
@@ -388,7 +424,7 @@ export class SessionTerm {
         // OpenURL, whose Go-side allowlist is what actually refuses
         // anything but http, https and mailto.
         allowNonHttpProtocols: true,
-        activate: (e, uri) => {
+        activate: (e, uri, range) => {
           if (!uri) return;
           if (isFileUri(uri)) {
             // A file link needs the modifier, exactly like a detected
@@ -397,8 +433,11 @@ export class SessionTerm {
             if (path) openFileLink(e, this._baseDir(), path);
             return;
           }
-          OpenURL(uri).catch(reportFailure('open link'));
+          this._openOscLink(uri, range);
         },
+        // The target is what the link will open, which the program's own
+        // text may not say. The status flash is the app's hover-hint slot.
+        hover: (_e, uri) => flashStatus(uri),
       },
     });
     this.fit = new FitAddon();

@@ -169,6 +169,10 @@ function ProjectEditorDialog({
       size="sm"
       title={editing ? 'Edit project' : 'New project'}
       onClose={closeProjectEditor}
+      hints={[
+        { keys: '[enter]', label: 'save' },
+        { keys: '[esc]', label: 'cancel' },
+      ]}
       actions={
         <>
           <Button

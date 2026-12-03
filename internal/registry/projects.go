@@ -262,6 +262,15 @@ func (r *Registry) MigrateOrphanSessions() {
 		return
 	}
 	for _, e := range r.entries {
+		// An unknown id is a project whose project.json was lost or
+		// quarantined: the sidebar only lists sessions under known
+		// projects, so leaving it would hide the session. Log the old id
+		// (also the name of the project's directory, where its .corrupt
+		// file sits) so the move can be undone by hand.
+		if e.ProjectID != "" && r.projects[e.ProjectID] == nil {
+			log.Printf("registry: session %s names missing project %s; reassigning to default project %s", e.ID, e.ProjectID, defID)
+			e.ProjectID = ""
+		}
 		if e.ProjectID == "" {
 			e.ProjectID = defID
 			r.persistEntryLoggedLocked(e, "migrate orphan sessions")

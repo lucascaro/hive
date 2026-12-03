@@ -458,6 +458,8 @@ type Registry struct {
 	entries     map[string]*Entry
 	order       []string
 	stateDir    string
+	// quarantined counts corrupt state files load() set aside (persist.go).
+	quarantined atomic.Int32
 
 	// lastFocusID / lastFocusAt are the newest SET_FOCUSED_SESSION
 	// report (hud.go). dictation is the capture HUD's settings, loaded
@@ -1360,14 +1362,16 @@ func (r *Registry) load() error {
 		return err
 	}
 
+	sweepStaleTemps(dir, pdir)
+
 	// Load projects first, so session->project lookups during
 	// migration succeed.
 	var pidx ProjectIndexFile
-	_ = readJSON(filepath.Join(pdir, "index.json"), &pidx)
+	r.readState(filepath.Join(pdir, "index.json"), &pidx)
 	pseen := make(map[string]bool)
 	for _, id := range pidx.Order {
 		var meta ProjectMetaFile
-		if err := readJSON(filepath.Join(pdir, id, "project.json"), &meta); err != nil {
+		if !r.readState(filepath.Join(pdir, id, "project.json"), &meta) {
 			continue
 		}
 		// Index position wins over meta.Order — see the session
@@ -1386,7 +1390,7 @@ func (r *Registry) load() error {
 				continue
 			}
 			var meta ProjectMetaFile
-			if err := readJSON(filepath.Join(pdir, d.Name(), "project.json"), &meta); err != nil {
+			if !r.readState(filepath.Join(pdir, d.Name(), "project.json"), &meta) {
 				continue
 			}
 			meta.Order = len(r.projectOrder)
@@ -1407,7 +1411,7 @@ func (r *Registry) load() error {
 	}
 
 	var idx IndexFile
-	_ = readJSON(filepath.Join(dir, "index.json"), &idx) // OK if missing
+	r.readState(filepath.Join(dir, "index.json"), &idx) // OK if missing
 
 	// Build entries from per-session metadata files. The index gives
 	// order; any sessions present on disk but missing from the index
@@ -1415,27 +1419,16 @@ func (r *Registry) load() error {
 	seen := make(map[string]bool)
 	for _, id := range idx.Order {
 		var meta MetaFile
-		if err := readJSON(filepath.Join(dir, id, "session.json"), &meta); err != nil {
+		if !r.readState(filepath.Join(dir, id, "session.json"), &meta) {
 			continue
 		}
 		// Order comes from the index position, never from meta.Order:
 		// the per-session copy is advisory and goes stale whenever a
 		// sibling is killed or moved. Deriving it here also heals any
 		// state dir already skewed by an older build.
-		r.entries[meta.ID] = &Entry{
-			ID: meta.ID, Name: meta.Name, Color: meta.Color,
-			Order: len(r.order), Created: meta.Created, Agent: meta.Agent,
-			ProjectID:      meta.ProjectID,
-			WorktreePath:   meta.WorktreePath,
-			WorktreeBranch: meta.WorktreeBranch,
-			AgentSessionID: meta.AgentSessionID,
-			awaitingChoice: meta.AwaitingWorktreeChoice,
-			Kind:           meta.Kind,
-			SpawnedBy:      meta.SpawnedBy,
-			ACPMode:        meta.ACPMode,
-			ResultSchema:   meta.ResultSchema,
-			Orchestrator:   meta.Orchestrator,
-		}
+		e := entryFromMeta(meta)
+		e.Order = len(r.order)
+		r.entries[meta.ID] = e
 		r.order = append(r.order, meta.ID)
 		seen[meta.ID] = true
 	}
@@ -1446,23 +1439,12 @@ func (r *Registry) load() error {
 				continue
 			}
 			var meta MetaFile
-			if err := readJSON(filepath.Join(dir, d.Name(), "session.json"), &meta); err != nil {
+			if !r.readState(filepath.Join(dir, d.Name(), "session.json"), &meta) {
 				continue
 			}
-			meta.Order = len(r.order)
-			r.entries[meta.ID] = &Entry{
-				ID: meta.ID, Name: meta.Name, Color: meta.Color,
-				Order: meta.Order, Created: meta.Created, Agent: meta.Agent,
-				ProjectID:      meta.ProjectID,
-				WorktreePath:   meta.WorktreePath,
-				WorktreeBranch: meta.WorktreeBranch,
-				AgentSessionID: meta.AgentSessionID,
-				Kind:           meta.Kind,
-				SpawnedBy:      meta.SpawnedBy,
-				ACPMode:        meta.ACPMode,
-				ResultSchema:   meta.ResultSchema,
-				Orchestrator:   meta.Orchestrator,
-			}
+			ent := entryFromMeta(meta)
+			ent.Order = len(r.order)
+			r.entries[meta.ID] = ent
 			r.order = append(r.order, meta.ID)
 		}
 	}
@@ -2029,7 +2011,6 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	// don't keep the stale values and misplace the next move.
 	r.reindexLocked()
 	r.persistIndexLoggedLocked("kill")
-	dir := filepath.Join(SessionsDir(r.stateDir), id)
 	// Snapshot the PTY under the lock. Reading e.sess after the unlock
 	// races the create tail, which binds it under r.mu.
 	sess := e.sess
@@ -2065,7 +2046,7 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	if testHookKillTeardown != nil {
 		testHookKillTeardown(id)
 	}
-	_ = os.RemoveAll(dir)
+	r.removeSessionDir(id)
 	// Only now may the session be reopened: its directory is gone, so a
 	// restore writes a fresh one nothing will delete.
 	r.mu.Lock()
@@ -2323,7 +2304,16 @@ func (r *Registry) reindexLocked() {
 
 func (r *Registry) persistEntryLocked(e *Entry) error {
 	path := filepath.Join(SessionsDir(r.stateDir), e.ID, "session.json")
-	return writeJSON(path, MetaFile{
+	return writeJSONDurable(path, metaFromEntry(e))
+}
+
+// metaFromEntry and entryFromMeta are the two halves of the session.json
+// round trip. load() builds every Entry through entryFromMeta, so a
+// field cannot be restored on one load path and dropped on the other.
+// TestEntryMetaRoundTripCoversEveryField fails when MetaFile gains a
+// field that does not survive the trip.
+func metaFromEntry(e *Entry) MetaFile {
+	return MetaFile{
 		ID: e.ID, Name: e.Name, Color: e.Color,
 		Order: e.Order, Created: e.Created, Agent: e.Agent,
 		ProjectID:      e.ProjectID,
@@ -2339,12 +2329,33 @@ func (r *Registry) persistEntryLocked(e *Entry) error {
 		ACPMode:                e.ACPMode,
 		ResultSchema:           e.ResultSchema,
 		Orchestrator:           e.Orchestrator,
-	})
+	}
+}
+
+// entryFromMeta rebuilds an Entry from its session.json. Order is left
+// zero: callers set it from the index position, never from meta.Order
+// (the per-session copy is advisory and goes stale whenever a sibling
+// is killed or moved).
+func entryFromMeta(meta MetaFile) *Entry {
+	return &Entry{
+		ID: meta.ID, Name: meta.Name, Color: meta.Color,
+		Created: meta.Created, Agent: meta.Agent,
+		ProjectID:      meta.ProjectID,
+		WorktreePath:   meta.WorktreePath,
+		WorktreeBranch: meta.WorktreeBranch,
+		AgentSessionID: meta.AgentSessionID,
+		awaitingChoice: meta.AwaitingWorktreeChoice,
+		Kind:           meta.Kind,
+		SpawnedBy:      meta.SpawnedBy,
+		ACPMode:        meta.ACPMode,
+		ResultSchema:   meta.ResultSchema,
+		Orchestrator:   meta.Orchestrator,
+	}
 }
 
 func (r *Registry) persistProjectLocked(p *Project) error {
 	path := filepath.Join(ProjectsDir(r.stateDir), p.ID, "project.json")
-	return writeJSON(path, ProjectMetaFile{
+	return writeJSONDurable(path, ProjectMetaFile{
 		ID: p.ID, Name: p.Name, Color: p.Color, Cwd: p.Cwd,
 		Order: p.Order, Created: p.Created,
 		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
@@ -2353,12 +2364,12 @@ func (r *Registry) persistProjectLocked(p *Project) error {
 
 func (r *Registry) persistProjectIndexLocked() error {
 	idx := ProjectIndexFile{Order: append([]string(nil), r.projectOrder...)}
-	return writeJSON(filepath.Join(ProjectsDir(r.stateDir), "index.json"), idx)
+	return writeJSONDurable(filepath.Join(ProjectsDir(r.stateDir), "index.json"), idx)
 }
 
 func (r *Registry) persistIndexLocked() error {
 	idx := IndexFile{Order: append([]string(nil), r.order...)}
-	return writeJSON(filepath.Join(SessionsDir(r.stateDir), "index.json"), idx)
+	return writeJSONDurable(filepath.Join(SessionsDir(r.stateDir), "index.json"), idx)
 }
 
 // persistEntryLoggedLocked persists e, logging (rather than returning)

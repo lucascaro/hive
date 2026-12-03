@@ -6,7 +6,9 @@ package registry
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -111,23 +113,83 @@ type IdeaFile struct {
 	ExternalRef string `json:"external_ref,omitempty"`
 }
 
+// writeAtomic replaces path with data: unique temp file in the same
+// directory, then rename. No fsync: right for records that are cheap
+// to lose (tombstones, ideas, pins, dictation settings). State the
+// registry cannot rebuild goes through writeDurable.
 func writeAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	return writeFile(path, data, false)
+}
+
+// writeFile is the one temp-file-and-rename implementation. The temp
+// name is unique (os.CreateTemp) so two concurrent writers of the same
+// path cannot clobber each other's temp. With durable, the temp file is
+// fsynced before the rename and the directory after it, via the syncFile
+// / syncDir seams in archive.go.
+func writeFile(path string, data []byte, durable bool) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if durable {
+		if err := syncFile(f); err != nil {
+			return fail(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if durable {
+		return syncDir(dir)
+	}
+	return nil
+}
+
+func marshalJSON(v any) ([]byte, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal: %w", err)
+	}
+	return b, nil
 }
 
 func writeJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := marshalJSON(v)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	return writeAtomic(path, b)
+}
+
+// writeJSONDurable is writeJSON plus fsync of file and directory. Used
+// for session.json, project.json and both index.json files: user
+// actions write them (create, kill, rename, reorder, never per output
+// byte), and a power loss that empties one loses a session's identity
+// or the whole ordering.
+func writeJSONDurable(path string, v any) error {
+	b, err := marshalJSON(v)
+	if err != nil {
+		return err
+	}
+	return writeDurable(path, b)
 }
 
 func readJSON(path string, v any) error {
@@ -136,4 +198,67 @@ func readJSON(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(b, v)
+}
+
+// readState reads one state file into v for load(). It reports whether v
+// was filled. A missing file is normal (false, silent). Any other
+// failure (unreadable, unparseable) logs path and error, renames the file
+// to <name>.corrupt-<unix-ts> so it is kept for inspection and not
+// re-read, and counts it toward QuarantinedCount. Nothing is deleted.
+func (r *Registry) readState(path string, v any) bool {
+	err := readJSON(path, v)
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	dst := fmt.Sprintf("%s.corrupt-%d", path, time.Now().Unix())
+	for n := 1; ; n++ { // two corruptions in one second must not overwrite
+		if _, serr := os.Lstat(dst); serr != nil {
+			break
+		}
+		dst = fmt.Sprintf("%s.corrupt-%d-%d", path, time.Now().Unix(), n)
+	}
+	r.quarantined.Add(1)
+	if rerr := os.Rename(path, dst); rerr != nil {
+		log.Printf("registry: corrupt state file %s: %v (quarantine to %s failed: %v)", path, err, dst, rerr)
+		return false
+	}
+	log.Printf("registry: corrupt state file %s: %v; moved to %s", path, err, dst)
+	return false
+}
+
+// QuarantinedCount is how many corrupt state files load() set aside
+// since Open. A later change can surface it in the UI.
+func (r *Registry) QuarantinedCount() int { return int(r.quarantined.Load()) }
+
+// removeSessionDir deletes a session's on-disk state, session.json
+// first. If the directory removal then fails or the process dies, what
+// is left has no session.json, so the next load() cannot re-adopt it.
+func (r *Registry) removeSessionDir(id string) {
+	dir := filepath.Join(SessionsDir(r.stateDir), id)
+	if err := os.Remove(filepath.Join(dir, "session.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("registry: remove session.json for %s: %v", id, err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		log.Printf("registry: remove session dir for %s: %v", id, err)
+	}
+}
+
+// sweepStaleTemps removes *.json.tmp-* files that writeFile left behind
+// when the process died between CreateTemp and rename. Run from load(),
+// before any writer exists, over the session and project trees (the
+// directory itself plus one level of per-entity subdirectories).
+func sweepStaleTemps(roots ...string) {
+	for _, root := range roots {
+		for _, pat := range []string{"*.json.tmp-*", "*/*.json.tmp-*"} {
+			matches, _ := filepath.Glob(filepath.Join(root, pat))
+			for _, m := range matches {
+				if err := os.Remove(m); err != nil {
+					log.Printf("registry: remove stale temp %s: %v", m, err)
+				}
+			}
+		}
+	}
 }

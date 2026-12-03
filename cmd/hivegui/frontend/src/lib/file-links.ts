@@ -11,6 +11,9 @@
 // merely looks like a path costs one stat, and a token we fail to
 // recognise costs the user a feature.
 //
+// A plain-text `file://` URL is a candidate too, carrying its decoded
+// local path, so it gets the same underline, gesture and Go guard.
+//
 // Nothing here authorises anything. Go re-resolves every path it is
 // asked to open (cmd/hivegui/file_open.go).
 
@@ -56,8 +59,12 @@ const HOME_OR_RELATIVE = /^(?:~|\.\.?)[/\\]/;
 const WINDOWS_ABS = /^[A-Za-z]:[\\/]/;
 const BARE_WITH_EXT = /^[\w.@+-]+\.[A-Za-z0-9]{1,12}$/;
 
+const FILE_URL = /^file:\/\//i;
+
 function looksLikePath(token: string): boolean {
-  if (token.includes('://')) return false; // a URL; the web-links addon owns it
+  // Any other URL: http(s) belongs to the web-links addon, and other
+  // schemes are not ours to open. file:// is handled before this.
+  if (token.includes('://')) return false;
   if (token.startsWith('-')) return false; // a flag
   if (HOME_OR_RELATIVE.test(token) || WINDOWS_ABS.test(token)) return true;
   if (SEPARATOR.test(token)) return true;
@@ -99,6 +106,18 @@ export function findPathCandidates(text: string): PathCandidate[] {
       line = Number(pos[1]);
       col = pos[2] !== undefined ? Number(pos[2]) : undefined;
       token = token.slice(0, pos.index);
+    }
+
+    // A plain-text file:// URL (spec 597) is a path in disguise: decode
+    // it here so Go stats and opens the local file, while the offsets
+    // still cover the whole URL as drawn. parseFileUri drops another
+    // host, a UNC smuggle, the query and the fragment. Only the `//`
+    // form qualifies — new URL() also accepts `file:main.go`, which it
+    // reads as the absolute path /main.go, a different file entirely.
+    if (FILE_URL.test(token)) {
+      const path = parseFileUri(token);
+      if (path) out.push({ start, end, path, line, col });
+      continue;
     }
 
     if (!token || !looksLikePath(token)) continue;
