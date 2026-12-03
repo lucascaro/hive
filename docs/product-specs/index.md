@@ -10,9 +10,12 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 |----------|-------|-------|-------|------|
 | P1 | #527 | Build the workflow engine: bundled plugin running typed TS workflows over ACP sessions | RESEARCH | [527-build-the-workflow-engine-bundled-plugin-running-typ](527-build-the-workflow-engine-bundled-plugin-running-typ.md) |
 | P1 | #529 | Workflow engine B: headless engine core (validator, interpreter, checkpoint log, trust sandbox) | GATE | [529-workflow-engine-b-headless-engine-core-validator-in](529-workflow-engine-b-headless-engine-core-validator-in.md) |
+| P1 | — | Daemon crash safety: capture crashes and contain per-connection panics | IMPLEMENT | [daemon-crash-safety](daemon-crash-safety.md) |
+| P1 | — | Registry state durability: no silent loss, no wrong revival | IMPLEMENT | [registry-state-durability](registry-state-durability.md) |
 | P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
 | P2 | — | In-house VT emulator (replace hinshun/vt10x) | IMPLEMENT | [in-house-vt-emulator](in-house-vt-emulator.md) |
+| P2 | — | Small UX and accessibility fixes: dialog hints, reduced motion, link targets | IMPLEMENT | [small-ux-a11y-fixes](small-ux-a11y-fixes.md) |
 | — | #142 | vt snapshot: CJK / wide-char column misalignment | TRIAGE | [142-vt-snapshot-cjk-wide-char-column-misalignment](142-vt-snapshot-cjk-wide-char-column-misalignment.md) |
 | P3 | #512 | Handoff: an agent passes its work to a new session | RESEARCH | [512-handoff-an-agent-passes-its-work-to-a-new-session](512-handoff-an-agent-passes-its-work-to-a-new-session.md) |
 | P3 | — | Move SocketPath out of internal/daemon so clients stop linking the daemon | TRIAGE | [331-move-socketpath-out-of-internal-daemon](331-move-socketpath-out-of-internal-daemon.md) |
@@ -25,6 +28,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 
 | Issue | Title | PR | Shipped | Spec |
 |-------|-------|----|---------|------|
+| #597 | Open plain-text file:// links in a session | #598 | 2026-12-02 | [597-open-plain-text-file-links-in-a-session](597-open-plain-text-file-links-in-a-session.md) |
 | #586 | Show commit and edit age on every row in the Worktrees panel | #587 | 2026-11-30 | [586-show-commit-and-edit-age-on-every-row-in-the-workt](586-show-commit-and-edit-age-on-every-row-in-the-workt.md) |
 | #580 | Keep the new-session launcher inside the window when its project is near the bottom | #581 | 2026-11-25 | [580-keep-the-new-session-launcher-inside-the-window-wh](580-keep-the-new-session-launcher-inside-the-window-wh.md) |
 | #575 | Bring the dictation box and Handy auto-start to Windows | #576 | 2026-11-24 | [575-bring-the-dictation-box-and-handy-auto-start-to-w](575-bring-the-dictation-box-and-handy-auto-start-to-w.md) |

@@ -12,7 +12,7 @@ What works:
 - Multi-session daemon (`hived`) — sessions persist across GUI restart
 - Wails-based desktop GUI with xterm.js — full keyboard control,
   font scaling, dark theme
-- Projects (name, color, working dir) — sidebar tree
+- Projects (name, color, working dir) — sidebar tree. Per project, opt in to running the repo's git hooks (post-checkout, e.g. npm install) when Hive creates a worktree; off by default
 - Agent launcher (Claude, Codex, Gemini, Copilot, Aider, Pi, shell) — hide the
   agents you don't use and pin favourites to the top in Settings → Agents
 - ACP sessions: pick **ACP** instead of **Terminal** in the launcher
@@ -446,7 +446,7 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌘S | Toggle sidebar |
 | ⌘J / ⇧⌘J | Agent activity: the inspector panel beside the terminal (single view) or the activity grid (grid) / go to the activity grid from any view. Ctrl+Shift+J / Ctrl+Alt+Shift+J on Windows and Linux, where Ctrl+J is the terminal's newline |
 | ⌘F | Find in the active session. On a normal shell it searches the terminal's scrollback and highlights in place; on a full-screen agent (Claude, Pi), where the terminal keeps no scrollback, it searches that session's transcript on disk instead — so it finds text that scrolled away long ago. Search runs bottom-up: the first match is the most recent, Enter steps to older ones, Shift+Enter to newer. Ctrl+Shift+F on Windows and Linux, where Ctrl+F is the shell's forward-char |
-| ⌘-click / ⇧⌘-click | On a file path in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
+| ⌘-click / ⇧⌘-click | On a file path or a `file://` URL in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
 | ⇧⌘P / ⌘/ | Command palette / keyboard-shortcuts overlay. ⌘P and ⇧⌘P share one box: pressing the other chord swaps its list in place (sessions ↔ commands), pressing the same chord closes it |
 
 Full list in the app: **⌘/**. (Ctrl replaces ⌘ on Windows and Linux.)

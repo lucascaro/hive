@@ -25,8 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lucascaro/hive/internal/proc"
 )
 
 // IsGitRepo reports whether dir (or any of its parents) is inside a
@@ -101,13 +99,21 @@ func PrepareBase(ctx context.Context, repoDir string) (string, error) {
 	// Confirm `origin` exists before spending time on a fetch.
 	checkCtx, checkCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer checkCancel()
-	if err := proc.CommandContext(checkCtx, "git", "-C", repoDir, "remote", "get-url", "origin").Run(); err != nil {
+	check, err := gitCmd(checkCtx, repoDir, "remote", "get-url", "origin")
+	if err != nil {
+		return "", err
+	}
+	if err := check.Run(); err != nil {
 		return "", nil
 	}
 
 	fetchCtx, fetchCancel := context.WithTimeout(ctx, 10*time.Second)
 	defer fetchCancel()
-	fetchOut, fetchErr := proc.CommandContext(fetchCtx, "git", "-C", repoDir, "fetch", "--quiet", "origin").CombinedOutput()
+	fetch, err := gitCmd(fetchCtx, repoDir, "fetch", "--quiet", "origin")
+	if err != nil {
+		return "", err
+	}
+	fetchOut, fetchErr := fetch.CombinedOutput()
 	if fetchErr != nil {
 		// Resolve the cached ref anyway: it is what the user will be
 		// offered as the explicit fallback, and the age is what makes
@@ -139,8 +145,11 @@ func PrepareBase(ctx context.Context, repoDir string) (string, error) {
 func resolveOriginHead(ctx context.Context, repoDir string) string {
 	resolveCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := proc.CommandContext(resolveCtx, "git", "-C", repoDir,
-		"symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output()
+	cmd, err := gitCmd(resolveCtx, repoDir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -267,14 +276,15 @@ func CreateWorktreeAt(ctx context.Context, repoDir, branch, worktreePath, base s
 }
 
 // gitWorktreeAdd runs `git -C repoDir worktree add <args…>` with a 30s
-// timeout and a C locale. The locale pin keeps CreateWorktree's
-// error-text fallback meaningful on non-English systems.
+// timeout. gitCmd's C locale keeps CreateWorktree's error-text fallback
+// meaningful on non-English systems.
 func gitWorktreeAdd(ctx context.Context, repoDir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	full := append([]string{"-C", repoDir, "worktree", "add"}, args...)
-	cmd := proc.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd, err := gitCmd(ctx, repoDir, append([]string{"worktree", "add"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("timed out after 30s")
@@ -286,8 +296,8 @@ func gitWorktreeAdd(ctx context.Context, repoDir string, args ...string) ([]byte
 func branchExists(ctx context.Context, repoDir, branch string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return proc.CommandContext(ctx, "git", "-C", repoDir,
-		"rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	cmd, err := gitCmd(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil && cmd.Run() == nil
 }
 
 // Cleanup is the v2 idempotent removal helper used by registry.Kill
@@ -475,16 +485,17 @@ func UncommittedStatus(worktreePath string) (dirty bool, lastEdit time.Time, err
 	// directory to a single "?? .claude/" entry and never descends far
 	// enough for the pathspec exclusions below to match. -z keeps a path
 	// holding spaces, quotes or a newline one field.
-	args := append([]string{"-C", worktreePath, "status", "--porcelain", "-z", "-uall", "--", "."},
+	args := append([]string{"status", "--porcelain", "-z", "-uall", "--", "."},
 		agentConfigExcludes(worktreePath)...)
 	// Bounded like the rest of the read path: this runs once per
 	// candidate in the daemon's orphan-worktree scan, and a `git
 	// status` on a wedged repo must not hang it.
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, "git", args...)
-	// Read-only probe: never take the optional index.lock (see inventory.go git()).
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	cmd, err := gitCmd(ctx, worktreePath, args...)
+	if err != nil {
+		return false, time.Time{}, err
+	}
 	// stdout alone is the answer; stderr only explains a failure. Mixed
 	// together, a warning on a successful run would read as a dirty path.
 	var stderr strings.Builder
@@ -611,8 +622,13 @@ func EnsureGitignore(repoRoot string) {
 	}
 	// `git check-ignore -q .worktrees` exits 0 when matched, 1 when
 	// not matched, >1 on error. We only want to add when not matched.
-	cmd := proc.Command("git", "-C", repoRoot, "check-ignore", "-q", ".worktrees")
-	err := cmd.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	cmd, err := gitCmd(ctx, repoRoot, "check-ignore", "-q", ".worktrees")
+	if err != nil {
+		return
+	}
+	err = cmd.Run()
 	if err == nil {
 		return // already covered
 	}

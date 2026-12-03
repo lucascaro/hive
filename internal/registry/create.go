@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -676,6 +675,9 @@ func (r *Registry) insertEntry(spec wire.CreateSpec, p createPlan) (*Entry, erro
 		delete(r.entries, p.id)
 		r.order = slices.Delete(r.order, pos, pos+1)
 		r.reindexLocked()
+		// A failed create must not come back at boot: load() adopts any
+		// session dir holding a session.json.
+		r.removeSessionDir(p.id)
 	}
 	if err := r.persistEntryLocked(e); err != nil {
 		rollback()
@@ -1049,7 +1051,7 @@ func (r *Registry) addWorktree(ctx context.Context, e *Entry, spec wire.CreateSp
 	_, statErr := os.Stat(p.wtPath)
 	existedBefore := statErr == nil
 	branchExistedBefore := worktree.BranchExists(root, p.wtBranch)
-	cerr := worktree.CreateWorktreeAt(ctx, root, p.wtBranch, p.wtPath, base)
+	cerr := worktree.CreateWorktreeAt(r.hooksCtx(ctx, p.projectID), root, p.wtBranch, p.wtPath, base)
 	// Claim only what is actually there afterwards. A pre-add stat
 	// alone would claim a delete-right over a still-empty path for the
 	// whole of an indefinite park (an add that fails on "invalid
@@ -1327,7 +1329,7 @@ func (r *Registry) removeEntry(id string) {
 	}
 	r.reindexLocked()
 	r.persistIndexLoggedLocked("remove parked entry")
-	_ = os.RemoveAll(filepath.Join(SessionsDir(r.stateDir), id))
+	r.removeSessionDir(id)
 	r.broadcastLocked(wire.SessionEventRemoved, e.Info())
 }
 

@@ -62,6 +62,7 @@ export {
   CreateProject,
   KillProject,
   UpdateProject,
+  SetProjectWorktreeHooks,
   ListIdeas,
   AddIdea,
   UpdateIdea,

@@ -21,8 +21,12 @@ import { appStore, resetStore } from '../../src/store/store.js';
 import type { ProjectInfo } from '../../src/app/state.js';
 
 const createProject = vi.fn(
-  (_name: string, _color: string, _cwd: string): Promise<string> =>
-    Promise.resolve('p2'),
+  (
+    _name: string,
+    _color: string,
+    _cwd: string,
+    _hooks: boolean,
+  ): Promise<string> => Promise.resolve('p2'),
 );
 const updateProject = vi.fn(
   (
@@ -32,6 +36,9 @@ const updateProject = vi.fn(
     _cwd: string,
     _order: number,
   ): Promise<void> => Promise.resolve(),
+);
+const setHooks = vi.fn(
+  (_id: string, _on: boolean): Promise<void> => Promise.resolve(),
 );
 let launchDirImpl: () => Promise<string> = () => Promise.resolve('/launch/dir');
 const launchDir = vi.fn((): Promise<string> => launchDirImpl());
@@ -44,6 +51,8 @@ vi.mock('../../src/bridge.js', () => ({
     createProject(...a),
   UpdateProject: (...a: Parameters<typeof updateProject>) =>
     updateProject(...a),
+  SetProjectWorktreeHooks: (...a: Parameters<typeof setHooks>) =>
+    setHooks(...a),
   LaunchDir: (...a: Parameters<typeof launchDir>) => launchDir(...a),
   PickDirectory: (...a: Parameters<typeof pickDirectory>) =>
     pickDirectory(...a),
@@ -117,6 +126,7 @@ beforeAll(async () => {
 beforeEach(() => {
   createProject.mockClear().mockResolvedValue('p2');
   updateProject.mockClear().mockResolvedValue(undefined);
+  setHooks.mockClear().mockResolvedValue(undefined);
   launchDirImpl = () => Promise.resolve('/launch/dir');
   launchDir.mockClear();
   pickDirectory.mockClear().mockResolvedValue('');
@@ -226,6 +236,35 @@ describe('Browse…', () => {
   });
 });
 
+describe('worktree hooks opt-in', () => {
+  const box = () => el<HTMLInputElement>('project-editor-worktree-hooks');
+
+  it('is off for a new project and passed to CreateProject when ticked', async () => {
+    open(null);
+    await flush();
+    expect(box().checked).toBe(false);
+    type(nameInput(), 'Fresh');
+    click(box());
+    click(el('project-editor-save'));
+    expect(createProject.mock.calls[0][3]).toBe(true);
+  });
+
+  it('seeds from either spelling and sends SetProjectWorktreeHooks only on change', async () => {
+    open({ id: 'p1', name: 'Hive', runWorktreeHooks: true });
+    await flush();
+    expect(box().checked).toBe(true);
+    click(el('project-editor-save'));
+    expect(setHooks).not.toHaveBeenCalled();
+
+    open({ id: 'p1', name: 'Hive', run_worktree_hooks: false });
+    await flush();
+    expect(box().checked).toBe(false);
+    click(box());
+    click(el('project-editor-save'));
+    expect(setHooks).toHaveBeenCalledWith('p1', true);
+  });
+});
+
 describe('save', () => {
   it('trims both text fields and calls UpdateProject(id, name, color, cwd, -1) when editing', async () => {
     open({ id: 'p1', name: 'Hive', cwd: '/repo/hive', color: '#123456' });
@@ -253,6 +292,7 @@ describe('save', () => {
       'Fresh',
       expect.any(String),
       '/fresh/cwd',
+      false,
     );
     expect(root().classList.contains('hidden')).toBe(true);
   });
@@ -284,6 +324,7 @@ describe('Enter confirms', () => {
       'Enter Name',
       expect.any(String),
       '/enter/cwd',
+      false,
     );
   });
 
@@ -296,6 +337,7 @@ describe('Enter confirms', () => {
       'Enter Cwd',
       expect.any(String),
       '/enter/cwd2',
+      false,
     );
   });
 

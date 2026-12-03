@@ -109,6 +109,35 @@ async function clickOscLink(
   );
 }
 
+/** The 1-based buffer row of the line just written (above the cursor). */
+async function cursorRow(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const app = window.__hive_state;
+    const st = app?.terms.get(app.activeId ?? '') as SessionTerm | undefined;
+    const buf = st?.term.buffer.active;
+    return (buf?.baseY ?? 0) + (buf?.cursorY ?? 0);
+  });
+}
+
+/** Viewport pixel centre of a 1-based (row, col) cell in the active tile. */
+async function cellCenter(page: Page, row: number, col: number) {
+  return page.evaluate(
+    ({ r, c }) => {
+      const app = window.__hive_state;
+      const st = app?.terms.get(app.activeId ?? '') as SessionTerm | undefined;
+      const screen =
+        st?.term.element?.querySelector<HTMLElement>('.xterm-screen');
+      if (!st || !screen) throw new Error('no .xterm-screen');
+      const rect = screen.getBoundingClientRect();
+      const w = rect.width / st.term.cols;
+      const h = rect.height / st.term.rows;
+      const y = r - 1 - st.term.buffer.active.viewportY;
+      return { x: rect.left + (c - 0.5) * w, y: rect.top + (y + 0.5) * h };
+    },
+    { r: row, c: col },
+  );
+}
+
 type OpenCall = {
   baseDir: string;
   path: string;
@@ -202,6 +231,60 @@ test.describe('spec 449 file links', () => {
     await expect
       .poll(async () => page.evaluate(() => window.__hive.openedUrls?.() ?? []))
       .toEqual(['https://example.com/x']);
+    expect((await openCalls(page)).map((c) => c.path)).toEqual([
+      '/tmp/report.md',
+    ]);
+  });
+
+  // Spec 597: a bare file:// URL is a file link like any detected path.
+  test('a plain-text file:// URL opens its file on cmd-click only', async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      window.__hive.resetOpenUrl?.();
+      window.__hive.setMockFiles?.(['/tmp/report.html']);
+    });
+    await writeLine(page, 'report: file:///tmp/report.html');
+    const row = await cursorRow(page);
+    expect(await linksOnLine(page, row)).toEqual(['/tmp/report.html']);
+
+    await clickLink(page, row, {});
+    expect(await openCalls(page)).toHaveLength(0);
+
+    await clickLink(page, row, { ctrl: true });
+    await expect
+      .poll(async () => (await openCalls(page)).map((c) => c.path))
+      .toEqual(['/tmp/report.html']);
+    expect(
+      await page.evaluate(() => window.__hive.openedUrls?.() ?? []),
+    ).toEqual([]);
+  });
+
+  // An OSC 8 file link whose visible text is the URL is now matched by
+  // two providers: xterm's own OscLinkProvider and ours. xterm's
+  // linkifier activates one link per cell — the earliest-registered
+  // provider's, and OscLinkProvider is built in — so one click opens
+  // the file once. A real pointer, not a staged activate(): what is
+  // under test is xterm's precedence. If that ordering ever changes,
+  // this fails loudly by design.
+  test('an OSC 8 file link whose text is the URL opens once', async ({
+    page,
+  }) => {
+    await page.evaluate(() => window.__hive.setMockFiles?.(['/tmp/report.md']));
+    const uri = 'file:///tmp/report.md';
+    await writeLine(page, `\x1b]8;;${uri}\x07${uri}\x1b]8;;\x07`);
+    const row = await cursorRow(page);
+    const at = await cellCenter(page, row, 3);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.move(at.x + 1, at.y);
+    await page.keyboard.down('Control');
+    await page.mouse.click(at.x + 1, at.y);
+    await page.keyboard.up('Control');
+    await expect
+      .poll(async () => (await openCalls(page)).map((c) => c.path))
+      .toEqual(['/tmp/report.md']);
+    // Give a second, duplicate activation time to land if it existed.
+    await page.waitForTimeout(200);
     expect((await openCalls(page)).map((c) => c.path)).toEqual([
       '/tmp/report.md',
     ]);

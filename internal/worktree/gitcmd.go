@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Lucas Caro
+// See LICENSE and ADDITIONAL-TERMS.md.
+
+package worktree
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/lucascaro/hive/internal/proc"
+)
+
+// gitCmd builds `git -C dir <hardening> <args…>`; it is the only way
+// this package runs git against a repository (TestGitOnlyThroughGitCmd).
+// Callers keep their own I/O and exit-code handling.
+//
+// The repos it runs in are writable by agents, some of them inside an OS
+// sandbox. Anything such an agent writes into .git/config or
+// .gitattributes that makes an ordinary git command run a program would
+// run that program outside the sandbox, as the daemon. So, whatever the
+// repo says:
+//   - no hooks: core.hooksPath points nowhere, and every config-defined
+//     hook event is disabled by name (git 2.54+, see gitversion.go);
+//   - no fsmonitor;
+//   - no external diff and no textconv on the diff family;
+//   - no ext:: transport, no commit signing.
+//
+// Left on, deliberately: credential helpers, core.sshCommand, http.*,
+// url.*.insteadOf (fetch and push authenticate with them) and
+// clean/smudge filters (LFS checkouts and status depend on them). The
+// exec plan for spec git-and-plugin-install-hardening has the per-key
+// table.
+//
+// args may start with `-c key=value` pairs; the subcommand follows them.
+func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
+	full := []string{"-C", dir}
+	// A project that opted in (WithHooks) gets its own hooks on the
+	// `git worktree add` that creates a worktree, and nowhere else.
+	if !(hooksAllowed(ctx) && isWorktreeAdd(args)) {
+		hooks, err := noHooksPath()
+		if err != nil {
+			return nil, fmt.Errorf("worktree: no-hooks path: %w", err)
+		}
+		for _, ev := range configHookEvents {
+			full = append(full, "-c", "hook."+ev+".enabled=false")
+		}
+		full = append(full, "-c", "core.hooksPath="+hooks)
+	}
+	full = append(full,
+		"-c", "core.fsmonitor=false",
+		"-c", "protocol.ext.allow=never",
+		"-c", "commit.gpgSign=false",
+	)
+	i := 0
+	for i+1 < len(args) && args[i] == "-c" {
+		i += 2
+	}
+	full = append(full, args[:i]...)
+	if i < len(args) {
+		full = append(full, args[i])
+		if diffFamily[args[i]] {
+			full = append(full, "--no-ext-diff", "--no-textconv")
+		}
+		full = append(full, args[i+1:]...)
+	}
+	cmd := proc.CommandContext(ctx, "git", full...)
+	cmd.Env = gitEnv()
+	return cmd, nil
+}
+
+type hooksKey struct{}
+
+// WithHooks marks ctx as coming from a project that opted in to running
+// the repo's own git hooks (post-checkout, e.g. husky or npm install) when
+// Hive creates a worktree. gitCmd honours it for `git worktree add` only;
+// every other git call keeps hooks off. The hooks run as the daemon,
+// outside any agent sandbox, which is why it is opt-in per project.
+func WithHooks(ctx context.Context, on bool) context.Context {
+	if !on {
+		return ctx
+	}
+	return context.WithValue(ctx, hooksKey{}, true)
+}
+
+func hooksAllowed(ctx context.Context) bool {
+	on, _ := ctx.Value(hooksKey{}).(bool)
+	return on
+}
+
+// isWorktreeAdd reports whether args (after any leading -c pairs) is
+// `worktree add`.
+func isWorktreeAdd(args []string) bool {
+	i := 0
+	for i+1 < len(args) && args[i] == "-c" {
+		i += 2
+	}
+	return i+1 < len(args) && args[i] == "worktree" && args[i+1] == "add"
+}
+
+// diffFamily are the subcommands that honour diff.external and textconv
+// drivers. Others reject the flags; none of the others this package runs
+// (status without -v included) produces a diff.
+var diffFamily = map[string]bool{
+	"diff": true, "diff-index": true, "diff-files": true, "diff-tree": true,
+	"log": true, "show": true,
+}
+
+// configHookEvents are the hook events this package's git commands can
+// fire. Config-defined hooks (git 2.54+) run beside the hooks directory,
+// so each event is disabled by name; older git ignores the keys.
+// TestSafeGit_ConfigHooksDoNotRun proves the list covers every event the
+// workflow commands fire.
+var configHookEvents = []string{
+	"pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+	"pre-merge-commit", "post-merge", "post-checkout", "reference-transaction",
+	"post-index-change", "pre-auto-gc", "pre-push",
+}
+
+// scrubbedEnv names the variables that would redirect git at another
+// repository or index, whatever the repo itself says.
+var scrubbedEnv = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_NAMESPACE", "GIT_PREFIX",
+}
+
+// gitEnv is the daemon's environment without scrubbedEnv, plus:
+//   - a C locale, so error-text matching means the same on every system;
+//   - GIT_OPTIONAL_LOCKS=0, so a read-only status never takes index.lock
+//     and races the user's own git (commands that write take their
+//     mandatory lock regardless);
+//   - GIT_TERMINAL_PROMPT=0: the daemon has no terminal to prompt on.
+func gitEnv() []string {
+	env := make([]string, 0, len(os.Environ())+4)
+envLoop:
+	for _, kv := range os.Environ() {
+		for _, bad := range scrubbedEnv {
+			if strings.HasPrefix(kv, bad+"=") {
+				continue envLoop
+			}
+		}
+		env = append(env, kv)
+	}
+	return append(env, "LC_ALL=C", "LANG=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+}

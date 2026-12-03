@@ -25,6 +25,10 @@ func TestAppOptions_HandlerServesPluginAssets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ui.mjs"), []byte("export default 1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Only an enabled plugin's files are served.
+	if err := os.WriteFile(filepath.Join(state, "plugins.json"), []byte(`{"plugins":[{"id":"notes","enabled":true}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	opts := appOptions(&App{}, 800, 600)
 	if opts.AssetServer == nil || opts.AssetServer.Handler == nil {
 		t.Fatal("AssetServer.Handler is not set")

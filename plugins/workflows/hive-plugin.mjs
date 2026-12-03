@@ -323,6 +323,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {number} order
  * @property {string} [created]
  * @property {Record<string, string>} [worktree_labels]
+ * @property {boolean} [run_worktree_hooks]
  */
 
 /**

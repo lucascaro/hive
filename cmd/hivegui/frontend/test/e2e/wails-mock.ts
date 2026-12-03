@@ -933,7 +933,12 @@ export async function SaveCustomAgents(list: CustomAgent[] | null) {
 // order). The old object-shaped/no-op forms silently no-op'd every
 // project create/save/delete driven through the UI — the same defect
 // UpdateSession had.
-export async function CreateProject(name: string, color: string, cwd: string) {
+export async function CreateProject(
+  name: string,
+  color: string,
+  cwd: string,
+  runWorktreeHooks = false,
+) {
   maybeFail('CreateProject');
   // Monotonic for the same reason as nextSessionSeq — a length-derived
   // id collides with a live project after a delete, and the `added`
@@ -945,6 +950,7 @@ export async function CreateProject(name: string, color: string, cwd: string) {
     name: name || 'new',
     color: color || '#0af',
     cwd: cwd || '',
+    run_worktree_hooks: runWorktreeHooks,
     order: state.projects.length,
     created: new Date().toISOString(),
   };
@@ -1026,6 +1032,15 @@ export async function UpdateProject(
   if (name) p.name = name;
   if (color) p.color = color;
   if (cwd) p.cwd = cwd;
+  emit('project:event', JSON.stringify({ kind: 'updated', project: p }));
+  return '';
+}
+
+export async function SetProjectWorktreeHooks(id: string, on: boolean) {
+  maybeFail('SetProjectWorktreeHooks');
+  const p = state.projects.find((x) => x.id === id);
+  if (!p) return '';
+  p.run_worktree_hooks = on;
   emit('project:event', JSON.stringify({ kind: 'updated', project: p }));
   return '';
 }

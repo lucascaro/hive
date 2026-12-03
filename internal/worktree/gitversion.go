@@ -25,7 +25,7 @@ var ErrGitUnsupported = errors.New("worktree: this git version is not supported 
 
 // Config-defined hooks (hook.<name>.command) arrived in git 2.54 and run
 // beside the hooks directory, so core.hooksPath alone does not stop them.
-// safeGit disables them per event with hook.<event>.enabled=false, which
+// gitCmd disables them per event with hook.<event>.enabled=false, which
 // is verified (TestSafeGit_ConfigHooksDoNotRun) on 2.55. Before 2.54
 // there are no config hooks to suppress; 2.54 is the one release in
 // between whose event-level disable is unproven, so it is refused.

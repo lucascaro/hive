@@ -115,7 +115,14 @@ A plugin is installed from either:
   `user@host:path`. Hive makes a shallow clone and **pins the commit it
   cloned**; it never pulls. Reinstall to update. Git and ssh never
   prompt: a repository that needs a password or an unknown host key
-  fails the install instead.
+  fails the install instead. The clone ignores your global git config
+  (so a credential helper set there is not used; ssh keys still work),
+  runs no hooks, filters or LFS, and fetches no submodules. The
+  checkout is then copied like a local directory: `.git` and symlinks
+  are dropped.
+
+Hive serves a plugin's UI files only while the plugin is enabled, and
+never through a symlink that leads outside its install directory.
 
 Installing an id that is already installed is refused; remove it first.
 
@@ -275,7 +282,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `LIST_PROJECTS` | `ListProjectsReq` | `PROJECTS` |
 | `CREATE_PROJECT` | `CreateProjectReq` | `PROJECT_EVENT` (added) |
 | `KILL_PROJECT` | `KillProjectReq` | `PROJECT_EVENT` (removed) |
-| `UPDATE_PROJECT` | `UpdateProjectReq` | `PROJECT_EVENT` |
+| `UPDATE_PROJECT` | `UpdateProjectReq` | `PROJECT_EVENT`. From a plugin socket, `run_worktree_hooks: true` (here and in `CREATE_PROJECT`) is `mode_not_allowed`: running a repo's git hooks outside the sandbox is the user's choice. `false` and every other field are allowed |
 | `LIST_WORKTREES` | `ListWorktreesReq` | `WORKTREES` |
 | `REMOVE_WORKTREE` | `RemoveWorktreeReq` | `WORKTREES`; with a `req_id`, also `ACK` once the removal succeeded. A plugin that sends `workflow_run_id` (and `delete_branch: false`) may remove a worktree whose own branch is under `hive/wf/<run>/` despite unpushed commits; dirty and in-use worktrees are still refused |
 | `CREATE_WORKTREE` | `CreateWorktreeReq` | `WORKTREES` |
@@ -791,7 +798,7 @@ Hive: 2.10.0.
   session over `attach`/`create` (`DATA`, `RESIZE`),
   `ANSWER_PERMISSION`, `RESOLVE_PLAN_REVIEW`, `RESOLVE_WORKTREE_CHOICE`,
   `SHUTDOWN`, `INSTALL_PLUGIN`, `SET_PLUGIN_ENABLED`, `REMOVE_PLUGIN`,
-  `RESOLVE_PROMPT` with `"paste": true`, `SET_PLUGIN_CONFIG` for another
+  `RESOLVE_PROMPT` with `"paste": true`, `CREATE_PROJECT`/`UPDATE_PROJECT` with `run_worktree_hooks: true`, `SET_PLUGIN_CONFIG` for another
   plugin, and `PROMPT_ACP` into a session it did not create, all with
   `mode_not_allowed`. See
   [What a plugin cannot do](#what-a-plugin-cannot-do).

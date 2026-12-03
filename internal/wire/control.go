@@ -969,6 +969,11 @@ type ProjectInfo struct {
 	// number of sessions, and Entry.Info() has no route back to the
 	// owning project anyway.
 	WorktreeLabels map[string]string `json:"worktree_labels,omitempty"`
+	// RunWorktreeHooks: the repo's own git hooks (post-checkout, e.g.
+	// husky or npm install) run when the daemon creates a worktree for
+	// this project. Off by default: they run as the daemon, outside any
+	// agent sandbox.
+	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // ListProjectsReq is the LIST_PROJECTS payload (currently empty).
@@ -985,6 +990,8 @@ type CreateProjectReq struct {
 	Name  string `json:"name,omitempty"`
 	Color string `json:"color,omitempty"`
 	Cwd   string `json:"cwd,omitempty"`
+	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
+	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // KillProjectReq is the KILL_PROJECT payload. KillSessions=true kills
@@ -1008,6 +1015,8 @@ type UpdateProjectReq struct {
 	Color     *string `json:"color,omitempty"`
 	Cwd       *string `json:"cwd,omitempty"`
 	Order     *int    `json:"order,omitempty"`
+	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
+	RunWorktreeHooks *bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // ProjectEventKind enumerates the kinds carried by PROJECT_EVENT.

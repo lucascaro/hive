@@ -37,6 +37,15 @@ var ErrNotAGitRepo = errors.New("registry: project is not a git repository")
 
 // projectRoot resolves a project's git root, or an error. Takes r.mu
 // only long enough to read the project's cwd.
+// hooksCtx marks ctx with the project's RunWorktreeHooks opt-in, for the
+// worktree-creating `git worktree add` calls beneath it.
+func (r *Registry) hooksCtx(ctx context.Context, projectID string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.projects[projectID]
+	return worktree.WithHooks(ctx, ok && p.RunWorktreeHooks)
+}
+
 func (r *Registry) projectRoot(projectID string) (string, error) {
 	r.mu.Lock()
 	p, ok := r.projects[projectID]
@@ -417,7 +426,7 @@ func (r *Registry) CreateWorktreeForBranch(ctx context.Context, projectID, branc
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()
 
-	if err := worktree.CreateWorktree(ctx, root, branch, path); err != nil {
+	if err := worktree.CreateWorktree(r.hooksCtx(ctx, projectID), root, branch, path); err != nil {
 		return "", err
 	}
 	worktree.EnsureGitignore(root)
@@ -444,7 +453,7 @@ func (r *Registry) PrepareWorktree(ctx context.Context, req wire.PrepareWorktree
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()
 
-	p, err := worktree.PrepareRun(ctx, root, req.WorkflowRunID, req.Branch, req.Base, req.Merge)
+	p, err := worktree.PrepareRun(r.hooksCtx(ctx, req.ProjectID), root, req.WorkflowRunID, req.Branch, req.Base, req.Merge)
 	if err != nil {
 		return wire.PreparedWorktreeMsg{}, err
 	}
