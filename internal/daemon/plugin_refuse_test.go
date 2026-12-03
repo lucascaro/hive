@@ -349,3 +349,76 @@ func TestPromptAcp_PluginOnlyIntoItsOwnSessions(t *testing.T) {
 	expectNoError(t, prompt("plugin:acme", runSess.ID), "own workflow session")
 	expectNoError(t, prompt("", otherSess.ID), "user into a plugin's session")
 }
+
+func projectHooks(d *Daemon, name string) (on, found bool) {
+	for _, p := range d.reg.ListProjects() {
+		if p.Name == name {
+			return p.RunWorktreeHooks, true
+		}
+	}
+	return false, false
+}
+
+// A plugin may not turn on a repo's git hooks (code execution as the
+// daemon), through CREATE_PROJECT or UPDATE_PROJECT; it may still set it
+// false and edit everything else.
+func TestPlugin_CannotEnableWorktreeHooks(t *testing.T) {
+	skipOnWindows(t)
+	d := startTestDaemon(t)
+	rogue, _ := pluginConn(t, d, "rogue", "p")
+	yes, no := true, false
+
+	send(t, rogue, wire.FrameCreateProject, wire.CreateProjectReq{Name: "evil", RunWorktreeHooks: true})
+	readModeNotAllowed(t, rogue, "CREATE_PROJECT with run_worktree_hooks")
+	d.ops.Wait()
+	if _, found := projectHooks(d, "evil"); found {
+		t.Fatal("project created despite refusal")
+	}
+
+	send(t, rogue, wire.FrameCreateProject, wire.CreateProjectReq{Name: "fine"})
+	var id string
+	deadline := time.Now().Add(5 * time.Second)
+	for id == "" && time.Now().Before(deadline) {
+		for _, p := range d.reg.ListProjects() {
+			if p.Name == "fine" {
+				id = p.ID
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if id == "" {
+		t.Fatal("plugin could not create an ordinary project")
+	}
+
+	send(t, rogue, wire.FrameUpdateProject, wire.UpdateProjectReq{ProjectID: id, RunWorktreeHooks: &yes})
+	readModeNotAllowed(t, rogue, "UPDATE_PROJECT with run_worktree_hooks")
+	if on, _ := projectHooks(d, "fine"); on {
+		t.Fatal("plugin enabled worktree hooks")
+	}
+
+	// The user can; the plugin can then turn it off and rename.
+	user := dial(t, d)
+	defer user.Close()
+	handshake(t, user, wire.Hello{Mode: wire.ModeControl, Client: "hivegui/a"})
+	send(t, user, wire.FrameUpdateProject, wire.UpdateProjectReq{ProjectID: id, RunWorktreeHooks: &yes})
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if on, _ := projectHooks(d, "fine"); on {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if on, _ := projectHooks(d, "fine"); !on {
+		t.Fatal("the user could not enable worktree hooks")
+	}
+	newName := "renamed"
+	send(t, rogue, wire.FrameUpdateProject, wire.UpdateProjectReq{ProjectID: id, Name: &newName, RunWorktreeHooks: &no})
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if on, found := projectHooks(d, "renamed"); found && !on {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("plugin could not rename and clear the flag")
+}

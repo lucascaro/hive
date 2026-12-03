@@ -445,6 +445,9 @@ export async function KillProject() {
 export async function UpdateProject() {
   return '';
 }
+export async function SetProjectWorktreeHooks() {
+  return '';
+}
 export async function LaunchDir() {
   return '';
 }

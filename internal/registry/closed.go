@@ -424,15 +424,15 @@ func (r *Registry) restoreEntry(dir, id string, check func(t Tombstone, cwd stri
 		projectID = r.defaultProjectIDLocked()
 		res.ProjectReassigned = projectID != t.Meta.ProjectID
 	}
-	projectCwd := ""
+	projectCwd, hooks := "", false
 	if p, ok := r.projects[projectID]; ok {
-		projectCwd = p.Cwd
+		projectCwd, hooks = p.Cwd, p.RunWorktreeHooks
 	}
 	r.mu.Unlock()
 
 	// Worktree resolution runs outside r.mu (it shells out to git) and
 	// under gitMu, the same discipline create and kill follow.
-	wtPath, wtBranch := r.resolveRestoreWorktree(id, projectCwd, t, &res)
+	wtPath, wtBranch := r.resolveRestoreWorktree(id, projectCwd, hooks, t, &res)
 
 	if t.Meta.Agent != "" {
 		if _, ok := agent.Get(agent.ID(t.Meta.Agent)); !ok {
@@ -528,7 +528,7 @@ func (r *Registry) restoreEntry(dir, id string, check func(t Tombstone, cwd stri
 // directory that is still there, and it will recreate one from its
 // surviving branch, but it never creates a worktree at a path outside
 // hive's managed directory.
-func (r *Registry) resolveRestoreWorktree(id, projectCwd string, t Tombstone, res *RestoreResult) (string, string) {
+func (r *Registry) resolveRestoreWorktree(id, projectCwd string, hooks bool, t Tombstone, res *RestoreResult) (string, string) {
 	wtPath, wtBranch := t.Meta.WorktreePath, t.Meta.WorktreeBranch
 	if wtPath == "" {
 		return "", ""
@@ -563,7 +563,7 @@ func (r *Registry) resolveRestoreWorktree(id, projectCwd string, t Tombstone, re
 		res.WorktreeLost = true
 		return "", ""
 	}
-	if err := worktree.CreateWorktree(context.Background(), root, wtBranch, wtPath); err != nil {
+	if err := worktree.CreateWorktree(worktree.WithHooks(context.Background(), hooks), root, wtBranch, wtPath); err != nil {
 		log.Printf("registry: restore %s: could not recreate worktree %s on %s: %v", id, wtPath, wtBranch, err)
 		res.WorktreeLost = true
 		return "", ""

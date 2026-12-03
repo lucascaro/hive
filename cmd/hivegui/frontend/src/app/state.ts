@@ -255,6 +255,9 @@ export interface ProjectInfo {
   // the wire, camelCase through some bridges.
   worktree_labels?: Record<string, string>;
   worktreeLabels?: Record<string, string>;
+  // Opt-in: run the repo's own git hooks when a worktree is created.
+  run_worktree_hooks?: boolean;
+  runWorktreeHooks?: boolean;
 }
 
 // A structural view of SessionTerm (app/session-term.ts). Wave 3 typed

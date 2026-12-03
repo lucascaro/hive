@@ -274,6 +274,9 @@ type Project struct {
 	// WorktreeLabels names the project's worktree groups, keyed by
 	// worktree path. Nil until the first label is set.
 	WorktreeLabels map[string]string
+	// RunWorktreeHooks opts the project in to the repo's own git hooks
+	// on the worktree-creating `git worktree add` (see worktree.WithHooks).
+	RunWorktreeHooks bool
 }
 
 // Info renders the project as a wire.ProjectInfo.
@@ -289,7 +292,8 @@ func (p *Project) Info() wire.ProjectInfo {
 		// result outlives the lock (every broadcast site snapshots then
 		// unlocks), so handing out the live map would let a reader walk
 		// it while SetWorktreeLabel writes to it.
-		WorktreeLabels: maps.Clone(p.WorktreeLabels),
+		WorktreeLabels:   maps.Clone(p.WorktreeLabels),
+		RunWorktreeHooks: p.RunWorktreeHooks,
 	}
 }
 
@@ -1375,7 +1379,7 @@ func (r *Registry) load() error {
 		r.projects[meta.ID] = &Project{
 			ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
 			Order: len(r.projectOrder), Created: meta.Created,
-			WorktreeLabels: meta.WorktreeLabels,
+			WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
 		}
 		r.projectOrder = append(r.projectOrder, meta.ID)
 		pseen[meta.ID] = true
@@ -1393,7 +1397,7 @@ func (r *Registry) load() error {
 			r.projects[meta.ID] = &Project{
 				ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
 				Order: meta.Order, Created: meta.Created,
-				WorktreeLabels: meta.WorktreeLabels,
+				WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
 			}
 			r.projectOrder = append(r.projectOrder, meta.ID)
 		}
@@ -2354,7 +2358,7 @@ func (r *Registry) persistProjectLocked(p *Project) error {
 	return writeJSONDurable(path, ProjectMetaFile{
 		ID: p.ID, Name: p.Name, Color: p.Color, Cwd: p.Cwd,
 		Order: p.Order, Created: p.Created,
-		WorktreeLabels: p.WorktreeLabels,
+		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
 	})
 }
 

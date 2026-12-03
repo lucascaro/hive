@@ -506,13 +506,26 @@ func (a *App) DuplicateSession(agentID, projectID, cwd string, insertAfter strin
 }
 
 // CreateProject creates a new project.
-func (a *App) CreateProject(name, color, cwd string) error {
+func (a *App) CreateProject(name, color, cwd string, runWorktreeHooks bool) error {
 	cs, err := a.requireControl()
 	if err != nil {
 		return err
 	}
 	return cs.WriteJSON(wire.FrameCreateProject, wire.CreateProjectReq{
-		Name: name, Color: color, Cwd: cwd,
+		Name: name, Color: color, Cwd: cwd, RunWorktreeHooks: runWorktreeHooks,
+	})
+}
+
+// SetProjectWorktreeHooks opts a project in or out of running the repo's
+// own git hooks (post-checkout) when the daemon creates a worktree for it.
+// Separate from UpdateProject because a bool cannot say "no change".
+func (a *App) SetProjectWorktreeHooks(id string, on bool) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameUpdateProject, wire.UpdateProjectReq{
+		ProjectID: id, RunWorktreeHooks: &on,
 	})
 }
 

@@ -163,12 +163,12 @@ Architectural invariants. Each one should ideally be enforceable by `gc-sweep` o
   `RESOLVE_WORKTREE_CHOICE`, and the
   worktree frames (`LIST_WORKTREES`, `REMOVE_WORKTREE`, `CREATE_WORKTREE`,
   `RENAME_WORKTREE`, `DELETE_BRANCH`, and a workflow run's `PREPARE_WORKTREE`
-  and `COMMIT_WORKTREE`, whose git calls all go through
-  `internal/worktree`'s `safeGit`: no hooks, fsmonitor or signing) are
+  and `COMMIT_WORKTREE`) are
   dispatched to goroutines owned by the daemon (drained in `Close`), so a slow
   `git worktree add`/`remove`/`list` can't stall every other client request. The git
   subprocesses themselves are serialized by the registry, and its lock
   ordering rule is one-way: never take that git lock while holding `r.mu`.
+- **`internal/worktree` runs git only through `gitCmd`.** The repos are agent-writable, so anything their config or attributes name that an ordinary git command would execute runs outside an agent's sandbox, as the daemon. `gitCmd` turns off hooks (directory and config-defined), fsmonitor, external diff and textconv, the `ext::` transport and commit signing; credential helpers, `core.sshCommand` and filters stay on (they are how fetch authenticates and LFS checks out). Enforced by `TestGitOnlyThroughGitCmd`; the per-key reasoning is in the exec plan for spec `git-and-plugin-install-hardening`.
 - **Wire mode is immutable for the connection.** Whatever mode a client picks in HELLO (`control` / `attach` / `create`) is the mode for the connection's lifetime. Daemon dispatch must reject frames that don't belong to the negotiated mode.
 - **No I/O in `internal/wire/`.** Types and frame encoding only — no sockets, no filesystem, no `os.Getenv`. Keeps dependency direction clean and lets the protocol be tested in isolation.
 - **Cross-platform parity is verified per release.** `notify`, `worktree`, `os_terminal`, and PTY paths all have platform splits — every release exercises macOS, Linux, and Windows builds (`scripts/release-artifacts.sh`, run by `.github/workflows/release.yml`). No `runtime.GOOS == "darwin"` shortcuts in domain code; gate at the package boundary.

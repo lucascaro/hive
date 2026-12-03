@@ -28,6 +28,11 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	43 — Per-project opt-in to the repo's git hooks on worktree
+//	    creation. ProjectInfo, CreateProjectReq and UpdateProjectReq
+//	    gained run_worktree_hooks. An older daemon drops the unknown
+//	    field, so a newer GUI would show the box ticked, report success
+//	    and still skip post-checkout on every new worktree.
 //	42 — Workflow-engine prerequisites, part 3 (spec 529, B3-R7).
 //	    ARCHIVE_SESSION and REMOVE_WORKTREE now ACK their req_id on
 //	    success, and REMOVE_WORKTREE takes workflow_run_id: a plugin may
@@ -355,7 +360,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 42
+const DaemonContract = 43
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a

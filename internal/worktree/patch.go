@@ -12,8 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/lucascaro/hive/internal/proc"
 )
 
 // ErrPatchTooLarge is returned by DumpPatch when the recovery patch
@@ -131,9 +129,11 @@ func DumpPatch(worktreePath, outPath string, capBytes int64) error {
 func diffAgainstNull(worktreePath, name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, "git", "-C", worktreePath,
+	cmd, err := gitCmd(ctx, worktreePath,
 		"diff", "--no-index", "--binary", "--", os.DevNull, name)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0")
+	if err != nil {
+		return nil, err
+	}
 	out, err := cmd.Output()
 	if len(out) > 0 {
 		return out, nil

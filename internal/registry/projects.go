@@ -303,7 +303,8 @@ func (r *Registry) CreateProject(req wire.CreateProjectReq) (*Project, error) {
 	}
 	p := &Project{
 		ID: id, Name: name, Color: color, Cwd: req.Cwd,
-		Created: time.Now().UTC(),
+		RunWorktreeHooks: req.RunWorktreeHooks,
+		Created:          time.Now().UTC(),
 	}
 	r.projects[id] = p
 	r.projectOrder = append(r.projectOrder, id)
@@ -461,6 +462,9 @@ func (r *Registry) UpdateProject(req wire.UpdateProjectReq) (*Project, error) {
 	}
 	if req.Cwd != nil {
 		p.Cwd = *req.Cwd
+	}
+	if req.RunWorktreeHooks != nil {
+		p.RunWorktreeHooks = *req.RunWorktreeHooks
 	}
 	orderChanged := req.Order != nil
 	if orderChanged {
