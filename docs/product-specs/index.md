@@ -28,6 +28,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 
 | Issue | Title | PR | Shipped | Spec |
 |-------|-------|----|---------|------|
+| #597 | Open plain-text file:// links in a session | #598 | 2026-12-02 | [597-open-plain-text-file-links-in-a-session](597-open-plain-text-file-links-in-a-session.md) |
 | #586 | Show commit and edit age on every row in the Worktrees panel | #587 | 2026-11-30 | [586-show-commit-and-edit-age-on-every-row-in-the-workt](586-show-commit-and-edit-age-on-every-row-in-the-workt.md) |
 | #580 | Keep the new-session launcher inside the window when its project is near the bottom | #581 | 2026-11-25 | [580-keep-the-new-session-launcher-inside-the-window-wh](580-keep-the-new-session-launcher-inside-the-window-wh.md) |
 | #575 | Bring the dictation box and Handy auto-start to Windows | #576 | 2026-11-24 | [575-bring-the-dictation-box-and-handy-auto-start-to-w](575-bring-the-dictation-box-and-handy-auto-start-to-w.md) |
