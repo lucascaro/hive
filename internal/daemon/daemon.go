@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -163,6 +164,11 @@ type Daemon struct {
 	// boot path, before any client could connect. The background sweep
 	// consumes it; see New.
 	orphanCandidates []registry.OrphanWorktreeCandidate
+
+	// restored is the ids of the sessions loaded from disk on this boot,
+	// taken before any client could connect. reviveAll revives these and
+	// nothing else; see New.
+	restored []string
 
 	// ops tracks the goroutines that run session lifecycle work
 	// (create/kill/restart) off the control read loop. Close waits on
@@ -315,7 +321,13 @@ func New(cfg Config) (*Daemon, error) {
 	// them below, in the background, one at a time. Mark them spawning
 	// BEFORE the bind so no client can ever observe the alive:false +
 	// ready combination it is entitled to read as "this session died".
-	reg.MarkPendingRevive()
+	//
+	// The ids it marks are the boot revive's whole scope. Without that
+	// bound the pass revived any dead entry it listed, so a session a
+	// client created mid-boot got forked over: its PTY replaced (and
+	// leaked) and its state reset, or one that had already exited was
+	// silently started again.
+	restored := reg.MarkPendingRevive()
 
 	// Orphan-worktree reclaim and session revive deliberately do NOT
 	// run here: both are slow (a handful of git subprocesses per
@@ -397,6 +409,7 @@ func New(cfg Config) (*Daemon, error) {
 		sockInfo: sockInfo,
 
 		orphanCandidates: orphanCandidates,
+		restored:         restored,
 		clients:          make(map[net.Conn]struct{}),
 		commands:         newCommandHub(),
 		dictation:        newDictationHub(),
@@ -526,7 +539,7 @@ func (d *Daemon) reviveAll() {
 	// stay dead until the next daemon start. Bounded at two — a
 	// second decline means the other owner is still working, and its
 	// own path will leave the session in a sane state.
-	skipped := d.revivePass(nil)
+	skipped := d.revivePass(d.restored)
 	if len(skipped) > 0 && !d.stopping() {
 		log.Printf("hived: retrying revive for %d session(s) busy on the first pass", len(skipped))
 		if still := d.revivePass(skipped); len(still) > 0 {
@@ -535,16 +548,15 @@ func (d *Daemon) reviveAll() {
 	}
 }
 
-// revivePass revives every non-alive session, or only the given ids
-// when non-nil. Returns the ids it declined to touch because another
-// lifecycle op owned them.
-func (d *Daemon) revivePass(only []string) []string {
+// revivePass revives every non-alive session among ids. Returns the
+// ids it declined to touch because another lifecycle op owned them.
+func (d *Daemon) revivePass(ids []string) []string {
 	var skipped []string
 	for _, info := range d.reg.List() {
 		if d.stopping() {
 			return nil
 		}
-		if info.Alive || !wanted(only, info.ID) {
+		if info.Alive || !slices.Contains(ids, info.ID) {
 			continue
 		}
 		revived, err := d.reg.ReviveWithPhase(info.ID, d.cfg.BootstrapSession)
@@ -563,19 +575,6 @@ func (d *Daemon) revivePass(only []string) []string {
 		}
 	}
 	return skipped
-}
-
-// wanted reports whether id is in only, treating a nil only as "all".
-func wanted(only []string, id string) bool {
-	if only == nil {
-		return true
-	}
-	for _, want := range only {
-		if want == id {
-			return true
-		}
-	}
-	return false
 }
 
 // reclaimWorktrees removes worktree directories whose owning session

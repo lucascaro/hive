@@ -996,9 +996,16 @@ func (r *Registry) killDropParkedAgain(id string) {
 // create in PhaseSpawning with no session either, and a claim that
 // accepted that phase would let the boot revive fork a second PTY for
 // a session someone is already creating.
-func (r *Registry) MarkPendingRevive() {
+//
+// It returns the ids it marked: the entries restored from disk, which
+// are the only ones the boot revive may touch. A session a client
+// creates while that revive is still running is not restored — it has
+// a PTY of its own, or a reason it has none — and must never be forked
+// over (see Daemon.reviveAll).
+func (r *Registry) MarkPendingRevive() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var marked []string
 	for _, e := range r.entries {
 		// An entry parked on a worktree decision was registered but
 		// never spawned, and the {spec, plan} needed to resume it died
@@ -1024,8 +1031,10 @@ func (r *Registry) MarkPendingRevive() {
 		}
 		if e.sess == nil && e.Phase == wire.PhaseReady {
 			e.Phase = wire.PhaseReviving
+			marked = append(marked, e.ID)
 		}
 	}
+	return marked
 }
 
 // setPhaseIf moves the entry from one phase to another only if it is
