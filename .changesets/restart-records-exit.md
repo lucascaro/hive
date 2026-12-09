@@ -3,4 +3,4 @@ type: fixed
 bump: patch
 ---
 
-`hived wait --state exited` now reliably sees a restart's exit. Restarting a session always records the old process exiting before the new one starts, so a wait spanning a restart no longer hangs or passes depending on timing; this covers ACP sessions too, whose restarts were never recorded as an exit.
+Restarting a session is now predictable. `hived wait --state exited` reliably sees a restart's exit, including for ACP sessions, instead of hanging or passing depending on timing. An opening prompt you had not placed yet stays offered for the restarted agent rather than sometimes vanishing, and a Codex or Copilot session restarted before Hive learned its conversation id picks the id up from the new process, so later restarts resume the right conversation.

@@ -1648,6 +1648,14 @@ func (r *Registry) Revive(id string, opts session.Options) error {
 	e.sess = sess
 	r.attachSessionHooks(e, sess)
 	e.LastError = ""
+	// An agent whose id is captured after spawn (Codex) and that never
+	// got one — it was restarted or revived before the capture landed —
+	// captures from this process instead, so the next restart resumes
+	// it. One already captured is kept. Background ctx: the capture
+	// outlives this call and bounds itself.
+	if e.AgentSessionID == "" {
+		r.startAgentSessionIDCaptureLocked(context.Background(), e, opts.Cwd)
+	}
 	info := e.Info()
 	r.mu.Unlock()
 	r.broadcast(wire.SessionEventUpdated, info)
@@ -1833,7 +1841,12 @@ func (r *Registry) sessionGoneLocked(e *Entry) {
 	// same broadcast that reports the exit. Loud, because the user
 	// asked for a session seeded with that text and did not get one —
 	// and the idea stays `open`, so the note itself is not lost.
-	if e.pendingPrompt != "" {
+	//
+	// Except across a restart: the offer stands for the respawned
+	// process. Keyed on the phase Restart sets before it closes the
+	// PTY, so it holds whichever of Restart's teardown and the exit
+	// watcher gets here first.
+	if e.pendingPrompt != "" && e.Phase != wire.PhaseRestarting {
 		log.Printf("registry: session %s exited before its opening prompt was placed; dropping it", id)
 		e.pendingPrompt = ""
 	}

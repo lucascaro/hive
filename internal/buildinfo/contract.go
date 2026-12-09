@@ -33,7 +33,10 @@ package buildinfo
 //	    when the exit watcher beat Restart's teardown to the registry
 //	    lock, and never for an ACP adapter). `hived wait --state exited`
 //	    spanning a restart answers exited instead of hanging, so a client
-//	    driving an older daemon cannot rely on seeing that exit.
+//	    driving an older daemon cannot rely on seeing that exit. A
+//	    restart also keeps an unplaced opening prompt (pending_prompt)
+//	    for the respawned process, and a revived Codex/Copilot session
+//	    with no agent session id captures one from the new process.
 //	43 — Per-project opt-in to the repo's git hooks on worktree
 //	    creation. ProjectInfo, CreateProjectReq and UpdateProjectReq
 //	    gained run_worktree_hooks. An older daemon drops the unknown

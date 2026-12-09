@@ -1418,6 +1418,11 @@ func (r *Registry) attachSession(ctx context.Context, e *Entry, sess *session.Se
 	return e.Info(), true
 }
 
+// captureSessionIDForTest, when set, replaces the agent's
+// CaptureSessionIDFn, so a test can drive the capture without the real
+// CLI's files. Set before the registry spawns anything.
+var captureSessionIDForTest func(ctx context.Context, cwd string, spawnedAt time.Time) (string, error)
+
 // startAgentSessionIDCaptureLocked launches the per-agent capture
 // goroutine when the agent's Def opts into post-spawn id capture.
 // Caller must hold r.mu so the cancel func is wired before
@@ -1431,6 +1436,13 @@ func (r *Registry) startAgentSessionIDCaptureLocked(ctx context.Context, e *Entr
 	if !ok || def.CaptureSessionIDFn == nil {
 		return
 	}
+	capture := def.CaptureSessionIDFn
+	if captureSessionIDForTest != nil {
+		capture = captureSessionIDForTest
+	}
+	if e.captureCancel != nil {
+		e.captureCancel() // one capture per entry: the latest process's
+	}
 	// 30s is a generous upper bound. Codex writes the rollout file
 	// well within a second of spawn in practice; the long tail is
 	// only for sandboxed/cold-start scenarios.
@@ -1439,7 +1451,7 @@ func (r *Registry) startAgentSessionIDCaptureLocked(ctx context.Context, e *Entr
 	id := e.ID
 	go func() {
 		defer cancel()
-		captured, err := def.CaptureSessionIDFn(ctx, cwd, time.Now())
+		captured, err := capture(ctx, cwd, time.Now())
 		if err != nil || captured == "" {
 			return
 		}
