@@ -68,9 +68,10 @@ test('no attach error is ever painted into a starting or closing pane', async ({
   const id = await page.evaluate(
     () => window.__hive.state?.sessions.find((s) => s.name === 'doomed')?.id,
   );
-  // `closing` only lasts as long as the phase hold. 400ms is shorter than
-  // the evaluate round trip plus the locator's poll on a slow Windows CI
-  // runner, which then never sees the class; hold long enough to observe.
+  // `closing` only lasts as long as the phase hold; a slow Windows runner
+  // can spend 400ms on the kill's evaluate round trip alone, so hold long
+  // enough to observe it. The kill may land mid-create; the mock's create
+  // steps stand down once the session is closing (see CreateSession).
   await holdPhases(page, 2000);
   await page.evaluate((sid) => window.__hive.killSession?.(sid as string), id);
 
