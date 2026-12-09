@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -222,6 +223,13 @@ func TestCloseLeavesAReplacementSocketAlone(t *testing.T) {
 	if _, err := os.Stat(sock); err != nil {
 		t.Fatalf("the replacement daemon's socket was unlinked by the old daemon's Close: %v", err)
 	}
+	// The events socket too: children subscribe there, and the old
+	// daemon used to unlink it by path from Run's teardown goroutine.
+	evConn, err := net.Dial("unix", statedir.EventSocketPath(sock))
+	if err != nil {
+		t.Fatalf("the replacement daemon's events socket was unlinked by the old daemon: %v", err)
+	}
+	_ = evConn.Close()
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatalf("dial replacement after old Close: %v", err)
