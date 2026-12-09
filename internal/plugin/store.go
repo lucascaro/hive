@@ -23,7 +23,7 @@ import (
 //	                        settings, written only by SetConfig), plugin.log;
 //	                        survives remove and reinstall
 const (
-	storeFile  = "plugins.json"
+	storeFile  = pluginassets.StoreFile
 	installDir = pluginassets.InstallDir
 	dataDir    = "plugin-data"
 )

@@ -28,7 +28,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/laya"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 	"github.com/lucascaro/hive/internal/worktree"
 )
@@ -61,6 +61,8 @@ type AgentInfo struct {
 	// agent's mode (Gemini, Copilot).
 	ACPModes       []agent.ACPMode `json:"acpModes,omitempty"`
 	ACPDefaultMode string          `json:"acpDefaultMode,omitempty"`
+	// ImagePasteKey: see agent.Def.ImagePasteKey.
+	ImagePasteKey string `json:"imagePasteKey,omitempty"`
 }
 
 // ListAgents returns every agent definition — built-ins plus the
@@ -83,7 +85,8 @@ func (a *App) ListAgents() []AgentInfo {
 			// custom agent is neither: validateCustom builds its Def
 			// with ID/Name/Cmd/Color only, so both flags are false by
 			// construction.
-			TakesPrompt: d.PositionalPrompt || d.TypedPrompt,
+			TakesPrompt:   d.PositionalPrompt || d.TypedPrompt,
+			ImagePasteKey: d.ImagePasteKey,
 		}
 		if spec := d.ACP(); spec != nil {
 			info.ACP = true
@@ -153,6 +156,9 @@ type AgentSettings struct {
 	// PiTodoTool has Hive's Pi extension add its hive_todo tool to newly
 	// started Pi sessions, which is where a Pi session's plan comes from.
 	PiTodoTool bool `json:"pi_todo_tool"`
+	// PinTool gives newly started Claude and Pi sessions Hive's pin tool
+	// and asks them to pin important responses (spec 566).
+	PinTool bool `json:"pin_tool"`
 	// LayaEnabled / LayaURL / LayaModel configure the optional Laya
 	// state classifier (spec 458). Read live by the daemon.
 	LayaEnabled bool   `json:"laya_enabled"`
@@ -170,7 +176,7 @@ type AgentSettings struct {
 func (a *App) GetAgentSettings() (AgentSettings, error) {
 	s, err := agent.LoadSettings()
 	return AgentSettings{
-		ClaudeTaskTools: s.ClaudeTaskTools, PiTodoTool: s.PiTodoTool,
+		ClaudeTaskTools: s.ClaudeTaskTools, PiTodoTool: s.PiTodoTool, PinTool: s.PinTool,
 		LayaEnabled: s.LayaEnabled, LayaURL: s.LayaURL, LayaModel: s.LayaModel,
 		ACPModeCeiling: s.ACPModeCeiling,
 	}, err
@@ -182,7 +188,7 @@ func (a *App) GetAgentSettings() (AgentSettings, error) {
 // it was started with.
 func (a *App) SaveAgentSettings(s AgentSettings) error {
 	return agent.SaveSettings(agent.Settings{
-		ClaudeTaskTools: s.ClaudeTaskTools, PiTodoTool: s.PiTodoTool,
+		ClaudeTaskTools: s.ClaudeTaskTools, PiTodoTool: s.PiTodoTool, PinTool: s.PinTool,
 		LayaEnabled: s.LayaEnabled, LayaURL: s.LayaURL, LayaModel: s.LayaModel,
 		ACPModeCeiling: s.ACPModeCeiling,
 	})
@@ -361,6 +367,9 @@ func (a *App) ListWorktrees(projectID string) error {
 // control:error channel; the GUI confirms and retries with force for
 // the latter two. force never overrides the in-use refusal.
 // deleteBranch additionally removes the branch the worktree was on.
+// The GUI sends no req_id and no workflow_run_id (those are a plugin's),
+// so it never gets an ACK and never gets the run-branch unpushed
+// exemption: the WORKTREES reply is its only confirmation.
 func (a *App) RemoveWorktree(projectID, path string, force, deleteBranch, deleteRemote bool) error {
 	cs, err := a.requireControl()
 	if err != nil {
@@ -382,6 +391,54 @@ func (a *App) CreateWorktree(projectID, branch string) error {
 	return cs.WriteJSON(wire.FrameCreateWorktree, wire.CreateWorktreeReq{
 		ProjectID: projectID, Branch: branch,
 	})
+}
+
+// PrepareWorktree asks the daemon for a worktree on a workflow run's
+// branch (spec 528). The answer is the "worktree:prepared" event, or a
+// "control:error" carrying reqID. No GUI surface uses it yet; it is
+// bound for the workflow UI.
+func (a *App) PrepareWorktree(reqID int, projectID, runID, branch, base string, merge []string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FramePrepareWorktree, wire.PrepareWorktreeReq{
+		ReqID: reqID, ProjectID: projectID, WorkflowRunID: runID,
+		Branch: branch, Base: base, Merge: merge,
+	})
+}
+
+// CommitWorktree commits everything in a workflow run's worktree (spec
+// 528). The answer is the "control:ack" event carrying reqID.
+func (a *App) CommitWorktree(reqID int, projectID, runID, branch, message string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameCommitWorktree, wire.CommitWorktreeReq{
+		ReqID: reqID, ProjectID: projectID, WorkflowRunID: runID,
+		Branch: branch, Message: message,
+	})
+}
+
+// SendPluginMessage sends a message to a running plugin (spec 528). The
+// plugin's own messages arrive as the "plugin:message" event. dataJSON is
+// any JSON document, or empty for none; the daemon refuses a topic that
+// is not [a-z][a-z0-9._-]{0,63}, a frame over 64 KiB, and a plugin that
+// is not running.
+func (a *App) SendPluginMessage(pluginID, topic, dataJSON string) error {
+	var data json.RawMessage
+	if strings.TrimSpace(dataJSON) != "" {
+		if !json.Valid([]byte(dataJSON)) {
+			return errors.New("plugin message data is not valid JSON")
+		}
+		data = json.RawMessage(dataJSON)
+	}
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FramePluginMessage, wire.PluginMessage{PluginID: pluginID, Topic: topic, Data: data})
 }
 
 // DeleteBranch removes a local branch that has no worktree. The daemon
@@ -424,7 +481,7 @@ func (a *App) SetWorktreeLabel(projectID, path, label string) error {
 }
 
 // DuplicateSession creates a new session pinned to an explicit cwd —
-// used by the GUI's ⌘P / ⇧⌘P shortcuts to fork the active session into
+// used by the GUI's ⌘K / ⇧⌘K shortcuts to fork the active session into
 // the same project + directory (and same worktree, if the source had
 // one). The caller resolves the cwd on the JS side from the source
 // session's worktree path or its project's cwd.
@@ -449,13 +506,26 @@ func (a *App) DuplicateSession(agentID, projectID, cwd string, insertAfter strin
 }
 
 // CreateProject creates a new project.
-func (a *App) CreateProject(name, color, cwd string) error {
+func (a *App) CreateProject(name, color, cwd string, runWorktreeHooks bool) error {
 	cs, err := a.requireControl()
 	if err != nil {
 		return err
 	}
 	return cs.WriteJSON(wire.FrameCreateProject, wire.CreateProjectReq{
-		Name: name, Color: color, Cwd: cwd,
+		Name: name, Color: color, Cwd: cwd, RunWorktreeHooks: runWorktreeHooks,
+	})
+}
+
+// SetProjectWorktreeHooks opts a project in or out of running the repo's
+// own git hooks (post-checkout) when the daemon creates a worktree for it.
+// Separate from UpdateProject because a bool cannot say "no change".
+func (a *App) SetProjectWorktreeHooks(id string, on bool) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameUpdateProject, wire.UpdateProjectReq{
+		ProjectID: id, RunWorktreeHooks: &on,
 	})
 }
 
@@ -503,7 +573,7 @@ func (a *App) UpdateProject(id, name, color, cwd string, order int) error {
 func (a *App) LaunchDir() string { return a.launchDir }
 
 // StateDirID identifies the daemon registry this GUI is attached to,
-// as the first 8 hex chars of sha256(registry.StateDir()).
+// as the first 8 hex chars of sha256(statedir.Path()).
 //
 // Every hivegui process shares ONE webview localStorage — WKWebView
 // keys its store on the bundle id, not on the socket — while each
@@ -519,7 +589,7 @@ func (a *App) StateDirID() string {
 	// Cleaned first: the same directory spelled two ways (trailing
 	// slash, a relative path) would otherwise hash to different buckets
 	// and silently start that instance from a clean slate.
-	sum := sha256.Sum256([]byte(filepath.Clean(registry.StateDir())))
+	sum := sha256.Sum256([]byte(filepath.Clean(statedir.Path())))
 	return hex.EncodeToString(sum[:])[:8]
 }
 
@@ -703,7 +773,9 @@ func (a *App) ListClosedSessions() error {
 // can be brought back later (spec 518). Unlike KillSession it never
 // touches the worktree, so there is no dirty-worktree confirm. The
 // removal arrives on the ordinary session event stream, then an
-// "archived:list" event refreshes the archived list.
+// "archived:list" event refreshes the archived list. The GUI sends no
+// req_id, so the daemon's optional ACK (a plugin's confirmation) is not
+// used here.
 func (a *App) ArchiveSession(id string) error {
 	cs, err := a.requireControl()
 	if err != nil {
@@ -872,6 +944,44 @@ func (a *App) GetActivity(sessionID string) error {
 	return cs.WriteJSON(wire.FrameGetActivity, wire.GetActivityReq{SessionID: sessionID})
 }
 
+// GetPins asks for one session's pin headers (spec 566). They arrive as
+// one or more "pins:page" events, done on the last; after that the
+// "pins:changed" fan-out keeps them current.
+func (a *App) GetPins(sessionID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameGetPins, wire.GetPinsReq{SessionID: sessionID})
+}
+
+// GetPinBody asks for one pin's body, answered as a "pins:body" event.
+func (a *App) GetPinBody(sessionID, pinID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameGetPinBody, wire.GetPinBodyReq{SessionID: sessionID, ID: pinID})
+}
+
+// Unpin removes one pin; "pins:changed" reports it to every window.
+func (a *App) Unpin(sessionID, pinID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameUnpin, wire.UnpinReq{SessionID: sessionID, ID: pinID})
+}
+
+// UnpinAll removes every pin in a session. The GUI confirms first.
+func (a *App) UnpinAll(sessionID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameUnpinAll, wire.UnpinAllReq{SessionID: sessionID})
+}
+
 // GetAcpTranscript asks for an ACP session's whole transcript. The
 // answer arrives as an "acp:transcript" event with reset set; after
 // that the ACP_TRANSCRIPT fan-out keeps it current.
@@ -891,6 +1001,17 @@ func (a *App) PromptAcp(sessionID, text string) error {
 		return err
 	}
 	return cs.WriteJSON(wire.FramePromptAcp, wire.PromptAcpReq{SessionID: sessionID, Text: text})
+}
+
+// CancelAcp stops an ACP session's running turn (idempotent: a session
+// with no turn running is a no-op). No GUI surface uses it yet; it is
+// bound for the workflow UI.
+func (a *App) CancelAcp(sessionID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameCancelAcp, wire.CancelAcpReq{SessionID: sessionID})
 }
 
 // AnswerPermission answers the permission request an ACP session is
@@ -925,6 +1046,42 @@ func (a *App) SendToSession(sessionID, text string, queue bool) error {
 		return err
 	}
 	return cs.WriteJSON(wire.FrameSendToSession, wire.SendToSessionReq{SessionID: sessionID, Text: text, Queue: queue})
+}
+
+// ReportFocusedSession tells the daemon which session this window is
+// showing the user (spec 553), so the menu bar's capture HUD can offer
+// it as the default target. Fire-and-forget: a report that misses (no
+// control connection yet) is replaced by the next one.
+func (a *App) ReportFocusedSession(sessionID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameSetFocusedSession, wire.SetFocusedSessionReq{SessionID: sessionID})
+}
+
+// SetGlobalHotkey stores the capture-HUD chord with the daemon (spec
+// 553), as a macOS virtual key code and Carbon modifier mask. The
+// frontend converts the user's keymap chord; the daemon answers with a
+// DICTATION broadcast ("dictation:settings") when it changed. Only the
+// chord is sent, so the Handy switch is left as it is.
+func (a *App) SetGlobalHotkey(keyCode, modifiers uint32, enabled bool) error {
+	h := wire.GlobalHotkey{KeyCode: keyCode, Modifiers: modifiers, Enabled: enabled}
+	return a.setDictation(wire.SetDictationReq{Hotkey: &h})
+}
+
+// SetHandyAutoStart switches whether opening the capture HUD starts
+// Handy recording (spec 573). Only the switch is sent.
+func (a *App) SetHandyAutoStart(on bool) error {
+	return a.setDictation(wire.SetDictationReq{HandyAutoStart: &on})
+}
+
+func (a *App) setDictation(req wire.SetDictationReq) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameSetDictation, req)
 }
 
 // SetSessionNotifyWhenIdle arms or disarms the one-shot "ping me when

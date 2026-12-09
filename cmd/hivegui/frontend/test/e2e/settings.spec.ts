@@ -167,7 +167,7 @@ test('native menu event opens settings', async ({ page }) => {
 
 test('settings is reachable from the command palette', async ({ page }) => {
   await boot(page);
-  await page.keyboard.press(`${mod}+Shift+k`);
+  await page.keyboard.press(`${mod}+Shift+p`);
   await page.locator('#command-palette-input').fill('settings');
   await page.keyboard.press('Enter');
   await expect(page.locator('#settings')).toBeVisible();
@@ -482,7 +482,7 @@ test('a hidden agent leaves the launcher but its sessions keep working', async (
   page,
 }) => {
   await boot(page);
-  // ⌘P refuses when the source session resolves no cwd, and the mock's
+  // ⌘K refuses when the source session resolves no cwd, and the mock's
   // seed project has none — hand it one the way the daemon would.
   const sid = await page.evaluate(async () => {
     const p = window.__hive.state?.projects?.[0];
@@ -519,7 +519,7 @@ test('a hidden agent leaves the launcher but its sessions keep working', async (
   const count = await page.evaluate(
     () => window.__hive.state?.sessions.length ?? 0,
   );
-  await page.keyboard.press(`${mod}+p`);
+  await page.keyboard.press(`${mod}+k`);
   await expect
     .poll(() => page.evaluate(() => window.__hive.state?.sessions.length ?? 0))
     .toBe(count + 1);
@@ -614,4 +614,83 @@ test('Laya state detection: toggle, URL warning, connection test', async ({
   await expect(page.locator('#settings-laya-url')).toHaveValue(
     'http://127.0.0.1:8000',
   );
+});
+
+// Spec 573. The Handy switch lives in the Menu bar tab, which exists only
+// on a Mac, and shows only when Handy is installed (?handy=1 in the mock).
+// A click writes the switch, and the daemon's DICTATION echo checks it.
+test('the Handy auto-start switch round-trips through the daemon', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    Object.defineProperty(navigator, 'userAgentData', {
+      get: () => ({ platform: 'macOS' }),
+    });
+  });
+  await page.goto('/?handy=1');
+  await page.waitForFunction(
+    () => document.querySelectorAll('#projects li').length > 0,
+  );
+  await page.evaluate(() => window.__hive.emit('menu:settings'));
+  await page.locator('#settings-tab-menubar').click();
+  const box = page.locator('#settings-handy-auto-start');
+  await expect(box).toBeVisible();
+  await expect(box).not.toBeChecked();
+  await box.click();
+  await expect(box).toBeChecked();
+  expect(
+    await page.evaluate(
+      () => window.__hive.bridgeCalls?.('SetHandyAutoStart') ?? [],
+    ),
+  ).toEqual([{ method: 'SetHandyAutoStart', args: [true] }]);
+});
+
+// Spec 575. Windows has no menu bar, so the Handy switch has a Dictation
+// tab of its own; the daemon's chord is corrected to Ctrl+Shift+Space.
+test('the Handy switch round-trips from the Windows Dictation tab', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+    Object.defineProperty(navigator, 'userAgentData', {
+      get: () => ({ platform: 'Windows' }),
+    });
+  });
+  await page.goto('/?handy=1');
+  await page.waitForFunction(
+    () => document.querySelectorAll('#projects li').length > 0,
+  );
+  await page.evaluate(() => window.__hive.emit('menu:settings'));
+  await expect(page.locator('#settings-tab-menubar')).toHaveCount(0);
+  await page.locator('#settings-tab-dictation').click();
+  const box = page.locator('#settings-handy-auto-start');
+  await expect(box).toBeVisible();
+  await box.click();
+  await expect(box).toBeChecked();
+  expect(
+    await page.evaluate(
+      () => window.__hive.bridgeCalls?.('SetHandyAutoStart') ?? [],
+    ),
+  ).toEqual([{ method: 'SetHandyAutoStart', args: [true] }]);
+  // The mock daemon starts at ⌃⌥Space; Windows asks for Control|Shift.
+  expect(
+    await page.evaluate(
+      () => window.__hive.bridgeCalls?.('SetGlobalHotkey') ?? [],
+    ),
+  ).toEqual([{ method: 'SetGlobalHotkey', args: [49, 0x1200, true] }]);
+});
+
+test('no Handy switch when Handy is not installed', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    Object.defineProperty(navigator, 'userAgentData', {
+      get: () => ({ platform: 'macOS' }),
+    });
+  });
+  await boot(page);
+  await page.evaluate(() => window.__hive.emit('menu:settings'));
+  await page.locator('#settings-tab-menubar').click();
+  await expect(page.locator('#settings-menubar-login-item')).toBeVisible();
+  await expect(page.locator('#settings-handy-auto-start')).toHaveCount(0);
 });

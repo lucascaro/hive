@@ -114,33 +114,69 @@ func copyFile(src, dst string, perm fs.FileMode) error {
 	return out.Close()
 }
 
-// gitClone shallow-clones url into dst. Every prompt git or ssh could
-// raise is turned into a failure — the daemon has no terminal, so a
-// prompt would otherwise just hang until the timeout — and the clone
-// runs in its own process group so cancelling kills git-remote-* and
-// ssh too, not only the git leader (a grandchild holding the output
-// pipe would otherwise keep Wait blocked).
+// gitClone shallow-clones url and copies the checkout into dst, which
+// must not exist. Its parent must be the install's private staging dir:
+// the clone and its scratch files live beside dst.
+//
+// Every prompt git or ssh could raise is turned into a failure — the
+// daemon has no terminal, so a prompt would otherwise just hang until
+// the timeout — and the clone runs in its own process group so
+// cancelling kills git-remote-* and ssh too, not only the git leader (a
+// grandchild holding the output pipe would otherwise keep Wait blocked).
+//
+// The tree is untrusted until the user enables the plugin, so nothing
+// may run code on it: the user's global config is not read (its
+// template hooks, fsmonitor or filter drivers would), hooks point at an
+// empty dir, LFS is off, and submodules are not fetched. The checkout is
+// then copied with copyTree, exactly as a local install is: symlinks
+// and .git are dropped.
 func gitClone(ctx context.Context, url, dst string) (commit string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cloneTimeout)
 	defer cancel()
-	out, err := runGit(ctx, "", "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet", "--", url, dst)
+	work := filepath.Dir(dst)
+	hooks := filepath.Join(work, "no-hooks")
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		return "", err
+	}
+	// An empty file rather than os.DevNull: Windows has no /dev/null.
+	global := filepath.Join(work, "empty-gitconfig")
+	if err := os.WriteFile(global, nil, 0o600); err != nil {
+		return "", err
+	}
+	env := append(gitEnv(), "GIT_CONFIG_GLOBAL="+global, "GIT_LFS_SKIP_SMUDGE=1")
+	hardened := []string{
+		"-c", "protocol.ext.allow=never",
+		"-c", "core.hooksPath=" + hooks,
+		"-c", "core.fsmonitor=false",
+		// System config is kept (TLS and credential setup live there on
+		// some platforms), and Git for Windows defines LFS in it.
+		"-c", "filter.lfs.smudge=",
+		"-c", "filter.lfs.process=",
+		"-c", "filter.lfs.required=false",
+	}
+	clone := filepath.Join(work, "clone")
+	out, err := runGit(ctx, "", env, append(hardened,
+		"clone", "--depth", "1", "--quiet", "--no-recurse-submodules", "--", url, clone)...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("plugin: git clone %s: %w", url, ctx.Err())
 		}
 		return "", fmt.Errorf("plugin: git clone %s: %v: %s", url, err, strings.TrimSpace(out))
 	}
-	out, err = runGit(ctx, dst, "rev-parse", "HEAD")
+	out, err = runGit(ctx, clone, env, append(hardened, "rev-parse", "HEAD")...)
 	if err != nil {
 		return "", fmt.Errorf("plugin: git rev-parse: %v: %s", err, strings.TrimSpace(out))
+	}
+	if err := copyTree(clone, dst); err != nil {
+		return "", fmt.Errorf("plugin: copy clone: %w", err)
 	}
 	return strings.TrimSpace(out), nil
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := proc.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd.Env = env
 	proc.OwnGroup(cmd)
 	cmd.Cancel = func() error { return proc.KillTree(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second

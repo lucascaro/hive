@@ -63,6 +63,7 @@ import {
 } from './view.js';
 import { clearAttention } from './events.js';
 import { goBack, goForward } from '../lib/nav-history.js';
+import { ORCHESTRATOR_GRANT_HINT } from '../lib/orchestrator.js';
 import { readProjectId } from '../lib/wire.js';
 import { clusterReorderOps } from '../lib/worktree-groups.js';
 import { runReorder } from './reorder-runner.js';
@@ -347,7 +348,10 @@ function endRound({ reminimize }: { reminimize: boolean }) {
 const sessionExists = (id: string) =>
   appData().sessions.some((s) => s.id === id);
 
-// navGo performs the switch a history step resolved to. A minimized
+// goToSession puts the user in a session (spec 544's finder uses it
+// directly, so the jump is recorded as navigation); navGo wraps it for a
+// history step, which must not be. It performs the switch a history step
+// resolved to. A minimized
 // session has to be restored on the way in, exactly as ⌘B does at
 // jumpToAttention: gridScopeSessions filters appData().minimized, so a bare
 // switchTo would make the session active with no tile in the grid — the
@@ -358,12 +362,14 @@ const sessionExists = (id: string) =>
 // that set exists so ⇧⌘B can re-minimize sessions a bell round pulled
 // out on your behalf. Going back here is a deliberate "put me in that
 // session", so it stays restored.
+export function goToSession(id: string) {
+  if (isSessionHidden(id))
+    restoreSession(id); // un-minimize (session and/or project), then switchTo
+  else switchTo(id);
+}
+
 function navGo(id: string) {
-  deps.withoutNavHistory(() => {
-    if (isSessionHidden(id))
-      restoreSession(id); // un-minimize (session and/or project), then switchTo
-    else switchTo(id);
-  });
+  deps.withoutNavHistory(() => goToSession(id));
 }
 
 export function navBack() {
@@ -559,9 +565,14 @@ export function toggleOrchestrator(sessionId?: string): boolean | undefined {
   const id = sessionId ?? appData().activeId;
   const s = appData().sessions.find((x) => x.id === id);
   if (!s) return false;
-  SetSessionOrchestrator(s.id, !s.orchestrator).catch(
-    reportFailure('toggle may direct other sessions'),
-  );
+  const grant = !s.orchestrator;
+  SetSessionOrchestrator(s.id, grant)
+    .then(() => {
+      // The palette title has no room for the caveat the launcher shows
+      // under its checkbox, so a grant made here says it once instead.
+      if (grant) flashStatus(ORCHESTRATOR_GRANT_HINT);
+    })
+    .catch(reportFailure('toggle may direct other sessions'));
 }
 
 // toggleIdeaInbox is ⇧⌘I. The capture sheet closes first: it is the

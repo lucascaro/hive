@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -198,8 +198,8 @@ func listAllIdeas(stdout io.Writer) error {
 	// GUI and hivebar both talk to it. Reporting "is hived running?"
 	// while the app shows that daemon's sessions would be the one
 	// answer that is definitely wrong.
-	sock := daemon.ActiveSocketPath()
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	sock := statedir.ActiveSocketPath()
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return err
 	}
 	conn, err := net.DialTimeout("unix", sock, ideaDialTimeout)
@@ -255,7 +255,7 @@ func ideaDial(sock, sessionID string) (*wire.Client, error) {
 	// HIVE_SOCKET is inherited, and a socket that answers is not
 	// automatically ours — check the directory before handshaking, the
 	// same as every other client does.
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return nil, err
 	}
 	conn, err := net.DialTimeout("unix", sock, ideaDialTimeout)
@@ -270,9 +270,11 @@ func ideaDial(sock, sessionID string) (*wire.Client, error) {
 		// ModeSession, not ModeControl: HIVE_SOCKET names the daemon's
 		// events socket, which serves the idea verbs and nothing else.
 		// The session id narrows the SESSIONS snapshot below to our own
-		// entry, which is all `list` needs to resolve its project.
-		Mode:      wire.ModeSession,
-		SessionID: sessionID,
+		// entry, which is all `list` needs to resolve its project. The
+		// token proves the id is ours; the daemon refuses it otherwise.
+		Mode:         wire.ModeSession,
+		SessionID:    sessionID,
+		SessionToken: os.Getenv("HIVE_SESSION_TOKEN"),
 	})
 	if err != nil {
 		conn.Close()

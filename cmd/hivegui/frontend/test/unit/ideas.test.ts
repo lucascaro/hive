@@ -33,6 +33,17 @@ describe('relativeAge', () => {
     expect(relativeAge(ago(50 * 3600_000), NOW)).toBe('2d ago');
   });
 
+  it('switches to weeks, months and years for old timestamps', () => {
+    const DAY = 86_400_000;
+    expect(relativeAge(ago(13 * DAY), NOW)).toBe('13d ago');
+    expect(relativeAge(ago(14 * DAY), NOW)).toBe('2w ago');
+    expect(relativeAge(ago(59 * DAY), NOW)).toBe('8w ago');
+    expect(relativeAge(ago(60 * DAY), NOW)).toBe('2mo ago');
+    expect(relativeAge(ago(364 * DAY), NOW)).toBe('12mo ago');
+    expect(relativeAge(ago(365 * DAY), NOW)).toBe('1y ago');
+    expect(relativeAge(ago(800 * DAY), NOW)).toBe('2y ago');
+  });
+
   it('does not render a negative age for a daemon clock that is ahead', () => {
     expect(relativeAge(new Date(NOW + 5_000).toISOString(), NOW)).toBe(
       'just now',

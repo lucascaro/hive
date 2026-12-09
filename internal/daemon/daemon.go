@@ -31,14 +31,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/lucascaro/hive/internal/acp"
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/plugin"
 	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/transcript"
 	"github.com/lucascaro/hive/internal/wire"
 )
@@ -46,7 +51,7 @@ import (
 // Config configures a Daemon.
 type Config struct {
 	SocketPath string // empty → SocketPath()
-	StateDir   string // empty → registry.StateDir()
+	StateDir   string // empty → statedir.Path()
 	// BootstrapSession, if non-zero, makes the daemon create a default
 	// session at startup so a fresh GUI has something to attach to.
 	BootstrapSession session.Options
@@ -58,6 +63,17 @@ type Daemon struct {
 	sock string
 	reg  *registry.Registry
 	ln   net.Listener
+
+	// listWorktreesHook, when set, replaces reg.ListWorktrees for the
+	// inventory every worktree mutation ends with. Tests only.
+	listWorktreesHook func(projectID string) (wire.WorktreesResp, error)
+
+	// frameHook, when set, runs at the top of handleControlFrame. Tests
+	// use it to panic inside a handler; production leaves it nil.
+	frameHook atomic.Pointer[func(wire.FrameType)]
+	// onWedged replaces the fatal re-panic when a recovered panic left a
+	// lock held. Tests only.
+	onWedged func(string)
 
 	// createFn, when set, replaces reg.Create for ModeCreate. Tests use
 	// it to make a create slow; production leaves it nil.
@@ -95,6 +111,12 @@ type Daemon struct {
 	// commands relays client-to-client verbs (see commands.go). Not
 	// state, so it is not in the registry.
 	commands *commandHub
+	// dictation tells every control client the capture HUD's settings
+	// changed (DICTATION, spec 573); the value itself is the registry's.
+	dictation *dictationHub
+	// pluginMsgs relays PLUGIN_MESSAGE between plugins and UI clients
+	// (pluginmsg.go). Not state either.
+	pluginMsgs *pluginMsgHub
 
 	// transcripts caches the projection of exactly one session's agent
 	// transcript — the most recently searched. One, not many, because
@@ -144,6 +166,11 @@ type Daemon struct {
 	// consumes it; see New.
 	orphanCandidates []registry.OrphanWorktreeCandidate
 
+	// restored is the ids of the sessions loaded from disk on this boot,
+	// taken before any client could connect. reviveAll revives these and
+	// nothing else; see New.
+	restored []string
+
 	// ops tracks the goroutines that run session lifecycle work
 	// (create/kill/restart) off the control read loop. Close waits on
 	// it so a shutting-down daemon doesn't abandon a `git worktree
@@ -160,6 +187,11 @@ type Daemon struct {
 	opsMu     sync.Mutex
 	opsClosed bool
 
+	// pendingCancels counts CANCEL_ACP handlers still waiting on a prompt
+	// write; they are untracked by ops (see the CANCEL_ACP arm), so this
+	// is what bounds them.
+	pendingCancels atomic.Int32
+
 	// plugins supervises user-installed plugin processes (see
 	// internal/plugin). nil when plugins.json could not be read: the
 	// daemon still runs, and the plugin verbs answer plugins_unavailable.
@@ -173,6 +205,9 @@ type Daemon struct {
 	runCtx    context.Context
 	runCancel context.CancelFunc
 }
+
+// maxPendingCancels bounds the CANCEL_ACP handlers waiting on a prompt write.
+const maxPendingCancels = 64
 
 // runOp runs one session lifecycle operation off the control read
 // loop. Create/Kill/Restart shell out to git, which used to block
@@ -218,12 +253,12 @@ func (d *Daemon) stopping() bool {
 func New(cfg Config) (*Daemon, error) {
 	sock := cfg.SocketPath
 	if sock == "" {
-		sock = SocketPath()
+		sock = statedir.SocketPath()
 	}
-	if err := EnsureSocketDir(sock); err != nil {
+	if err := statedir.EnsureSocketDir(sock); err != nil {
 		return nil, fmt.Errorf("daemon: socket dir: %w", err)
 	}
-	evsock := EventSocketPath(sock)
+	evsock := statedir.EventSocketPath(sock)
 	// The lock comes before the socket probe below, not after: that
 	// probe unlinks what it decides is stale, and a start that goes on
 	// to lose the lock would first have deleted a live daemon's socket
@@ -238,7 +273,7 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	stateDir := cfg.StateDir
 	if stateDir == "" {
-		stateDir = registry.StateDir()
+		stateDir = statedir.Path()
 	}
 	lock, err := acquireStateLock(stateDir)
 	if err != nil {
@@ -287,7 +322,13 @@ func New(cfg Config) (*Daemon, error) {
 	// them below, in the background, one at a time. Mark them spawning
 	// BEFORE the bind so no client can ever observe the alive:false +
 	// ready combination it is entitled to read as "this session died".
-	reg.MarkPendingRevive()
+	//
+	// The ids it marks are the boot revive's whole scope. Without that
+	// bound the pass revived any dead entry it listed, so a session a
+	// client created mid-boot got forked over: its PTY replaced (and
+	// leaked) and its state reset, or one that had already exited was
+	// silently started again.
+	restored := reg.MarkPendingRevive()
 
 	// Orphan-worktree reclaim and session revive deliberately do NOT
 	// run here: both are slow (a handful of git subprocesses per
@@ -318,13 +359,13 @@ func New(cfg Config) (*Daemon, error) {
 	// the kernel backlog with nobody accepting, and its HELLO timed
 	// out against wire.handshakeTimeout while the daemon was still
 	// starting up. Nothing above needs the listener.
-	ln, err := net.Listen("unix", sock)
+	ln, err := listenUnix(sock)
 	if err != nil {
 		_ = reg.Close()
 		closeStateLock(lock)
 		return nil, fmt.Errorf("daemon: listen %s: %w", sock, err)
 	}
-	lnEvents, err := net.Listen("unix", evsock)
+	lnEvents, err := listenUnix(evsock)
 	if err != nil {
 		_ = ln.Close()
 		_ = os.Remove(sock)
@@ -344,7 +385,7 @@ func New(cfg Config) (*Daemon, error) {
 	// that directory with prod and would otherwise reap prod's
 	// worktrees as orphans.
 	var orphanCandidates []registry.OrphanWorktreeCandidate
-	if registry.StateDirOverridden() {
+	if statedir.Overridden() {
 		log.Printf("hived: HIVE_STATE_DIR set; skipping orphan-worktree reclaim to protect foreign worktrees")
 	} else {
 		orphanCandidates = reg.ScanOrphanWorktrees()
@@ -369,8 +410,11 @@ func New(cfg Config) (*Daemon, error) {
 		sockInfo: sockInfo,
 
 		orphanCandidates: orphanCandidates,
+		restored:         restored,
 		clients:          make(map[net.Conn]struct{}),
 		commands:         newCommandHub(),
+		dictation:        newDictationHub(),
+		pluginMsgs:       newPluginMsgHub(),
 		pluginFanout:     make(chan struct{}, 1),
 		shutdown:         make(chan struct{}),
 		stop:             make(chan struct{}),
@@ -413,10 +457,10 @@ func New(cfg Config) (*Daemon, error) {
 // dir and no business refusing to start because the user's real Hive
 // is up.
 func legacyDaemonBlocking(cfgSocket string) (string, bool) {
-	if cfgSocket != "" && cfgSocket != SocketPath() {
+	if cfgSocket != "" && cfgSocket != statedir.SocketPath() {
 		return "", false
 	}
-	return LegacyDaemonAlive()
+	return statedir.LegacyDaemonAlive()
 }
 
 // resolveHivedPath resolves the absolute path of the running hived
@@ -496,7 +540,7 @@ func (d *Daemon) reviveAll() {
 	// stay dead until the next daemon start. Bounded at two — a
 	// second decline means the other owner is still working, and its
 	// own path will leave the session in a sane state.
-	skipped := d.revivePass(nil)
+	skipped := d.revivePass(d.restored)
 	if len(skipped) > 0 && !d.stopping() {
 		log.Printf("hived: retrying revive for %d session(s) busy on the first pass", len(skipped))
 		if still := d.revivePass(skipped); len(still) > 0 {
@@ -505,16 +549,15 @@ func (d *Daemon) reviveAll() {
 	}
 }
 
-// revivePass revives every non-alive session, or only the given ids
-// when non-nil. Returns the ids it declined to touch because another
-// lifecycle op owned them.
-func (d *Daemon) revivePass(only []string) []string {
+// revivePass revives every non-alive session among ids. Returns the
+// ids it declined to touch because another lifecycle op owned them.
+func (d *Daemon) revivePass(ids []string) []string {
 	var skipped []string
 	for _, info := range d.reg.List() {
 		if d.stopping() {
 			return nil
 		}
-		if info.Alive || !wanted(only, info.ID) {
+		if info.Alive || !slices.Contains(ids, info.ID) {
 			continue
 		}
 		revived, err := d.reg.ReviveWithPhase(info.ID, d.cfg.BootstrapSession)
@@ -533,19 +576,6 @@ func (d *Daemon) revivePass(only []string) []string {
 		}
 	}
 	return skipped
-}
-
-// wanted reports whether id is in only, treating a nil only as "all".
-func wanted(only []string, id string) bool {
-	if only == nil {
-		return true
-	}
-	for _, want := range only {
-		if want == id {
-			return true
-		}
-	}
-	return false
 }
 
 // reclaimWorktrees removes worktree directories whose owning session
@@ -631,6 +661,12 @@ func (d *Daemon) Close() error {
 	if d.commands != nil {
 		d.commands.Close()
 	}
+	if d.dictation != nil {
+		d.dictation.Close()
+	}
+	if d.pluginMsgs != nil {
+		d.pluginMsgs.Close()
+	}
 	if d.ln != nil {
 		_ = d.ln.Close()
 	}
@@ -710,6 +746,70 @@ func (d *Daemon) removeOwnSocket() {
 	}
 }
 
+// recoverConn is the one recover in the connection-serving path. It is
+// deferred first in each per-connection goroutine, so it runs last: a
+// panic while serving one client is logged with its stack, that client's
+// connection is closed, and the daemon (and every PTY it hosts) lives on.
+//
+// Deliberately NOT placed in any region that holds r.mu, Session.mu or
+// d.mu, nor around code that runs under them. A panic there may leave
+// the lock held or state half-mutated, and recovering would trade a
+// loud crash (which the crash-output file records) for a silent
+// deadlock. This boundary sits above those regions, so it only catches
+// panics whose unwinding already released every `defer`-guarded lock.
+// A lock released by a plain Unlock() that the panic skipped would stay
+// held and hang every later request, which is worse than the crash. So
+// after recovering, the daemon and registry mutexes are probed; if either
+// stays unavailable for lockProbeTimeout the panic is made fatal again
+// (d.wedged), and the crash output keeps the trace.
+//
+// It is also deferred in serveControl, whose frame loop is where handlers
+// run: deferred there it runs BEFORE serveConn's own d.mu cleanup, which
+// would otherwise block on a wedged d.mu and hide the failure as a hang.
+func (d *Daemon) recoverConn(where string, conn net.Conn) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	log.Printf("hived: panic in %s, closing connection: %v\n%s", where, r, debug.Stack())
+	_ = conn.Close()
+	if !d.locksHealthy() {
+		msg := fmt.Sprintf("lock left held by panic in %s: %v", where, r)
+		log.Printf("hived: FATAL: %s", msg)
+		d.wedged(msg)
+	}
+}
+
+// lockProbeTimeout bounds the post-recovery lock probe. Var so tests can
+// shrink it.
+var lockProbeTimeout = 2 * time.Second
+
+// locksHealthy reports whether d.mu and the registry's mutex can be
+// taken. Both are probed within one shared budget.
+func (d *Daemon) locksHealthy() bool {
+	deadline := time.Now().Add(lockProbeTimeout)
+	for {
+		if d.mu.TryLock() {
+			d.mu.Unlock()
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return d.reg.LockHealthy(time.Until(deadline))
+}
+
+// wedged ends the process loudly. A var-free seam: tests set onWedged.
+func (d *Daemon) wedged(msg string) {
+	if d.onWedged != nil {
+		d.onWedged(msg)
+		return
+	}
+	panic("hived: " + msg)
+}
+
 // serve dispatches on the HELLO mode. ctx is the daemon's Run context
 // (not a per-connection one): registry work it reaches — the post-spawn
 // agent-session-id capture in particular — outlives this connection.
@@ -718,6 +818,7 @@ func (d *Daemon) serve(ctx context.Context, conn net.Conn) { d.serveConn(ctx, co
 // serveConn is serve for a connection that may have arrived on a
 // plugin's socket (tag non-nil). See pluginTag.
 func (d *Daemon) serveConn(ctx context.Context, conn net.Conn, tag *pluginTag) {
+	defer d.recoverConn("serveConn", conn)
 	d.mu.Lock()
 	if d.clients == nil {
 		d.mu.Unlock()
@@ -803,7 +904,12 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn, tag *pluginTag) {
 			})
 			return
 		}
-		spec.SpawnedBy = principalOf(tag)
+		label, code, msg := composePrincipal(principalOf(tag), spec.WorkflowRunID)
+		if code != "" {
+			_ = writeBounded(conn, writeTimeout(), wire.FrameError, wire.Error{Code: code, Message: msg})
+			return
+		}
+		spec.SpawnedBy = label
 		if tag != nil {
 			spec.Orchestrator = false // the grant is the user's alone (spec 389)
 		}
@@ -814,7 +920,7 @@ func (d *Daemon) serveConn(ctx context.Context, conn net.Conn, tag *pluginTag) {
 		}
 		d.serveAttach(conn, e.ID, tag)
 	case wire.ModeEvent:
-		d.serveEvent(conn)
+		d.serveEvent(conn, hello)
 	default:
 		_ = writeBounded(conn, writeTimeout(), wire.FrameError, wire.Error{
 			Code:    "unknown_mode",
@@ -844,7 +950,11 @@ const eventReadDeadline = 2 * time.Second
 // cover a slow `hive idea` round-trip and short enough that a session
 // child cannot park a goroutine for the daemon's lifetime.
 // Var, not const, so the tests can shrink it.
-var sessionModeIdleDeadline = 30 * time.Second
+var sessionModeIdleDeadline = func() *atomic.Int64 {
+	v := new(atomic.Int64)
+	v.Store(int64(30 * time.Second))
+	return v
+}()
 
 // serveEventsOnly is serve for the events socket: the HELLO must be
 // ModeEvent (one state report) or ModeSession (the narrowed idea
@@ -858,6 +968,7 @@ var sessionModeIdleDeadline = 30 * time.Second
 // on the hottest short-lived path the daemon has. ModeSession is
 // long-lived and does join it.
 func (d *Daemon) serveEventsOnly(ctx context.Context, conn net.Conn) {
+	defer d.recoverConn("serveEventsOnly", conn)
 	defer conn.Close()
 	// The HELLO read needs its own deadline: serveEvent only sets one
 	// for the frame after it, so a dialer that connects and then stalls
@@ -886,16 +997,16 @@ func (d *Daemon) serveEventsOnly(ctx context.Context, conn net.Conn) {
 	}
 	switch hello.Mode {
 	case wire.ModeEvent:
-		d.serveEvent(conn)
+		d.serveEvent(conn, hello)
 	case wire.ModePlanReview:
-		d.servePlanReview(ctx, conn)
+		d.servePlanReview(ctx, conn, hello)
 	case wire.ModeSession:
 		// Long-lived relative to ModeEvent, but not unbounded: this is
 		// the one connection kind a subprocess of an agent can open, so
 		// it gets an idle deadline rather than the control socket's
 		// none. `hive idea` writes its verb immediately and exits;
 		// anything that connects and sits there is not doing that.
-		_ = conn.SetReadDeadline(time.Now().Add(sessionModeIdleDeadline))
+		_ = conn.SetReadDeadline(time.Now().Add(time.Duration(sessionModeIdleDeadline.Load())))
 		d.mu.Lock()
 		if d.clients == nil {
 			d.mu.Unlock()
@@ -934,7 +1045,14 @@ const eventMaxFrames = 8
 // dialing twice would double the handshake cost on the hottest path
 // the daemon has. The read deadline is refreshed per frame, so a
 // reporter that stalls mid-stream is still cut off.
-func (d *Daemon) serveEvent(conn net.Conn) {
+//
+// The HELLO must prove its session (verifySession), and every event
+// must be about that session: a reporter speaks for its own session
+// and no other.
+func (d *Daemon) serveEvent(conn net.Conn, hello wire.Hello) {
+	if !d.verifySession(conn, hello) {
+		return
+	}
 	for n := 0; n < eventMaxFrames; n++ {
 		_ = conn.SetReadDeadline(time.Now().Add(eventReadDeadline))
 		ft, payload, err := wire.ReadFrame(conn)
@@ -956,20 +1074,42 @@ func (d *Daemon) serveEvent(conn net.Conn) {
 		// one bad event is not a reporter whose next event should be
 		// trusted, and keeping the connection open after refusing
 		// input would be a new and weaker contract.
-		if !d.applyEventFrame(payload) {
+		if !d.applyEventFrame(payload, hello.SessionID) {
 			return
 		}
 	}
 	log.Printf("hived: event mode: dropping connection after %d frames", eventMaxFrames)
 }
 
+// verifySession checks a ModeSession or ModeEvent HELLO's session_token
+// against the token the named session was spawned with. On failure it
+// answers ErrCodeSessionAuthFailed — the same code and message for an
+// unknown id, a missing token and a wrong one — and the caller closes.
+// The token itself is never logged.
+func (d *Daemon) verifySession(conn net.Conn, hello wire.Hello) bool {
+	if d.reg.VerifySessionToken(hello.SessionID, hello.SessionToken) {
+		return true
+	}
+	log.Printf("hived: %s connection refused: session token did not verify", hello.Mode)
+	_ = writeBounded(conn, writeTimeout(), wire.FrameError, wire.Error{
+		Code:    wire.ErrCodeSessionAuthFailed,
+		Message: "session identity could not be verified (HIVE_SESSION_TOKEN missing or wrong)",
+	})
+	return false
+}
+
 // applyEventFrame validates one AGENT_EVENT payload and applies it.
 // It reports whether the frame was valid; an invalid one closes the
-// connection at the caller.
-func (d *Daemon) applyEventFrame(payload []byte) bool {
+// connection at the caller. self is the session the connection's HELLO
+// proved; an event naming any other session is refused.
+func (d *Daemon) applyEventFrame(payload []byte, self string) bool {
 	var ev wire.AgentEvent
 	if err := jsonUnmarshal(payload, &ev); err != nil {
 		log.Printf("hived: event mode: malformed AGENT_EVENT: %v", err)
+		return false
+	}
+	if ev.SessionID != self {
+		log.Printf("hived: event mode: %s reported an event for another session; dropping the connection", self)
 		return false
 	}
 	if !wire.AgentEventKinds[ev.Kind] {
@@ -1052,6 +1192,7 @@ func capBytes(s string, n int) string {
 
 // serveControl handles a session-management connection.
 func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hello, tag *pluginTag) {
+	defer d.recoverConn("serveControl", conn)
 	// A ModeSession connection comes from a program running inside a
 	// session, over the events socket. It gets the idea verbs and
 	// nothing else — see wire.ModeSession.
@@ -1063,7 +1204,14 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 	// same capability in a different shape. An id the registry does not
 	// know (a stale HIVE_SESSION_ID from a copied environment) resolves
 	// to "", and every idea verb is then refused.
+	//
+	// The id is only trusted once the HELLO's session_token proves it:
+	// ownSessionID is the identity SEND_TO_SESSION's orchestrator grant,
+	// WAIT_SESSION and SUBMIT_RESULT all act on.
 	restricted := hello.Mode == wire.ModeSession
+	if restricted && !d.verifySession(conn, hello) {
+		return
+	}
 	ownProjectID := ""
 	if restricted {
 		ownProjectID = projectOfSession(d.reg.List(), hello.SessionID)
@@ -1085,8 +1233,12 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 	defer aUnsub()
 	acpListener, acpUnsub := d.reg.SubscribeACP()
 	defer acpUnsub()
+	pinsListener, pinsUnsub := d.reg.SubscribePins()
+	defer pinsUnsub()
 	cmdListener, cmdUnsub := d.commands.Subscribe()
 	defer cmdUnsub()
+	dictListener, dictUnsub := d.dictation.Subscribe()
+	defer dictUnsub()
 	// A nil channel blocks forever in the select below, which is what
 	// "plugin support did not load" should look like to the fan-out.
 	var plListener chan wire.PluginEvent
@@ -1094,6 +1246,26 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		var plUnsub func()
 		plListener, plUnsub = d.plugins.Subscribe()
 		defer plUnsub()
+	}
+
+	// PLUGIN_MESSAGE queues (pluginmsg.go): a UI-capable client receives
+	// every plugin's messages, a plugin its own UI's. Nil otherwise,
+	// which blocks forever in the select below. Subscribed before
+	// WELCOME like the rest, so a message sent the moment the client
+	// learns it is connected is not lost.
+	isUI := hello.Mode == wire.ModeControl && tag == nil && canAnswer(hello)
+	var uiMsgs, plMsgs chan wire.PluginMessage
+	pluginID := ""
+	switch {
+	case isUI:
+		var unsub func()
+		uiMsgs, unsub = d.pluginMsgs.subscribeUI()
+		defer unsub()
+	case tag != nil && hello.Mode == wire.ModeControl:
+		var unsub func()
+		plMsgs, unsub = d.pluginMsgs.subscribePlugin(tag.id)
+		defer unsub()
+		pluginID = tag.id
 	}
 
 	// Captured once, so a test shrinking the var cannot race this
@@ -1104,6 +1276,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		BuildID:        buildinfo.BuildID(),
 		Release:        buildinfo.Version(),
 		DaemonContract: buildinfo.DaemonContract,
+		BootID:         bootID(),
 		Mode:           hello.Mode,
 	}); err != nil {
 		return
@@ -1133,6 +1306,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		// the reconnect path every client already has, which starts with
 		// a fresh snapshot. On the normal path (stop) the conn is being
 		// torn down anyway, and a second Close is harmless.
+		defer d.recoverConn("serveControl fan-out", conn)
 		defer conn.Close()
 		// Initial snapshot — projects first so the client can resolve
 		// session.project_id without a roundtrip. A restricted client
@@ -1144,6 +1318,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		} else {
 			_ = writeJSON(wire.FrameProjects, wire.ProjectsResp{Projects: d.reg.ListProjects()})
 			_ = writeJSON(wire.FrameSessions, wire.SessionsResp{Sessions: d.reg.List()})
+			_ = writeJSON(wire.FrameDictation, d.reg.Dictation())
 		}
 		for {
 			select {
@@ -1200,6 +1375,18 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 				if err := writeJSON(wire.FrameActivity, act); err != nil {
 					return
 				}
+			case msg, ok := <-pinsListener:
+				if !ok {
+					return
+				}
+				// Not to a session connection: an agent may add pins to
+				// its own session, and that is all it may do with them.
+				if restricted {
+					continue
+				}
+				if err := writeJSON(wire.FramePinsChanged, msg); err != nil {
+					return
+				}
 			case msg, ok := <-acpListener:
 				if !ok {
 					return
@@ -1223,11 +1410,35 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 				if err := writeJSON(wire.FrameClientBroadcast, cmd); err != nil {
 					return
 				}
+			case dict, ok := <-dictListener:
+				if !ok {
+					return
+				}
+				if restricted {
+					continue
+				}
+				if err := writeJSON(wire.FrameDictation, dict); err != nil {
+					return
+				}
 			case ev, ok := <-plListener:
 				if !ok {
 					return
 				}
 				if err := writeJSON(wire.FramePluginEvent, ev); err != nil {
+					return
+				}
+			case m, ok := <-uiMsgs:
+				if !ok {
+					return
+				}
+				if err := writeJSON(wire.FramePluginMessage, m); err != nil {
+					return
+				}
+			case m, ok := <-plMsgs:
+				if !ok {
+					return
+				}
+				if err := writeJSON(wire.FramePluginMessage, m); err != nil {
 					return
 				}
 			case <-stop:
@@ -1240,58 +1451,6 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 	sendError := func(code, msg string) {
 		_ = writeJSON(wire.FrameError, wire.Error{Code: code, Message: msg})
 	}
-	// sendWorktrees answers with the project's current inventory. Every
-	// worktree mutation ends here — including the ones that failed, and
-	// the ones that half succeeded (the local branch went, the remote
-	// push did not). A refusal alone would leave the browser rendering
-	// rows the mutation already invalidated, so the error goes first
-	// and the truth follows it.
-	// An empty failCode means "stay quiet if the listing fails" — used
-	// after a refusal, where the client already has one error and a
-	// second would just be a second toast for the same action.
-	sendWorktrees := func(projectID, failCode string) {
-		resp, err := d.reg.ListWorktrees(projectID)
-		if err != nil {
-			if failCode != "" {
-				sendError(failCode, err.Error())
-			}
-			return
-		}
-		_ = writeJSON(wire.FrameWorktrees, resp)
-	}
-	// sendWorktreeError maps the registry's refusal sentinels onto
-	// wire codes the GUI knows how to confirm against, the same way
-	// KILL_SESSION maps ErrWorktreeDirty. Anything unrecognised falls
-	// through to the generic code.
-	sendWorktreeError := func(err error, genericCode string) {
-		switch {
-		case errors.Is(err, registry.ErrWorktreeInUse):
-			sendError(wire.ErrCodeWorktreeInUse, err.Error())
-		case errors.Is(err, registry.ErrWorktreeDirty):
-			sendError(wire.ErrCodeWorktreeDirty, err.Error())
-		case errors.Is(err, registry.ErrWorktreeUnpushed):
-			sendError(wire.ErrCodeWorktreeUnpushed, err.Error())
-		case errors.Is(err, registry.ErrBranchUnmerged):
-			sendError(wire.ErrCodeBranchUnmerged, err.Error())
-		case errors.Is(err, registry.ErrBranchHasWorktree):
-			sendError(wire.ErrCodeWorktreeInUse, err.Error())
-		default:
-			sendError(genericCode, err.Error())
-		}
-	}
-	// finishMutation is how every worktree mutation ends: the refusal,
-	// if any, and then the inventory it left behind. The two go
-	// together because a mutation can half succeed — the local branch
-	// deleted, the remote push refused — and an error alone would leave
-	// the browser rendering a row that is already gone.
-	finishMutation := func(projectID string, err error, failCode string) {
-		if err != nil {
-			sendWorktreeError(err, failCode)
-			sendWorktrees(projectID, "")
-			return
-		}
-		sendWorktrees(projectID, "list_worktrees_failed")
-	}
 	// Only a client that can show UI may announce plugin UIs: a plugin
 	// socket, hivebar and a session's own events socket are read and
 	// ignored.
@@ -1301,12 +1460,16 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		announceUI, done = d.reviewAnnouncer()
 		defer done()
 	}
+	sendWorktrees, finishMutation := d.worktreeHelpers(writeJSON, sendError, sendError)
 	ops := controlOps{
+		bindWorktree:   d.worktreeHelpers,
 		announceUI:     announceUI,
 		restricted:     restricted,
 		ownSessionID:   hello.SessionID,
 		ownProjectID:   ownProjectID,
 		principal:      principalOf(tag),
+		uiCapable:      isUI,
+		pluginID:       pluginID,
 		acpListener:    acpListener,
 		writeJSON:      writeJSON,
 		sendError:      sendError,
@@ -1319,7 +1482,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 			// never cut off and one that goes quiet is. Only restricted
 			// connections are bounded: a GUI control connection is idle
 			// by design between user actions.
-			_ = conn.SetReadDeadline(time.Now().Add(sessionModeIdleDeadline))
+			_ = conn.SetReadDeadline(time.Now().Add(time.Duration(sessionModeIdleDeadline.Load())))
 		}
 		ft, payload, err := wire.ReadFrame(conn)
 		if err != nil {
@@ -1345,12 +1508,16 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 }
 
 // sessionModeFrames is everything a ModeSession connection may ask
-// for: capture an idea, read the ideas back, and — for an ACP session's
-// own submit server — submit its typed result. See wire.ModeSession.
+// for: capture an idea, read the ideas back, — for an ACP session's
+// own submit server — submit its typed result, and pin a response to
+// its own session (spec 566). See wire.ModeSession.
 var sessionModeFrames = map[wire.FrameType]bool{
 	wire.FrameAddIdea:      true,
 	wire.FrameListIdeas:    true,
 	wire.FrameSubmitResult: true,
+	// For the caller's own session only; it cannot read, list or remove
+	// pins, which are the user's to curate.
+	wire.FrameAddPin: true,
 	// Served only to a session the user granted (spec 389); the check
 	// lives in the FrameSendToSession arm.
 	wire.FrameSendToSession: true,
@@ -1359,6 +1526,79 @@ var sessionModeFrames = map[wire.FrameType]bool{
 	// sibling reaches a state. Neither needs the grant.
 	wire.FrameListSessions: true,
 	wire.FrameWaitSession:  true,
+}
+
+// pluginRefusedFrames are the control verbs a plugin connection
+// (non-empty principal) is refused, each with the reason sent back.
+// They are the user's own decisions: what an agent may do, whether a
+// plan runs, and which plugins run with what trust. SEND_TO_SESSION and
+// the capture-HUD verbs are refused in their own arms; terminal input
+// on a plugin's attach connection is refused in serveAttach.
+// docs/plugins.md lists the full set; spec 555 is how a plugin could
+// one day be granted one.
+var pluginRefusedFrames = map[wire.FrameType]string{
+	wire.FrameAnswerPermission:      "a permission request is answered by the user",
+	wire.FrameResolvePlanReview:     "a plan review is decided by the user",
+	wire.FrameInstallPlugin:         "installing a plugin skips the app's trust prompt",
+	wire.FrameSetPluginEnabled:      "enabling a plugin skips the app's trust prompt",
+	wire.FrameRemovePlugin:          "which plugins are installed is the user's choice",
+	wire.FrameResolveWorktreeChoice: "a worktree-setup question is answered by the user",
+	wire.FrameShutdown:              "stopping Hive ends every session",
+	wire.FrameUnpin:                 "which pins to keep is the user's choice",
+	wire.FrameUnpinAll:              "which pins to keep is the user's choice",
+}
+
+// pluginRefusal is why principal (a plugin) may not send ft with this
+// payload, or "" when it may. Beyond pluginRefusedFrames, three verbs
+// depend on the payload: RESOLVE_PROMPT may only dismiss (a paste types
+// into the session), SET_PLUGIN_CONFIG may only touch the caller's own
+// plugin, and PROMPT_ACP may only reach a session that plugin spawned.
+// A payload that does not decode is left to the arm, which reports it.
+func (d *Daemon) pluginRefusal(principal string, ft wire.FrameType, payload []byte) string {
+	if why, ok := pluginRefusedFrames[ft]; ok {
+		return why
+	}
+	own, _ := wire.ParsePrincipal(principal)
+	const hooksWhy = "running repo hooks outside the sandbox is the user's choice"
+	switch ft {
+	case wire.FrameCreateProject:
+		var req wire.CreateProjectReq
+		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks {
+			return hooksWhy
+		}
+	case wire.FrameUpdateProject:
+		var req wire.UpdateProjectReq
+		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks != nil && *req.RunWorktreeHooks {
+			return hooksWhy
+		}
+	case wire.FrameResolvePrompt:
+		var req wire.ResolvePromptReq
+		if jsonUnmarshal(payload, &req) == nil && req.Paste {
+			return "pasting a prompt types into the session; a plugin may only dismiss it"
+		}
+	case wire.FrameSetPluginConfig:
+		var req wire.SetPluginConfigReq
+		if jsonUnmarshal(payload, &req) == nil && req.ID != own {
+			return "a plugin may only change its own config"
+		}
+	case wire.FramePromptAcp:
+		var req wire.PromptAcpReq
+		if jsonUnmarshal(payload, &req) != nil {
+			return ""
+		}
+		// SpawnedBy is stamped once at create and never rewritten.
+		if e := d.reg.Get(req.SessionID); e == nil || !spawnedByPlugin(e.SpawnedBy, own) {
+			return "a plugin may only prompt sessions it created"
+		}
+	}
+	return ""
+}
+
+// spawnedByPlugin reports whether spawnedBy names plugin id, with or
+// without a workflow run.
+func spawnedByPlugin(spawnedBy, id string) bool {
+	p, _ := wire.ParsePrincipal(spawnedBy)
+	return id != "" && p == id
 }
 
 // projectOfSession resolves the project a session belongs to, or "" if
@@ -1409,6 +1649,80 @@ func ownProjectOnly(all []wire.SessionInfo, projectID string) []wire.SessionBrie
 	return out
 }
 
+// worktreeHelpers builds the two helpers every worktree frame ends in,
+// over a connection's writeJSON and sendError. controlOps.bindWorktree
+// rebuilds them over the per-frame copies withReqID makes, so their ERRORs
+// echo the request's req_id like every other.
+//
+// secondaryError reports an error that is not the answer to the request:
+// the failed inventory refresh after a mutation that succeeded. A
+// req_id-bearing request gets exactly one terminal frame echoing its id
+// (ACK on success, ERROR on failure), and the SDK settles on the first, so
+// this one must not carry the id or it would reject a request that worked.
+func (d *Daemon) worktreeHelpers(writeJSON func(wire.FrameType, any) error, sendError, secondaryError func(code, msg string)) (
+	sendWorktrees func(projectID, failCode string),
+	finishMutation func(projectID string, err error, failCode string),
+) {
+	// sendWorktrees answers with the project's current inventory. Every
+	// worktree mutation ends here — including the ones that failed, and
+	// the ones that half succeeded (the local branch went, the remote
+	// push did not). A refusal alone would leave the browser rendering
+	// rows the mutation already invalidated, so the error goes first
+	// and the truth follows it.
+	// An empty failCode means "stay quiet if the listing fails" — used
+	// after a refusal, where the client already has one error and a
+	// second would just be a second toast for the same action.
+	list := func(projectID, failCode string, report func(code, msg string)) {
+		listFn := d.reg.ListWorktrees
+		if d.listWorktreesHook != nil {
+			listFn = d.listWorktreesHook
+		}
+		resp, err := listFn(projectID)
+		if err != nil {
+			if failCode != "" {
+				report(failCode, err.Error())
+			}
+			return
+		}
+		_ = writeJSON(wire.FrameWorktrees, resp)
+	}
+	sendWorktrees = func(projectID, failCode string) { list(projectID, failCode, sendError) }
+	// sendWorktreeError maps the registry's refusal sentinels onto
+	// wire codes the GUI knows how to confirm against, the same way
+	// KILL_SESSION maps ErrWorktreeDirty. Anything unrecognised falls
+	// through to the generic code.
+	sendWorktreeError := func(err error, genericCode string) {
+		switch {
+		case errors.Is(err, registry.ErrWorktreeInUse):
+			sendError(wire.ErrCodeWorktreeInUse, err.Error())
+		case errors.Is(err, registry.ErrWorktreeDirty):
+			sendError(wire.ErrCodeWorktreeDirty, err.Error())
+		case errors.Is(err, registry.ErrWorktreeUnpushed):
+			sendError(wire.ErrCodeWorktreeUnpushed, err.Error())
+		case errors.Is(err, registry.ErrBranchUnmerged):
+			sendError(wire.ErrCodeBranchUnmerged, err.Error())
+		case errors.Is(err, registry.ErrBranchHasWorktree):
+			sendError(wire.ErrCodeWorktreeInUse, err.Error())
+		default:
+			sendError(genericCode, err.Error())
+		}
+	}
+	// finishMutation is how every worktree mutation ends: the refusal,
+	// if any, and then the inventory it left behind. The two go
+	// together because a mutation can half succeed — the local branch
+	// deleted, the remote push refused — and an error alone would leave
+	// the browser rendering a row that is already gone.
+	finishMutation = func(projectID string, err error, failCode string) {
+		if err != nil {
+			sendWorktreeError(err, failCode)
+			sendWorktrees(projectID, "")
+			return
+		}
+		list(projectID, "list_worktrees_failed", secondaryError)
+	}
+	return sendWorktrees, finishMutation
+}
+
 // controlOps bundles the per-connection reply helpers serveControl
 // builds over the socket's write mutex. Passing them as one value is
 // what lets the frame handlers live outside serveControl, which was
@@ -1430,13 +1744,27 @@ type controlOps struct {
 	// "plugin:<id>" on a plugin's socket, "" (the user) otherwise. The
 	// daemon derives it; nothing a client sends can set it.
 	principal string
+	// reqID is the req_id of the frame being handled (0 = none); set on
+	// the per-frame copy withReqID returns.
+	reqID int
 	// acpListener is this connection's ACP_TRANSCRIPT fan-out, which
 	// GET_ACP_TRANSCRIPT answers through.
-	acpListener    registry.AcpListener
+	acpListener registry.AcpListener
+	// pluginID is the plugin this control connection belongs to ("" for
+	// everyone else); uiCapable marks a user control client that shows
+	// UI (the GUI, the ws-bridge). Together they decide who a
+	// PLUGIN_MESSAGE comes from and where it goes.
+	pluginID       string
+	uiCapable      bool
 	writeJSON      func(wire.FrameType, any) error
 	sendError      func(code, msg string)
 	sendWorktrees  func(projectID, failCode string)
 	finishMutation func(projectID string, err error, failCode string)
+	// bindWorktree rebuilds sendWorktrees and finishMutation over another
+	// writeJSON / sendError pair (see withReqID). Nil in tests that stub
+	// the two directly.
+	bindWorktree func(writeJSON func(wire.FrameType, any) error, sendError, secondaryError func(code, msg string)) (
+		func(projectID, failCode string), func(projectID string, err error, failCode string))
 	// announceUI records this client's SET_CLIENT_UI. Nil for clients
 	// that show no UI, whose announcements are dropped.
 	announceUI func(pluginIDs []string)
@@ -1514,13 +1842,28 @@ func resolvePromptErrorCode(err error) string {
 }
 
 func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire.FrameType, payload []byte) bool {
+	// A request that carries a req_id has every ERROR it raises echo it
+	// and may be answered with an ACK; see withReqID.
+	ops = ops.withReqID(peekReqID(payload))
+	if h := d.frameHook.Load(); h != nil {
+		(*h)(ft)
+	}
 	// One gate for the whole verb set rather than a check per case: a
 	// verb added later is refused for a restricted client by default,
 	// which is the direction a mistake here should fail in.
 	if ops.restricted && !sessionModeFrames[ft] {
 		ops.sendError(wire.ErrCodeModeNotAllowed,
-			fmt.Sprintf("%s is not served on a session connection; want ADD_IDEA, LIST_IDEAS, SUBMIT_RESULT, SEND_TO_SESSION, LIST_SESSIONS or WAIT_SESSION", ft))
+			fmt.Sprintf("%s is not served on a session connection; want ADD_IDEA, LIST_IDEAS, SUBMIT_RESULT, ADD_PIN, SEND_TO_SESSION, LIST_SESSIONS or WAIT_SESSION", ft))
 		return false
+	}
+	// The same shape for plugins: a fixed set of verbs a plugin socket
+	// is refused, checked before any arm runs (so before the async ones
+	// start) and before handlePluginFrame's plugins_unavailable.
+	if ops.principal != "" {
+		if why := d.pluginRefusal(ops.principal, ft, payload); why != "" {
+			ops.sendError(wire.ErrCodeModeNotAllowed, ft.String()+" is not available to plugins: "+why)
+			return false
+		}
 	}
 	switch ft {
 	case wire.FrameShutdown:
@@ -1553,19 +1896,46 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		if !ok {
 			return false
 		}
-		spec.SpawnedBy = ops.principal
+		label, code, msg := composePrincipal(ops.principal, spec.WorkflowRunID)
+		if code != "" {
+			ops.sendError(code, msg)
+			return false
+		}
+		spec.SpawnedBy = label
 		// The grant is the user's alone (spec 389): a session a plugin
 		// starts must not be able to arrive already empowered.
 		if ops.principal != "" {
 			spec.Orchestrator = false
 		}
 		d.runOp(func() {
-			// ErrNotFound here means the user killed the session
-			// while it was still being created — an ordinary
-			// outcome, not something to flash at them.
-			if _, err := d.reg.Create(ctx, spec); err != nil &&
-				!errors.Is(err, registry.ErrNotFound) {
+			e, plan, err := d.reg.BeginCreate(spec)
+			if err != nil {
 				ops.sendError(createErrCode(err), err.Error())
+				return
+			}
+			// The entry exists and `added` is out: tell the requester its
+			// id now, before the worktree and adapter start.
+			ops.ack(wire.AckMsg{SessionID: e.ID})
+			err = d.reg.FinishCreate(ctx, e, spec, plan)
+			// session_id on a late failure is for a requester that asked
+			// for an ACK and so knows the session; the GUI's own creates
+			// get the error exactly as before.
+			sid := ""
+			if ops.reqID != 0 {
+				sid = e.ID
+			}
+			switch {
+			case err == nil:
+			case errors.Is(err, registry.ErrNotFound):
+				// The user killed the session while it was still being
+				// created — an ordinary outcome, nothing to flash at
+				// them. A requester waiting on an ACK hears about it.
+				if ops.reqID != 0 {
+					_ = ops.writeJSON(wire.FrameError, wire.Error{
+						Code: "no_such_session", Message: "the session was closed while it was being created", SessionID: sid})
+				}
+			default:
+				_ = ops.writeJSON(wire.FrameError, wire.Error{Code: createErrCode(err), Message: err.Error(), SessionID: sid})
 			}
 		})
 	case wire.FrameKillSession:
@@ -1584,7 +1954,9 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 				} else {
 					ops.sendError("kill_failed", err.Error())
 				}
+				return
 			}
+			ops.ack(wire.AckMsg{SessionID: req.SessionID})
 		})
 	case wire.FrameListClosed:
 		_ = ops.writeJSON(wire.FrameClosed, wire.ClosedResp{Closed: d.reg.ListClosed()})
@@ -1610,6 +1982,7 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			// The removal reaches every client as a SESSION_EVENT; this
 			// refreshes the requester's archived list.
 			_ = ops.writeJSON(wire.FrameArchived, wire.ArchivedResp{Archived: d.reg.ListArchived()})
+			ops.ack(wire.AckMsg{SessionID: req.SessionID})
 		})
 	case wire.FrameUnarchiveSession:
 		req, ok := decodeReq[wire.UnarchiveSessionReq](payload, ops.sendError)
@@ -1630,6 +2003,8 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 					ops.sendError("no_such_archived_session", "that session is no longer archived")
 				case errors.Is(err, registry.ErrExists):
 					ops.sendError("session_already_open", "that session is already open")
+				case errors.Is(err, registry.ErrClosing):
+					ops.sendError("session_closing", "that session is still closing; try again in a moment")
 				default:
 					ops.sendError("unarchive_failed", err.Error())
 				}
@@ -1703,15 +2078,62 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		if !ok {
 			return false
 		}
-		origin := ops.principal
+		origin, code, msg := composePrincipal(ops.principal, req.WorkflowRunID)
+		if code != "" {
+			ops.sendError(code, msg)
+			return false
+		}
 		if origin == "" {
 			origin = wire.OriginUser
 		}
 		// Returns once the turn has started; the turn itself reports
 		// through ACP_TRANSCRIPT and the session's state.
-		if err := d.reg.PromptACP(req.SessionID, req.Text, origin); err != nil {
+		promptID, epoch, err := d.reg.PromptACPTurn(req.SessionID, req.Text, origin)
+		if err != nil {
 			sendACPError(ops, err, req.SessionID)
+			return false
 		}
+		ops.ack(wire.AckMsg{SessionID: req.SessionID, PromptID: promptID, Epoch: epoch})
+	case wire.FrameCancelAcp:
+		// Unrestricted like PROMPT_ACP, and absent from sessionModeFrames
+		// so a session's own connection cannot stop its siblings.
+		req, ok := decodeReq[wire.CancelAcpReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		// Off the read loop: CancelACP waits for the prompt to be sent and
+		// for the adapter's stdin, so a stalled adapter must not freeze
+		// this connection's other requests. Deliberately not d.runOp: Close
+		// waits for ops before it closes the registry, and closing the
+		// registry (killing the adapter) is the only thing that unblocks a
+		// wedged stdin write, so a tracked cancel would block shutdown.
+		// CancelACP returns once the registry closes; the reply then goes
+		// to a connection Close has already shut, which is harmless.
+		if d.pendingCancels.Add(1) > maxPendingCancels {
+			d.pendingCancels.Add(-1)
+			ops.sendError(wire.ErrCodeACPBusy, "too many cancels are waiting on their prompts; retry shortly")
+			return false
+		}
+		go func() {
+			defer d.pendingCancels.Add(-1)
+			wasBusy, err := d.reg.CancelACP(req.SessionID, req.PromptID, req.Epoch)
+			if err != nil {
+				sendACPError(ops, err, req.SessionID)
+				return
+			}
+			ops.ack(wire.AckMsg{SessionID: req.SessionID, WasBusy: wasBusy})
+		}()
+	case wire.FramePluginMessage:
+		d.relayPluginMessage(ops, payload)
+	case wire.FramePrepareWorktree:
+		d.prepareWorktree(ctx, ops, payload)
+	case wire.FrameCommitWorktree:
+		d.commitWorktree(ctx, ops, payload)
+	case wire.FrameListAcpAgents:
+		// Off the read loop: availability probes the login shell's PATH.
+		d.runOp(func() {
+			_ = ops.writeJSON(wire.FrameAcpAgents, wire.AcpAgentsMsg{ReqID: ops.reqID, Agents: acpAgents()})
+		})
 	case wire.FrameAnswerPermission:
 		req, ok := decodeReq[wire.AnswerPermissionReq](payload, ops.sendError)
 		if !ok {
@@ -1719,7 +2141,9 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		}
 		if err := d.reg.AnswerPermission(req.SessionID, req.RequestID, req.OptionID); err != nil {
 			sendACPError(ops, err, req.SessionID)
+			return false
 		}
+		ops.ack(wire.AckMsg{SessionID: req.SessionID})
 	case wire.FrameSubmitResult:
 		// Only from a session connection, and only for the session its
 		// HELLO named: the payload names no session, so a submit server
@@ -1742,6 +2166,67 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			return false
 		}
 		_ = ops.writeJSON(wire.FrameSubmitResultOK, struct{}{})
+	case wire.FrameAddPin:
+		// Like SUBMIT_RESULT: only on a session connection, and only for
+		// the session its HELLO named — the payload names no session.
+		if !ops.restricted {
+			ops.sendError(wire.ErrCodeModeNotAllowed, "ADD_PIN is sent on a session connection by the session's own agent")
+			return false
+		}
+		req, ok := decodeReq[wire.AddPinReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		pin, err := d.reg.AddPin(ops.ownSessionID, req.Title, req.Body)
+		if err != nil {
+			sendPinError(ops, err)
+			return false
+		}
+		_ = ops.writeJSON(wire.FrameAddPinOK, wire.AddPinOK{ID: pin.ID})
+	case wire.FrameGetPins:
+		req, ok := decodeReq[wire.GetPinsReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		pins, err := d.reg.Pins(req.SessionID)
+		if err != nil {
+			sendPinError(ops, err)
+			return false
+		}
+		for _, page := range pinPages(req.SessionID, pins) {
+			if err := ops.writeJSON(wire.FramePins, page); err != nil {
+				return false
+			}
+		}
+	case wire.FrameGetPinBody:
+		req, ok := decodeReq[wire.GetPinBodyReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		body, err := d.reg.PinBody(req.SessionID, req.ID)
+		if err != nil {
+			sendPinError(ops, err)
+			return false
+		}
+		_ = ops.writeJSON(wire.FramePinBody, wire.PinBodyMsg{SessionID: req.SessionID, ID: req.ID, Body: body})
+	case wire.FrameUnpin:
+		req, ok := decodeReq[wire.UnpinReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		if err := d.reg.Unpin(req.SessionID, req.ID); err != nil {
+			sendPinError(ops, err)
+			return false
+		}
+	case wire.FrameUnpinAll:
+		req, ok := decodeReq[wire.UnpinAllReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		if err := d.reg.UnpinAll(req.SessionID); err != nil {
+			sendPinError(ops, err)
+			return false
+		}
 	case wire.FrameSetSessionKind:
 		req, ok := decodeReq[wire.SetSessionKindReq](payload, ops.sendError)
 		if !ok {
@@ -1806,6 +2291,8 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 					ops.sendError("no_such_closed_session", "that session is no longer restorable")
 				case errors.Is(err, registry.ErrExists):
 					ops.sendError("session_already_open", "that session is already open")
+				case errors.Is(err, registry.ErrClosing):
+					ops.sendError("session_closing", "that session is still closing; try again in a moment")
 				default:
 					ops.sendError("restore_failed", err.Error())
 				}
@@ -1838,7 +2325,9 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		d.runOp(func() {
 			if err := d.reg.Restart(req.SessionID); err != nil {
 				ops.sendError("restart_failed", err.Error())
+				return
 			}
+			ops.ack(wire.AckMsg{SessionID: req.SessionID})
 		})
 	case wire.FrameSendToSession:
 		req, ok := decodeReq[wire.SendToSessionReq](payload, ops.sendError)
@@ -1980,9 +2469,18 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			return false
 		}
 		d.runOp(func() {
-			err := d.reg.RemoveWorktree(req.ProjectID, req.Path,
-				req.Force, req.DeleteBranch, req.DeleteRemote)
+			// The unpushed exemption is a plugin's alone (B-25): the
+			// user has no workflow run, so their run id is ignored.
+			run := ""
+			if ops.principal != "" {
+				run = req.WorkflowRunID
+			}
+			err := d.reg.RemoveWorktreeForRun(req.ProjectID, req.Path,
+				req.Force, req.DeleteBranch, req.DeleteRemote, run)
 			ops.finishMutation(req.ProjectID, err, "remove_worktree_failed")
+			if err == nil {
+				ops.ack(wire.AckMsg{})
+			}
 		})
 	case wire.FrameCreateWorktree:
 		req, ok := decodeReq[wire.CreateWorktreeReq](payload, ops.sendError)
@@ -2162,6 +2660,8 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 	case wire.FrameListPlugins, wire.FrameInstallPlugin, wire.FrameSetPluginEnabled, wire.FrameRemovePlugin,
 		wire.FrameSetPluginConfig:
 		d.handlePluginFrame(ctx, ops, ft, payload)
+	case wire.FrameSetFocusedSession, wire.FrameSetDictation:
+		d.handleHUDFrame(ops, ft, payload)
 	case wire.FrameSetClientUI:
 		req, ok := decodeReq[wire.SetClientUIReq](payload, ops.sendError)
 		if ok && ops.announceUI != nil {
@@ -2228,6 +2728,7 @@ func (d *Daemon) serveAttach(conn net.Conn, sessionID string, tag *pluginTag) {
 		BuildID:        buildinfo.BuildID(),
 		Release:        buildinfo.Version(),
 		DaemonContract: buildinfo.DaemonContract,
+		BootID:         bootID(),
 		Mode:           wire.ModeAttach,
 		SessionID:      entry.ID,
 		Cols:           cols,
@@ -2252,6 +2753,7 @@ func (d *Daemon) serveAttach(conn net.Conn, sessionID string, tag *pluginTag) {
 	}
 	defer unsub()
 
+	refused := false
 	for {
 		ft, payload, err := wire.ReadFrame(conn)
 		if err != nil {
@@ -2266,6 +2768,19 @@ func (d *Daemon) serveAttach(conn net.Conn, sessionID string, tag *pluginTag) {
 			return
 		}
 		release()
+		// A plugin's attach is read-only: no keystrokes, and no resize
+		// (that reflows every viewer's terminal and signals the
+		// agent). Refused once with an ERROR through the sink, the
+		// conn's only writer; later attempts are dropped so a write
+		// loop cannot flood the connection with errors.
+		if tag != nil && (ft == wire.FrameData || ft == wire.FrameResize) {
+			if !refused {
+				refused = true
+				_ = sink.writeError(wire.Error{Code: wire.ErrCodeModeNotAllowed,
+					Message: ft.String() + " is not available to plugins: a plugin's attach is read-only", SessionID: sessionID})
+			}
+			continue
+		}
 		switch ft {
 		case wire.FrameData:
 			if _, werr := sess.Write(payload); werr != nil {
@@ -2350,8 +2865,13 @@ func sendErrMessage(err error) string {
 // createErrCode is the ERROR code for a failed create: the general
 // create_failed, or one a client can act on.
 func createErrCode(err error) string {
-	if errors.Is(err, registry.ErrACPModeAboveCeiling) {
+	switch {
+	case errors.Is(err, registry.ErrACPModeAboveCeiling):
 		return wire.ErrCodeACPModeAboveCeiling
+	case errors.Is(err, acp.ErrResultSchema):
+		return wire.ErrCodeInvalidResultSchema
+	case errors.Is(err, registry.ErrNotACP):
+		return wire.ErrCodeNotACP
 	}
 	return "create_failed"
 }

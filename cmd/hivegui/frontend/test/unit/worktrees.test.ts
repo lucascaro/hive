@@ -13,6 +13,8 @@ import {
   statusLabel,
   sortWorktrees,
   sortBranches,
+  ageParts,
+  lastActivity,
   branchStatusLabel,
   shortPath,
   deleteConfirmMessage,
@@ -230,6 +232,49 @@ describe('sortWorktrees', () => {
     ]);
   });
 
+  it('puts the most recently touched first within a group', () => {
+    const list = [
+      wt({ path: '/a', branch: 'a', commit_time: '2026-01-01T00:00:00Z' }),
+      wt({ path: '/z', branch: 'z', commit_time: '2026-06-01T00:00:00Z' }),
+      // An edit newer than everything lifts an older commit.
+      wt({
+        path: '/m',
+        branch: 'm',
+        uncommitted: true,
+        commit_time: '2025-01-01T00:00:00Z',
+        edit_time: '2026-09-01T00:00:00Z',
+      }),
+      wt({
+        path: '/h',
+        branch: 'h',
+        uncommitted: true,
+        commit_time: '2026-03-01T00:00:00Z',
+      }),
+    ];
+    // holding (m, h) before idle (z, a): the group still dominates.
+    expect(sortWorktrees(list).map((w) => w.branch)).toEqual([
+      'm',
+      'h',
+      'z',
+      'a',
+    ]);
+  });
+
+  it('sorts rows with no time last, then by branch', () => {
+    const list = [
+      wt({ path: '/b', branch: 'b' }),
+      wt({ path: '/a', branch: 'a' }),
+      wt({ path: '/z', branch: 'z', commitTime: '2026-01-01T00:00:00Z' }),
+      wt({ path: '/y', branch: 'y', commit_time: 'garbage' }),
+    ];
+    expect(sortWorktrees(list).map((w) => w.branch)).toEqual([
+      'z',
+      'a',
+      'b',
+      'y',
+    ]);
+  });
+
   it('does not mutate its input', () => {
     const list = [wt({ branch: 'b' }), wt({ branch: 'a' })];
     sortWorktrees(list);
@@ -249,6 +294,50 @@ describe('sortBranches', () => {
   it('sorts alphabetically within a group', () => {
     const sorted = sortBranches([{ name: 'zeta' }, { name: 'alpha' }]);
     expect(sorted.map((b) => b.name)).toEqual(['alpha', 'zeta']);
+  });
+  it('puts the newest commit first within a group', () => {
+    const sorted = sortBranches([
+      { name: 'alpha', commit_time: '2026-01-01T00:00:00Z' },
+      { name: 'done', merged: true, commit_time: '2026-12-01T00:00:00Z' },
+      { name: 'zeta', commit_time: '2026-05-01T00:00:00Z' },
+      { name: 'beta' },
+    ]);
+    expect(sorted.map((b) => b.name)).toEqual([
+      'zeta',
+      'alpha',
+      'beta',
+      'done',
+    ]);
+  });
+});
+
+describe('ageParts / lastActivity', () => {
+  const C = '2026-01-01T00:00:00Z';
+  const E = '2026-02-01T00:00:00Z';
+  it('gives the commit for a clean row and both for a dirty one', () => {
+    expect(ageParts(wt({ commit_time: C }))).toEqual([
+      { verb: 'committed', iso: C },
+    ]);
+    expect(ageParts(wt({ commit_time: C, edit_time: E }))).toEqual([
+      { verb: 'committed', iso: C },
+      { verb: 'edited', iso: E },
+    ]);
+    expect(lastActivity(wt({ commit_time: C, edit_time: E }))).toBe(
+      Date.parse(E),
+    );
+  });
+
+  it('reads camelCase, and gives nothing for missing or bad times', () => {
+    expect(ageParts(wt({ commitTime: C, editTime: E }))).toHaveLength(2);
+    expect(ageParts(wt())).toEqual([]);
+    expect(ageParts(wt({ commit_time: 'nope' }))).toEqual([]);
+    expect(lastActivity(wt())).toBeNull();
+  });
+
+  it('never shows an edit age on a branch row', () => {
+    expect(ageParts({ name: 'b', commit_time: C })).toEqual([
+      { verb: 'committed', iso: C },
+    ]);
   });
 });
 

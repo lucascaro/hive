@@ -17,6 +17,8 @@ const bridge = vi.hoisted(() => ({
   ListCustomAgents: vi.fn(() => Promise.resolve([])),
   SaveCustomAgents: vi.fn(() => Promise.resolve()),
   MenuBarLoginItemStatus: vi.fn(() => Promise.resolve('unsupported')),
+  HandyInstalled: vi.fn(() => Promise.resolve(false)),
+  SetHandyAutoStart: vi.fn(() => Promise.resolve()),
   SetMenuBarLoginItem: vi.fn(() => Promise.resolve()),
   GetAgentSettings: vi.fn(() =>
     Promise.resolve({ claude_task_tools: true, pi_todo_tool: true }),
@@ -54,6 +56,8 @@ vi.mock('../../src/bridge.js', () => bridge);
 
 vi.mock('../../src/lib/platform.js', () => ({
   isMac: true,
+  isWindows: false,
+  dictationSupported: true,
   detectMac: () => true,
   cmdOrCtrl: (e: KeyboardEvent) => e.metaKey,
 }));
@@ -172,6 +176,8 @@ describe('settings: shortcuts tab', () => {
       'Projects',
       'View',
       'Window',
+      // Specs 553/575: the dictation box's system-wide chord (macOS, Windows).
+      'Global (system-wide)',
       'Other commands',
       'Inside a terminal',
     ]);
@@ -332,22 +338,22 @@ describe('settings: shortcuts tab', () => {
             id: 'open',
             title: 'Open pal',
             run: () => {},
-            keys: { key: 'k', shift: true },
+            keys: { key: 'p', shift: true },
           },
         ],
       },
     });
     await openTab();
     const id = 'plugin:pal:open';
-    expect(row(id).textContent).toContain('⇧⌘K conflicts with Command palette');
+    expect(row(id).textContent).toContain('⇧⌘P conflicts with Command palette');
     expect(keysOf(id)).toEqual([]);
     expect(saveBtn().disabled).toBe(false); // criterion 4: shown, not blocking
     act(() => btn(id, 'give-to-plugin')?.click());
-    expect(keysOf(id)).toEqual(['⇧⌘K']);
+    expect(keysOf(id)).toEqual(['⇧⌘P']);
     expect(keysOf('command-palette')).toEqual([]);
     await save();
     expect(bridge.SaveKeymap).toHaveBeenCalledWith({
-      mac: { 'command-palette': [], [id]: ['Mod+Shift+[KeyK]'] },
+      mac: { 'command-palette': [], [id]: ['Mod+Shift+[KeyP]'] },
     });
   });
 
@@ -401,7 +407,7 @@ describe('settings: shortcuts tab', () => {
     await openTab();
     act(() => {
       fireEvent.change(el('settings-shortcuts-search'), {
-        target: { value: '⇧⌘K' },
+        target: { value: '⇧⌘P' },
       });
     });
     const shown = [

@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // ----------------------------- daemon spawn ------------------------------
@@ -59,12 +59,12 @@ func dialOrSpawn(dialSock, spawnSock, cwd string, budget time.Duration) (net.Con
 	// keystroke. A failed check here is not fatal on its own — it just
 	// means there is nothing to connect to, and the spawn path below
 	// verifies (and creates) the directory it is actually going to use.
-	if hdaemon.CheckSocketDir(dialSock) == nil {
+	if statedir.CheckSocketDir(dialSock) == nil {
 		if c, err := net.Dial("unix", dialSock); err == nil {
 			return c, nil
 		}
 	}
-	if err := hdaemon.EnsureSocketDir(spawnSock); err != nil {
+	if err := statedir.EnsureSocketDir(spawnSock); err != nil {
 		return nil, fmt.Errorf("socket dir: %w", err)
 	}
 	// Spawn at most once per GUI process. A daemon that dies on

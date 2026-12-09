@@ -132,7 +132,7 @@ func (d *Daemon) listenPlugin(id string) (string, func(), error) {
 		return "", nil, fmt.Errorf("plugin socket path %s is %d bytes; the OS limit is %d — set HIVE_SOCKET to a shorter path", path, len(path), limit-1)
 	}
 	_ = os.Remove(path)
-	ln, err := net.Listen("unix", path)
+	ln, err := listenUnix(path)
 	if err != nil {
 		return "", nil, err
 	}
@@ -265,7 +265,7 @@ func pluginErrorCode(err error, generic string) string {
 // across every kind the daemon fans out: registry session, project,
 // idea and activity events, PLUGIN_EVENT, and client commands.
 func (d *Daemon) fanoutPressure() float64 {
-	p := max(d.reg.Pressure(), d.commands.pressure())
+	p := max(d.reg.Pressure(), d.commands.pressure(), d.pluginMsgs.pressure())
 	if d.plugins != nil {
 		p = max(p, d.plugins.Pressure())
 	}

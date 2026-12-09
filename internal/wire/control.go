@@ -139,6 +139,21 @@ type CreateSpec struct {
 	// is the point: a client can never claim it, because it is never
 	// decoded. See docs/design-docs/acp-workflows.md (trust model).
 	SpawnedBy string `json:"-"`
+
+	// ReqID, when non-zero, asks for an ACK{req_id, session_id} as soon
+	// as the session entry exists (before the worktree and adapter
+	// start), and has any later failure answered by an ERROR carrying it.
+	ReqID int `json:"req_id,omitempty"`
+	// WorkflowRunID is the workflow run this session belongs to. Plugin
+	// connections only: the daemon labels the session's principal
+	// "plugin:<id>/workflow:<run>". An integrity label, not a boundary
+	// (docs/design-docs/acp-workflows.md).
+	WorkflowRunID string `json:"workflow_run_id,omitempty"`
+	// ResultSchema, ACP sessions only, is the JSON schema the data of
+	// the session's submit_result must satisfy (the workflow IR subset;
+	// see internal/acp.CheckSchema). Refused with
+	// ErrCodeInvalidResultSchema before any entry exists.
+	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
 }
 
 // Hello is the first frame the client sends after connecting.
@@ -152,8 +167,14 @@ type Hello struct {
 
 	// v1 fields:
 	Mode      Mode        `json:"mode,omitempty"`
-	SessionID string      `json:"session_id,omitempty"` // ModeAttach
+	SessionID string      `json:"session_id,omitempty"` // ModeAttach, ModeSession, ModeEvent
 	Create    *CreateSpec `json:"create,omitempty"`     // ModeCreate
+	// SessionToken proves a ModeSession, ModeEvent or ModePlanReview
+	// client is part of SessionID's own process tree: it is the
+	// HIVE_SESSION_TOKEN that session was spawned with. The daemon
+	// refuses those modes without it (ErrCodeSessionAuthFailed). Never
+	// echoed back or logged.
+	SessionToken string `json:"session_token,omitempty"`
 }
 
 // Welcome is the server's response to Hello. For attach/create modes
@@ -178,11 +199,15 @@ type Welcome struct {
 	// full daemon restart is required. Omitempty so a daemon
 	// predating this field still parses; 0 means "unknown", which
 	// clients must treat as "restart required" — never as a match.
-	DaemonContract int    `json:"daemon_contract,omitempty"`
-	Mode           Mode   `json:"mode,omitempty"`
-	SessionID      string `json:"session_id,omitempty"`
-	Cols           int    `json:"cols,omitempty"`
-	Rows           int    `json:"rows,omitempty"`
+	DaemonContract int `json:"daemon_contract,omitempty"`
+	// BootID is random, chosen once per hived process. A client that
+	// remembers (epoch, prompt_id) pairs compares it to tell "the
+	// daemon restarted" (ids restart from zero) from anything else.
+	BootID    string `json:"boot_id,omitempty"`
+	Mode      Mode   `json:"mode,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Cols      int    `json:"cols,omitempty"`
+	Rows      int    `json:"rows,omitempty"`
 }
 
 // SessionInfo is the public-facing description of one daemon session.
@@ -253,6 +278,13 @@ type SessionInfo struct {
 	// answers to one question and no way for the menu bar to have any
 	// answer at all.
 	NeedsAttention bool `json:"needs_attention,omitempty"`
+	// FocusedAt is when a GUI last reported this session as the one the
+	// user is looking at (SET_FOCUSED_SESSION), in Unix milliseconds;
+	// zero when none has since the daemon started. In-memory only. The
+	// newest stamp across sessions is the menu-bar capture HUD's default
+	// target (spec 553); a stamp rather than a single focused id means
+	// several GUI windows need no arbitration: the latest report wins.
+	FocusedAt int64 `json:"focused_at,omitempty"`
 	// NotifyWhenIdle is true while the session is armed to ping the
 	// user when it next stops working (spec 338). Daemon-owned and
 	// in-memory: a daemon restart disarms every session.
@@ -306,6 +338,10 @@ type SessionInfo struct {
 	// and not yet ended. Subagent tool calls never drive CurrentTool,
 	// State or the plan; this is the only place they show on the row.
 	SubagentsRunning int `json:"subagents_running,omitempty"`
+	// PinCount is how many responses the agent has pinned (spec 566).
+	// The sidebar badge renders from it; the pins themselves are
+	// fetched with GET_PINS.
+	PinCount int `json:"pin_count,omitempty"`
 
 	// Kind is KindPTY or KindACP; empty means KindPTY.
 	Kind string `json:"kind,omitempty"`
@@ -439,8 +475,9 @@ type SessionsResp struct {
 }
 
 // KillSessionReq is the KILL_SESSION payload. Force=true tells the
-// daemon to skip the dirty-worktree safety check and discard
-// uncommitted changes.
+// daemon to skip the dirty-worktree pre-flight only. It discards
+// nothing: a worktree holding work is still kept on disk. Only
+// RemoveWorktree deletes the worktree, whatever it holds.
 type KillSessionReq struct {
 	SessionID string `json:"session_id"`
 	Force     bool   `json:"force,omitempty"`
@@ -451,6 +488,8 @@ type KillSessionReq struct {
 	// gone, so a second round trip would race its own teardown and be
 	// refused as in-use.
 	RemoveWorktree bool `json:"remove_worktree,omitempty"`
+	// ReqID asks for an ACK once the session is gone.
+	ReqID int `json:"req_id,omitempty"`
 }
 
 // RestoreSessionReq is the RESTORE_SESSION payload. SessionID is the
@@ -491,6 +530,9 @@ type ClosedSessionInfo struct {
 // the worktree and never asks about uncommitted work.
 type ArchiveSessionReq struct {
 	SessionID string `json:"session_id"`
+	// ReqID asks for an ACK{req_id, session_id} after the ARCHIVED
+	// refresh. A request without one is answered exactly as before.
+	ReqID int `json:"req_id,omitempty"`
 }
 
 // ListArchivedReq is the LIST_ARCHIVED payload.
@@ -571,6 +613,9 @@ type RestoredResp struct {
 // agent's ResumeCmd if defined, otherwise its Cmd.
 type RestartSessionReq struct {
 	SessionID string `json:"session_id"`
+	// ReqID asks for an ACK{req_id, session_id} once the restart
+	// succeeded; a failure is restart_failed carrying it.
+	ReqID int `json:"req_id,omitempty"`
 }
 
 // UpdateSessionReq mutates session metadata. Pointer fields are
@@ -628,6 +673,11 @@ const (
 	// doing. Consumers that re-render the world on "updated" must not
 	// be made to do so on every turn.
 	SessionEventState = "state"
+	// SessionEventFocus reports that a GUI focused the session, so
+	// SessionInfo.FocusedAt moved (spec 553). Kept apart from "updated"
+	// for the same reason "title" is: it follows the user's clicks, and
+	// consumers that re-render the world on "updated" must not.
+	SessionEventFocus = "focus"
 	// SessionEventIdlePing reports that a session armed with
 	// NotifyWhenIdle just stopped working (spec 338). The payload is the
 	// session's SessionInfo with NotifyWhenIdle already cleared. Clients
@@ -919,6 +969,11 @@ type ProjectInfo struct {
 	// number of sessions, and Entry.Info() has no route back to the
 	// owning project anyway.
 	WorktreeLabels map[string]string `json:"worktree_labels,omitempty"`
+	// RunWorktreeHooks: the repo's own git hooks (post-checkout, e.g.
+	// husky or npm install) run when the daemon creates a worktree for
+	// this project. Off by default: they run as the daemon, outside any
+	// agent sandbox.
+	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // ListProjectsReq is the LIST_PROJECTS payload (currently empty).
@@ -935,6 +990,8 @@ type CreateProjectReq struct {
 	Name  string `json:"name,omitempty"`
 	Color string `json:"color,omitempty"`
 	Cwd   string `json:"cwd,omitempty"`
+	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
+	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // KillProjectReq is the KILL_PROJECT payload. KillSessions=true kills
@@ -958,6 +1015,8 @@ type UpdateProjectReq struct {
 	Color     *string `json:"color,omitempty"`
 	Cwd       *string `json:"cwd,omitempty"`
 	Order     *int    `json:"order,omitempty"`
+	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
+	RunWorktreeHooks *bool `json:"run_worktree_hooks,omitempty"`
 }
 
 // ProjectEventKind enumerates the kinds carried by PROJECT_EVENT.
@@ -1392,6 +1451,10 @@ type Error struct {
 	// client that asked can tell its own failure apart from another
 	// window's.
 	Nonce string `json:"nonce,omitempty"`
+	// ReqID echoes the req_id of the request this error answers, so a
+	// client with several requests in flight can tell whose it is.
+	// Zero when the request carried none.
+	ReqID int `json:"req_id,omitempty"`
 }
 
 // Well-known error codes.
@@ -1428,9 +1491,16 @@ const (
 	// process inside a session cannot use the environment it was
 	// handed to create, attach to or kill sessions. It is also the
 	// code a ModeSession connection gets for any verb outside
-	// ADD_IDEA / LIST_IDEAS / SUBMIT_RESULT, and a control connection
-	// gets for SUBMIT_RESULT.
+	// sessionModeFrames (ADD_IDEA, LIST_IDEAS, SUBMIT_RESULT, ADD_PIN,
+	// …), and a control connection gets for SUBMIT_RESULT or ADD_PIN.
 	ErrCodeModeNotAllowed = "mode_not_allowed"
+	// ErrCodeSessionAuthFailed is returned INSTEAD of serving a
+	// ModeSession, ModeEvent or ModePlanReview HELLO whose session_token
+	// is not the one
+	// the named session was spawned with (HIVE_SESSION_TOKEN). An
+	// unknown id, a missing token and a wrong one all get this same
+	// code and message, so the answer never says whether the id exists.
+	ErrCodeSessionAuthFailed = "session_auth_failed"
 	// ErrCodeSessionBusy is SEND_TO_SESSION's answer when the target is
 	// not idle (or is an ACP session mid-turn) and the request did not
 	// ask to queue. Queueing is unsupported for ACP sessions, so a busy
@@ -1563,6 +1633,14 @@ type WorktreeInfo struct {
 	// what the branch name alone never says. Empty for a detached
 	// worktree, and for anything the branch listing did not cover.
 	Subject string `json:"subject,omitempty"`
+	// CommitTime is the committer date of the worktree's HEAD, RFC 3339.
+	// Empty when it could not be read (or from an older daemon) — clients
+	// render no age then, never a guessed one.
+	CommitTime string `json:"commit_time,omitempty"`
+	// EditTime is the newest mtime among the worktree's uncommitted
+	// paths, RFC 3339. Set only alongside Uncommitted; empty when clean,
+	// unreadable, and always for the main checkout, which is not probed.
+	EditTime string `json:"edit_time,omitempty"`
 }
 
 // BranchInfo describes a local branch with no worktree — the
@@ -1577,6 +1655,9 @@ type BranchInfo struct {
 	Merged bool `json:"merged,omitempty"`
 	// Subject is the first line of the branch tip's commit message.
 	Subject string `json:"subject,omitempty"`
+	// CommitTime is the tip's committer date, RFC 3339; empty when
+	// unreadable.
+	CommitTime string `json:"commit_time,omitempty"`
 }
 
 // WorktreesResp is the daemon's answer to LIST_WORKTREES and to every
@@ -1606,6 +1687,15 @@ type RemoveWorktreeReq struct {
 	// DeleteBranch — the remote copy is the last handle on the work
 	// once the local ref is gone, so the two go together or not at all.
 	DeleteRemote bool `json:"delete_remote,omitempty"`
+	// ReqID asks for an ACK{req_id} after the WORKTREES inventory when
+	// the removal succeeded. Errors echo it either way.
+	ReqID int `json:"req_id,omitempty"`
+	// WorkflowRunID names the run whose branch a plugin is cleaning up.
+	// With it, a plugin may remove a worktree whose own branch is under
+	// hive/wf/<run>/ even with unpushed commits, provided DeleteBranch
+	// is false (the branch keeps every commit). Ignored from any other
+	// caller. Dirty and in-use refusals still apply.
+	WorkflowRunID string `json:"workflow_run_id,omitempty"`
 }
 
 // CreateWorktreeReq materializes a worktree for a branch that already
@@ -1813,6 +1903,12 @@ type PluginEvent struct {
 	Nonce string `json:"nonce,omitempty"`
 }
 
+// DictationClientPrefix starts the HELLO client name of the Windows
+// GUI's dictation connection (spec 575). It only feeds the dictation
+// box, so the daemon treats it as headless, like hivebar: no plan
+// review or worktree choice is ever parked on it.
+const DictationClientPrefix = "hive-dictation/"
+
 // MaxMessageLen caps SendToSessionReq.Text in bytes. A note, not a
 // transcript: Claude's own inbox allows far more, and this is smaller
 // on purpose.
@@ -1837,6 +1933,91 @@ const (
 	// the current turn while it streams, a new turn when idle.
 	DeliveryExtension = "extension"
 )
+
+// SetFocusedSessionReq is the SET_FOCUSED_SESSION payload (spec 553).
+type SetFocusedSessionReq struct {
+	SessionID string `json:"session_id"`
+}
+
+// GlobalHotkey is the system-wide chord that opens the menu-bar capture
+// HUD (spec 553), carried in Dictation. KeyCode is a macOS virtual key code (kVK_*) and
+// Modifiers a Carbon modifier mask (cmdKey, shiftKey, optionKey,
+// controlKey), so the menu bar can hand both to RegisterEventHotKey
+// without parsing the GUI's chord grammar. Enabled false means "no
+// global hotkey"; KeyCode and Modifiers are then ignored.
+type GlobalHotkey struct {
+	KeyCode   uint32 `json:"key_code"`
+	Modifiers uint32 `json:"modifiers"`
+	Enabled   bool   `json:"enabled"`
+}
+
+// Carbon modifier bits accepted in GlobalHotkey.Modifiers (Carbon's
+// Events.h values). Mirrored here so the daemon can validate a chord
+// without cgo.
+const (
+	HotkeyModCmd     uint32 = 0x0100
+	HotkeyModShift   uint32 = 0x0200
+	HotkeyModOption  uint32 = 0x0800
+	HotkeyModControl uint32 = 0x1000
+	hotkeyModAll            = HotkeyModCmd | HotkeyModShift | HotkeyModOption | HotkeyModControl
+)
+
+// kVKSpace is macOS's virtual key code for the space bar.
+const kVKSpace = 49
+
+// DefaultGlobalHotkey is ⌃⌥Space, the chord the HUD opens with until
+// the user rebinds it.
+var DefaultGlobalHotkey = GlobalHotkey{KeyCode: kVKSpace, Modifiers: HotkeyModControl | HotkeyModOption, Enabled: true}
+
+// Valid reports whether h can be registered: a disabled hotkey always
+// can; an enabled one needs a key code in the virtual-key range and at
+// least one modifier from the known set, and no other bits. A chord
+// with no modifier would swallow a plain key in every app.
+func (h GlobalHotkey) Valid() bool {
+	if !h.Enabled {
+		return true
+	}
+	return h.KeyCode < 128 && h.Modifiers != 0 && h.Modifiers&^hotkeyModAll == 0
+}
+
+// Dictation is the DICTATION event (spec 573): every setting of the
+// menu-bar capture HUD.
+type Dictation struct {
+	Hotkey GlobalHotkey `json:"hotkey"`
+	// HandyAutoStart starts Handy recording when the HUD opens.
+	HandyAutoStart bool `json:"handy_auto_start"`
+}
+
+// DefaultDictation is the HUD's settings until the user changes them.
+var DefaultDictation = Dictation{Hotkey: DefaultGlobalHotkey}
+
+// SetDictationReq is the SET_DICTATION payload. A nil field leaves that
+// setting as it is, so the GUI's keymap sync and its Settings toggle
+// each write only their own field.
+type SetDictationReq struct {
+	Hotkey         *GlobalHotkey `json:"hotkey,omitempty"`
+	HandyAutoStart *bool         `json:"handy_auto_start,omitempty"`
+}
+
+// Valid reports whether r names at least one setting and its hotkey,
+// if any, can be registered.
+func (r SetDictationReq) Valid() bool {
+	if r.Hotkey == nil && r.HandyAutoStart == nil {
+		return false
+	}
+	return r.Hotkey == nil || r.Hotkey.Valid()
+}
+
+// Apply returns d with r's non-nil fields.
+func (r SetDictationReq) Apply(d Dictation) Dictation {
+	if r.Hotkey != nil {
+		d.Hotkey = *r.Hotkey
+	}
+	if r.HandyAutoStart != nil {
+		d.HandyAutoStart = *r.HandyAutoStart
+	}
+	return d
+}
 
 // SendToSessionReq is the SEND_TO_SESSION payload.
 type SendToSessionReq struct {

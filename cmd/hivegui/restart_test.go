@@ -87,7 +87,7 @@ func TestSocketDead_MissingPath(t *testing.T) {
 // there is no recovery route, since ConnectControl only runs from the
 // frontend's boot path. The error path must leave everything wired up.
 func TestRestartDaemon_FailurePreservesConns(t *testing.T) {
-	// NewApp calls agent.SetCustomDir(registry.StateDir()). Without
+	// NewApp calls agent.SetCustomDir(statedir.Path()). Without
 	// this the test reads the developer's real Hive state directory
 	// and leaves the package-level customDir pointing at it for the
 	// rest of the binary.

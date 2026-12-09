@@ -234,44 +234,69 @@ func TestRequireIsolationRefusesRealState(t *testing.T) {
 	}
 }
 
-// TestOriginIsLocal: the loopback bind is not origin protection. A
+// TestOriginAllowed: the loopback bind is not origin protection. A
 // WebSocket handshake is not subject to the same-origin policy, so
 // without this check any page open in a browser on this machine could
 // connect and drive the whole RPC surface — WriteStdin into a live
-// PTY included.
-func TestOriginIsLocal(t *testing.T) {
+// PTY included. Only origins named via --allow-origin get in.
+func TestOriginAllowed(t *testing.T) {
+	old := allowedOrigins
+	allowedOrigins = map[string]bool{"http://localhost:5175": true}
+	t.Cleanup(func() { allowedOrigins = old })
 	check := func(origin string) bool {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
-		return originIsLocal(r)
+		return originAllowed(r)
 	}
 	// No Origin header at all: a non-browser client, which is how the
 	// Go tests and any CLI connect. Browsers always send one.
 	if !check("") {
 		t.Error("a request with no Origin was rejected")
 	}
-	for _, o := range []string{
-		"http://localhost:5175", // the harness's Vite dev server
-		"http://127.0.0.1:5173",
-		"http://[::1]:9222",
-		"https://localhost",
-	} {
-		if !check(o) {
-			t.Errorf("local origin %q was rejected", o)
-		}
+	if !check("http://localhost:5175") {
+		t.Error("the configured origin was rejected")
 	}
 	for _, o := range []string{
+		"http://localhost:5176", // another local page, wrong port
+		"http://localhost",
+		"http://127.0.0.1:5175", // same port, different host string
+		"https://localhost:5175",
+		"http://localhost:5175.evil.example.com",
 		"http://evil.example.com",
-		"https://127.0.0.1.evil.example.com", // suffix trickery
-		"http://192.168.1.10:5173",
-		"http://localhost.evil.example.com",
-		"::not a url::",
+		"null",
 	} {
 		if check(o) {
-			t.Errorf("foreign origin %q was accepted", o)
+			t.Errorf("origin %q was accepted", o)
 		}
+	}
+}
+
+// TestRequireIsolationRefusesDefaultPaths: on macOS the real daemon's
+// socket lives under os.TempDir(), so the temp-prefix check alone would
+// wave it through.
+func TestRequireIsolationRefusesDefaultPaths(t *testing.T) {
+	t.Setenv("HIVE_SOCKET", "")
+	t.Setenv("HIVE_STATE_DIR", "")
+	defSock, defState := defaultPaths()
+	tmp := t.TempDir()
+	t.Setenv("HIVE_SOCKET", defSock)
+	t.Setenv("HIVE_STATE_DIR", tmp)
+	if err := requireIsolation(); err == nil {
+		t.Errorf("default socket %q was accepted", defSock)
+	}
+	t.Setenv("HIVE_SOCKET", filepath.Join(tmp, "hived.sock"))
+	t.Setenv("HIVE_STATE_DIR", defState)
+	if err := requireIsolation(); err == nil {
+		t.Errorf("default state dir %q was accepted", defState)
+	}
+	t.Setenv("HIVE_STATE_DIR", tmp)
+	if err := requireIsolation(); err != nil {
+		t.Errorf("isolated paths refused: %v", err)
+	}
+	if os.Getenv("HIVE_SOCKET") == "" {
+		t.Error("defaultPaths did not restore the environment")
 	}
 }
 
@@ -406,6 +431,10 @@ func TestBridge_ServesPluginAssetsWithCORS(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ui.mjs"), []byte("export default 1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Only an enabled plugin's files are served.
+	if err := os.WriteFile(filepath.Join(state, "plugins.json"), []byte(`{"plugins":[{"id":"notes","enabled":true}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(newMux(filepath.Join(t.TempDir(), "none.sock"), state))
 	t.Cleanup(srv.Close)
 	resp, err := http.Get(srv.URL + "/plugins/notes/ui.mjs")
@@ -437,6 +466,92 @@ func TestBridge_SetPluginConfigForwarded(t *testing.T) {
 	resp := roundTrip(t, ws, 1, "SetPluginConfig", `{"id":"notes","config":{"a":1}}`)
 	if !strings.Contains(resp.Error, "no control connection") {
 		t.Errorf("SetPluginConfig: error = %q, want %q", resp.Error, "no control connection")
+	}
+}
+
+// ListAcpAgents decodes its params, so the req_id a browser test sends is
+// forwarded (a malformed one is refused instead of silently dropped), and
+// CancelAcp reaches the control connection.
+func TestBridge_ListAcpAgentsAndCancelAcpDecodeParams(t *testing.T) {
+	ws := dialTestBridge(t)
+	if resp := roundTrip(t, ws, 1, "ListAcpAgents", `{"req_id":"not a number"}`); strings.Contains(resp.Error, "no control connection") || resp.Error == "" {
+		t.Errorf("malformed ListAcpAgents params: error = %q, want a decode error", resp.Error)
+	}
+	if resp := roundTrip(t, ws, 2, "ListAcpAgents", `{"req_id":7}`); !strings.Contains(resp.Error, "no control connection") {
+		t.Errorf("ListAcpAgents: error = %q, want %q", resp.Error, "no control connection")
+	}
+	if resp := roundTrip(t, ws, 3, "CancelAcp", `{"session_id":"s","prompt_id":1}`); !strings.Contains(resp.Error, "no control connection") {
+		t.Errorf("CancelAcp: error = %q, want %q", resp.Error, "no control connection")
+	}
+}
+
+// The spec 528 ops decode their params (a malformed body is refused,
+// not dropped) and otherwise reach the control connection.
+func TestBridge_WorkflowOpsDecodeAndForward(t *testing.T) {
+	ws := dialTestBridge(t)
+	for i, op := range []string{"PrepareWorktree", "CommitWorktree", "SendPluginMessage"} {
+		if resp := roundTrip(t, ws, 10+i, op, `{"req_id":"not a number","topic":5}`); strings.Contains(resp.Error, "no control connection") || resp.Error == "" {
+			t.Errorf("%s with malformed params: error = %q, want a decode error", op, resp.Error)
+		}
+	}
+	for i, op := range []string{"PrepareWorktree", "CommitWorktree", "SendPluginMessage"} {
+		if resp := roundTrip(t, ws, 20+i, op, `{"project_id":"p","topic":"t","data":{"a":1}}`); !strings.Contains(resp.Error, "no control connection") {
+			t.Errorf("%s: error = %q, want %q", op, resp.Error, "no control connection")
+		}
+	}
+}
+
+// B3-R7: ARCHIVE_SESSION and REMOVE_WORKTREE carry req_id (and the run id)
+// through the bridge to the control connection.
+func TestBridge_ArchiveAndRemoveCarryReqID(t *testing.T) {
+	ws := dialTestBridge(t)
+	for i, op := range []string{"ArchiveSession", "RemoveWorktree"} {
+		if resp := roundTrip(t, ws, 30+i, op, `{"req_id":"not a number","workflow_run_id":5}`); strings.Contains(resp.Error, "no control connection") || resp.Error == "" {
+			t.Errorf("%s with malformed params: error = %q, want a decode error", op, resp.Error)
+		}
+		if resp := roundTrip(t, ws, 40+i, op, `{"session_id":"s","project_id":"p","path":"/x","req_id":7,"workflow_run_id":"run-1"}`); !strings.Contains(resp.Error, "no control connection") {
+			t.Errorf("%s: error = %q, want %q", op, resp.Error, "no control connection")
+		}
+	}
+}
+
+// The fields reach the daemon: a bridge that dropped req_id or
+// workflow_run_id would leave the plugin waiting on an ACK (or lose the
+// run-branch exemption) and still pass the test above.
+func TestBridge_ArchiveAndRemoveForwardReqIDAndRunID(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		params string
+		ft     wire.FrameType
+		want   map[string]any
+	}{
+		{"ArchiveSession", `{"session_id":"s","req_id":7}`, wire.FrameArchiveSession,
+			map[string]any{"session_id": "s", "req_id": float64(7)}},
+		{"RemoveWorktree", `{"project_id":"p","path":"/x","req_id":8,"workflow_run_id":"run-1"}`, wire.FrameRemoveWorktree,
+			map[string]any{"project_id": "p", "path": "/x", "req_id": float64(8), "workflow_run_id": "run-1"}},
+	} {
+		client, server := net.Pipe()
+		s := &session{ws: dialTestWS(t), control: wire.NewClient(client)}
+		go s.dispatch(rpcReq{ID: 1, Method: tc.method, Params: json.RawMessage(tc.params)})
+		_ = server.SetReadDeadline(time.Now().Add(10 * time.Second))
+		ft, payload, err := wire.ReadFrame(server)
+		if err != nil {
+			t.Fatalf("%s: reading the forwarded frame: %v", tc.method, err)
+		}
+		if ft != tc.ft {
+			t.Errorf("%s: forwarded frame %v, want %v", tc.method, ft, tc.ft)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range tc.want {
+			if got[k] != v {
+				t.Errorf("%s: %s = %v, want %v (payload %s)", tc.method, k, got[k], v, payload)
+			}
+		}
+		_ = server.Close()
+		_ = client.Close()
 	}
 }
 

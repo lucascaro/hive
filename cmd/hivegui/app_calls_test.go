@@ -172,36 +172,40 @@ func TestRPCsRequireAControlConnection(t *testing.T) {
 				Cols: 80, Rows: 24,
 			})
 		},
-		"DuplicateSession":       func() error { return a.DuplicateSession("claude", "p", "/tmp", "") },
-		"KillSession":            func() error { return a.KillSession("s", false) },
-		"KillSessionAndWorktree": func() error { return a.KillSessionAndWorktree("s") },
-		"RestartSession":         func() error { return a.RestartSession("s") },
-		"UpdateSession":          func() error { return a.UpdateSession("s", "n", "#fff", 0) },
-		"CreateProject":          func() error { return a.CreateProject("n", "#fff", "/tmp") },
-		"KillProject":            func() error { return a.KillProject("p", false, false) },
-		"ListIdeas":              func() error { return a.ListIdeas("p") },
-		"AddIdea":                func() error { return a.AddIdea("s", "p", "idea", "t") },
-		"UpdateIdea":             func() error { return a.UpdateIdea("i", "t", "done", "", "", "") },
-		"RemoveIdea":             func() error { return a.RemoveIdea("i") },
-		"ResolvePrompt":          func() error { return a.ResolvePrompt("s", true) },
-		"UpdateProject":          func() error { return a.UpdateProject("p", "n", "#fff", "/tmp", 0) },
-		"ListWorktrees":          func() error { return a.ListWorktrees("p") },
-		"CreateWorktree":         func() error { return a.CreateWorktree("p", "b") },
-		"RemoveWorktree":         func() error { return a.RemoveWorktree("p", "/tmp/wt", false, false, false) },
-		"RenameWorktree":         func() error { return a.RenameWorktree("p", "/tmp/wt", "b2") },
-		"DeleteBranch":           func() error { return a.DeleteBranch("p", "b", false, false) },
-		"RestoreSession":         func() error { return a.RestoreSession("s") },
-		"ListClosedSessions":     func() error { return a.ListClosedSessions() },
-		"ArchiveSession":         func() error { return a.ArchiveSession("s") },
-		"ListArchivedSessions":   func() error { return a.ListArchivedSessions() },
-		"UnarchiveSession":       func() error { return a.UnarchiveSession("s") },
-		"DeleteArchivedSession":  func() error { return a.DeleteArchivedSession("s", false, false) },
-		"ListPlugins":            func() error { return a.ListPlugins() },
-		"InstallPlugin":          func() error { return a.InstallPlugin("/tmp/p", "n1") },
-		"SetPluginEnabled":       func() error { return a.SetPluginEnabled("p", true) },
-		"RemovePlugin":           func() error { return a.RemovePlugin("p") },
-		"SetPluginConfig":        func() error { return a.SetPluginConfig("p", map[string]any{}) },
-		"SetClientUI":            func() error { return a.SetClientUI([]string{"plan-review"}) },
+		"DuplicateSession":        func() error { return a.DuplicateSession("claude", "p", "/tmp", "") },
+		"KillSession":             func() error { return a.KillSession("s", false) },
+		"KillSessionAndWorktree":  func() error { return a.KillSessionAndWorktree("s") },
+		"RestartSession":          func() error { return a.RestartSession("s") },
+		"UpdateSession":           func() error { return a.UpdateSession("s", "n", "#fff", 0) },
+		"CreateProject":           func() error { return a.CreateProject("n", "#fff", "/tmp", false) },
+		"SetProjectWorktreeHooks": func() error { return a.SetProjectWorktreeHooks("p", true) },
+		"KillProject":             func() error { return a.KillProject("p", false, false) },
+		"ListIdeas":               func() error { return a.ListIdeas("p") },
+		"AddIdea":                 func() error { return a.AddIdea("s", "p", "idea", "t") },
+		"UpdateIdea":              func() error { return a.UpdateIdea("i", "t", "done", "", "", "") },
+		"RemoveIdea":              func() error { return a.RemoveIdea("i") },
+		"ResolvePrompt":           func() error { return a.ResolvePrompt("s", true) },
+		"UpdateProject":           func() error { return a.UpdateProject("p", "n", "#fff", "/tmp", 0) },
+		"ListWorktrees":           func() error { return a.ListWorktrees("p") },
+		"CreateWorktree":          func() error { return a.CreateWorktree("p", "b") },
+		"RemoveWorktree":          func() error { return a.RemoveWorktree("p", "/tmp/wt", false, false, false) },
+		"RenameWorktree":          func() error { return a.RenameWorktree("p", "/tmp/wt", "b2") },
+		"DeleteBranch":            func() error { return a.DeleteBranch("p", "b", false, false) },
+		"RestoreSession":          func() error { return a.RestoreSession("s") },
+		"ListClosedSessions":      func() error { return a.ListClosedSessions() },
+		"ArchiveSession":          func() error { return a.ArchiveSession("s") },
+		"ListArchivedSessions":    func() error { return a.ListArchivedSessions() },
+		"UnarchiveSession":        func() error { return a.UnarchiveSession("s") },
+		"DeleteArchivedSession":   func() error { return a.DeleteArchivedSession("s", false, false) },
+		"ListPlugins":             func() error { return a.ListPlugins() },
+		"InstallPlugin":           func() error { return a.InstallPlugin("/tmp/p", "n1") },
+		"SetPluginEnabled":        func() error { return a.SetPluginEnabled("p", true) },
+		"RemovePlugin":            func() error { return a.RemovePlugin("p") },
+		"SetPluginConfig":         func() error { return a.SetPluginConfig("p", map[string]any{}) },
+		"SetClientUI":             func() error { return a.SetClientUI([]string{"plan-review"}) },
+		"SendPluginMessage":       func() error { return a.SendPluginMessage("p", "t", "") },
+		"PrepareWorktree":         func() error { return a.PrepareWorktree(1, "p", "r", "b", "main", nil) },
+		"CommitWorktree":          func() error { return a.CommitWorktree(1, "p", "r", "b", "m") },
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
@@ -409,6 +413,72 @@ func TestAddIdeaCall(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("AddIdea: %v", err)
+	}
+}
+
+// TestSendPluginMessage: the data string reaches the wire as JSON (not
+// as a quoted string), and one that is not JSON never leaves the app.
+func TestSendPluginMessage(t *testing.T) {
+	for _, tc := range []struct{ data, want string }{
+		{`{"n":1}`, `{"plugin_id":"wf","topic":"ui.cancel","data":{"n":1}}`},
+		{`"nonce"`, `{"plugin_id":"wf","topic":"ui.cancel","data":"nonce"}`},
+		{``, `{"plugin_id":"wf","topic":"ui.cancel"}`},
+	} {
+		a, next := appWithControl(t)
+		done := make(chan error, 1)
+		go func() { done <- a.SendPluginMessage("wf", "ui.cancel", tc.data) }()
+		ft, payload := next(t)
+		if ft != wire.FramePluginMessage || string(payload) != tc.want {
+			t.Errorf("data %q: frame %s payload %s, want PLUGIN_MESSAGE %s", tc.data, ft, payload, tc.want)
+		}
+		if err := <-done; err != nil {
+			t.Errorf("SendPluginMessage: %v", err)
+		}
+	}
+	a, _ := appWithControl(t)
+	if err := a.SendPluginMessage("wf", "t", `{not json`); err == nil {
+		t.Error("invalid JSON data was sent")
+	}
+}
+
+// TestPrepareWorktreeBinding / commit: every field reaches the wire,
+// req_id included, since the answer is matched on it.
+func TestPrepareWorktreeBinding(t *testing.T) {
+	a, next := appWithControl(t)
+	done := make(chan error, 1)
+	go func() {
+		done <- a.PrepareWorktree(7, "p1", "run-1", "hive/wf/run-1/a", "main", []string{"hive/wf/run-1/b"})
+	}()
+	ft, payload := next(t)
+	want := `{"req_id":7,"project_id":"p1","workflow_run_id":"run-1","branch":"hive/wf/run-1/a","base":"main","merge":["hive/wf/run-1/b"]}`
+	if ft != wire.FramePrepareWorktree || string(payload) != want {
+		t.Errorf("frame %s payload %s, want PREPARE_WORKTREE %s", ft, payload, want)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	go func() { done <- a.CommitWorktree(8, "p1", "run-1", "hive/wf/run-1/a", "msg") }()
+	ft, payload = next(t)
+	want = `{"req_id":8,"project_id":"p1","workflow_run_id":"run-1","branch":"hive/wf/run-1/a","message":"msg"}`
+	if ft != wire.FrameCommitWorktree || string(payload) != want {
+		t.Errorf("frame %s payload %s, want COMMIT_WORKTREE %s", ft, payload, want)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The shared event table is what makes the GUI and the bridge emit the
+// same names for the new frames.
+func TestControlEventNames_WorkflowFrames(t *testing.T) {
+	for ft, want := range map[wire.FrameType]string{
+		wire.FramePluginMessage:    "plugin:message",
+		wire.FramePreparedWorktree: "worktree:prepared",
+	} {
+		if got, ok := wire.ControlEventName(ft); !ok || got != want {
+			t.Errorf("ControlEventName(%s) = %q, %v; want %q", ft, got, ok, want)
+		}
 	}
 }
 

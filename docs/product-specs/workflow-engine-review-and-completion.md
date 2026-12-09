@@ -1,0 +1,41 @@
+---
+issue: null
+title: "Workflow engine: review the design against reality, then finish it"
+type: enhancement
+complexity: L
+priority: P1
+stage: PLAN
+---
+
+# Workflow engine: review the design against reality, then finish it
+
+- **Issue:** —
+- **Type:** enhancement
+- **Complexity:** L
+- **Priority:** P1
+- **Roadmap:** [expert-review-roadmap](../exec-plans/active/expert-review-roadmap.md)
+
+## Problem
+The workflow engine (issue #527 umbrella; A #528, B #529, C #530) runs typed TS workflows over ACP sessions as a bundled plugin (`plugins/workflows`, `docs/design-docs/workflow-engine.md`). It is partly built.
+- **Done:** B1 (validator), B2 (store and interpreter), B3b (agent nodes), B3-R7 (daemon acks), B3c (durability, #570).
+- **Remaining:** B3a, B3d, B4, B5, and the whole GUI phase C.
+- The B plan (`docs/exec-plans/active/529-workflow-engine-b-headless-engine-core.md`) is over 2,000 lines, with a long decision log.
+
+The user wants the engine reviewed and finished. The review comes first, because the scope may no longer match what is needed.
+
+## Desired behavior
+1. **Review pass.** One independent reviewer, then the user decides. It produces a short design-vs-code report:
+   - what works end to end today
+   - which remaining phases are on the critical path to a user running one real workflow from the GUI
+   - which planned features are speculative and can be cut or deferred
+   - correctness and security issues in the merged code (trust sandbox, checkpoint log, `runs.db` 0600, `PREPARE_WORKTREE`/`COMMIT_WORKTREE`)
+2. A **minimal finish line**, agreed with the user: a user picks a bundled workflow (e.g. `planImplementVerify`) in the GUI, starts it on a project, answers its human prompts, watches progress, and gets a result or a branch. Cross-agent: it works with every ACP-capable agent, not just Claude.
+3. Implement the remaining phases to that finish line, one PR per phase, following the existing plan where it still holds.
+
+## Success criteria
+1. The review report is committed under `docs/design-docs/` with a decision log entry.
+2. An e2e-real test runs a bundled workflow end to end against the ACP fake (`acp/acptest`).
+3. Each phase PR is green and gated (`/hs-merge-gate`).
+
+## Open questions
+Which of the remaining B3a, B3d, B4 and B5 items survive the review. How phase C's GUI fits the context sidebar redesign; probably a tab there.

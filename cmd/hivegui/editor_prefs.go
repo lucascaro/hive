@@ -27,7 +27,7 @@ import (
 	"strings"
 
 	"github.com/lucascaro/hive/internal/proc"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // EditorSettings is the on-disk shape of <stateDir>/editor.json and
@@ -61,7 +61,7 @@ var (
 )
 
 func editorSettingsPath() string {
-	return filepath.Join(registry.StateDir(), "editor.json")
+	return filepath.Join(statedir.Path(), "editor.json")
 }
 
 // loadEditorSettings reads editor.json. A missing file means "no

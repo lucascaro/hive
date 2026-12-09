@@ -9,6 +9,10 @@ package registry
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -18,12 +22,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lucascaro/hive/internal/acp"
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/agentstate"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 	"github.com/lucascaro/hive/internal/worktree"
 )
@@ -113,6 +119,10 @@ type Entry struct {
 	AgentSessionID string
 	LastError      string           // human-readable error from last failed Start/Revive; cleared on success
 	sess           *session.Session // nil ⇔ not running this lifetime
+	// token is the HIVE_SESSION_TOKEN the current process tree was
+	// spawned with (see hiveEnv). Memory only: never persisted, never
+	// in Info(), never on the wire. "" ⇔ not spawned this lifetime.
+	token string
 
 	// Kind is wire.KindACP for a session driven over the Agent Client
 	// Protocol (spec 496); "" or wire.KindPTY for a terminal session.
@@ -123,6 +133,9 @@ type Entry struct {
 	SpawnedBy string
 	// ACPMode is CreateSpec.ACPMode, persisted ("" = the ceiling).
 	ACPMode string
+	// ResultSchema is CreateSpec.ResultSchema, persisted: the schema an
+	// ACP session's submit_result data must satisfy. nil = none.
+	ResultSchema json.RawMessage
 	// Orchestrator is the user's grant letting this session message its
 	// siblings (spec 389). Persisted; read fresh on every send.
 	Orchestrator bool
@@ -146,6 +159,10 @@ type Entry struct {
 	// acpRes is the typed result of the latest prompt in this
 	// transcript epoch. In-memory, like acpTx. Guarded by r.mu.
 	acpRes acpResult
+	// pins are the responses the agent pinned (spec 566), created on
+	// first use. See pins.go for the locking rules.
+	pins atomic.Pointer[pinSet]
+
 	// switching is set while SetKind moves the entry between ACP and a
 	// terminal: a second switch, and any new ACP turn, is refused with
 	// ErrACPBusy until it ends. In-memory only. Guarded by r.mu.
@@ -203,6 +220,11 @@ type Entry struct {
 	// is persisted, and TestMetaFileUnchangedByState holds that line.
 	state *agentstate.Machine
 
+	// focusedAt is the Unix-millisecond stamp of the last GUI focus
+	// report (Registry.SetFocused, spec 553). In-memory only, like
+	// state: never persisted.
+	focusedAt int64
+
 	// laya is this session's Laya classifier bookkeeping (spec 458). See
 	// classify.go.
 	laya layaEntry
@@ -253,6 +275,9 @@ type Project struct {
 	// WorktreeLabels names the project's worktree groups, keyed by
 	// worktree path. Nil until the first label is set.
 	WorktreeLabels map[string]string
+	// RunWorktreeHooks opts the project in to the repo's own git hooks
+	// on the worktree-creating `git worktree add` (see worktree.WithHooks).
+	RunWorktreeHooks bool
 }
 
 // Info renders the project as a wire.ProjectInfo.
@@ -268,7 +293,8 @@ func (p *Project) Info() wire.ProjectInfo {
 		// result outlives the lock (every broadcast site snapshots then
 		// unlocks), so handing out the live map would let a reader walk
 		// it while SetWorktreeLabel writes to it.
-		WorktreeLabels: maps.Clone(p.WorktreeLabels),
+		WorktreeLabels:   maps.Clone(p.WorktreeLabels),
+		RunWorktreeHooks: p.RunWorktreeHooks,
 	}
 }
 
@@ -365,6 +391,7 @@ func (e *Entry) Info() wire.SessionInfo {
 		Phase:                 e.Phase,
 		Title:                 e.title(),
 		NeedsAttention:        needsAttention(st.State),
+		FocusedAt:             e.focusedAt,
 		State:                 st.State,
 		StateSource:           st.Source,
 		LastPrompt:            st.LastPrompt,
@@ -374,6 +401,7 @@ func (e *Entry) Info() wire.SessionInfo {
 		CurrentTool:           st.CurrentTool,
 
 		SubagentsRunning: st.SubagentsRunning,
+		PinCount:         e.pinCount(),
 
 		Kind:      e.Kind,
 		SpawnedBy: e.SpawnedBy,
@@ -431,6 +459,15 @@ type Registry struct {
 	entries     map[string]*Entry
 	order       []string
 	stateDir    string
+	// quarantined counts corrupt state files load() set aside (persist.go).
+	quarantined atomic.Int32
+
+	// lastFocusID / lastFocusAt are the newest SET_FOCUSED_SESSION
+	// report (hud.go). dictation is the capture HUD's settings, loaded
+	// at Open. All guarded by r.mu.
+	lastFocusID string
+	lastFocusAt int64
+	dictation   wire.Dictation
 
 	// socketPath is the daemon's EVENTS socket — not its control
 	// socket. Set once by the daemon right after Open (SetSocketPath);
@@ -513,6 +550,15 @@ type Registry struct {
 	activityListeners map[ActivityListener]struct{}
 	// acpListeners receive ACP_TRANSCRIPT messages (spec 496).
 	acpListeners map[AcpListener]struct{}
+	// pinsListeners receive PINS_CHANGED deltas (spec 566).
+	pinsListeners map[PinsListener]struct{}
+	// closing holds the ids kill has taken out of entries but not yet
+	// finished tearing down (PTY, worktree, session directory). A
+	// restore of one of them is refused with ErrClosing until it is
+	// done: landing mid-teardown, it would have its new session
+	// directory — session.json and pins — deleted by the close. Guarded
+	// by r.mu.
+	closing map[string]bool
 
 	// createMu serializes the synchronous prefix of Create (id/color
 	// resolution, name planning, order splicing). The daemon now runs
@@ -951,9 +997,16 @@ func (r *Registry) killDropParkedAgain(id string) {
 // create in PhaseSpawning with no session either, and a claim that
 // accepted that phase would let the boot revive fork a second PTY for
 // a session someone is already creating.
-func (r *Registry) MarkPendingRevive() {
+//
+// It returns the ids it marked: the entries restored from disk, which
+// are the only ones the boot revive may touch. A session a client
+// creates while that revive is still running is not restored — it has
+// a PTY of its own, or a reason it has none — and must never be forked
+// over (see Daemon.reviveAll).
+func (r *Registry) MarkPendingRevive() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var marked []string
 	for _, e := range r.entries {
 		// An entry parked on a worktree decision was registered but
 		// never spawned, and the {spec, plan} needed to resume it died
@@ -979,8 +1032,10 @@ func (r *Registry) MarkPendingRevive() {
 		}
 		if e.sess == nil && e.Phase == wire.PhaseReady {
 			e.Phase = wire.PhaseReviving
+			marked = append(marked, e.ID)
 		}
 	}
+	return marked
 }
 
 // setPhaseIf moves the entry from one phase to another only if it is
@@ -1079,21 +1134,66 @@ func (r *Registry) SetHivedPath(p string) {
 	r.hivedPath = p
 }
 
-// hiveEnv returns the HIVE_SESSION_ID / HIVE_SOCKET pair every spawned
-// session's environment carries, so an agent's hook or extension tier
-// (and, per spec 337, anything else that wants to dial the daemon back)
-// knows its own id and where to reach it. HIVE_SOCKET is the daemon's
-// events socket; see socketPath. Takes r.mu.
+// hiveEnv returns the HIVE_SESSION_ID / HIVE_SOCKET / HIVE_SESSION_TOKEN
+// variables every spawned session's environment carries, so an agent's
+// hook or extension tier (and, per spec 337, anything else that wants to
+// dial the daemon back) knows its own id, where to reach it, and how to
+// prove the id is its own. HIVE_SOCKET is the daemon's events socket;
+// see socketPath.
+//
+// Every call is a spawn, so every call issues the entry a fresh token:
+// a restarted or revived session's old process tree cannot keep
+// speaking as it. The token lives only on the in-memory entry — sessions
+// die with the daemon, so there is nothing to persist. Takes r.mu.
 func (r *Registry) hiveEnv(id string) []string {
+	tok := newSessionToken()
 	r.mu.Lock()
 	sock := r.socketPath
+	if e, ok := r.entries[id]; ok {
+		e.token = tok
+	}
 	r.mu.Unlock()
-	return []string{"HIVE_SESSION_ID=" + id, "HIVE_SOCKET=" + sock}
+	return []string{"HIVE_SESSION_ID=" + id, "HIVE_SOCKET=" + sock, "HIVE_SESSION_TOKEN=" + tok}
+}
+
+// newSessionToken returns 32 random bytes, hex-encoded.
+func newSessionToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // documented never to fail since Go 1.24
+	return hex.EncodeToString(b)
+}
+
+// VerifySessionToken reports whether token is the one session id's
+// current process tree was spawned with. An unknown id, an entry not
+// spawned this daemon lifetime, and an empty or wrong token are all
+// just false, so a caller cannot tell them apart.
+func (r *Registry) VerifySessionToken(id, token string) bool {
+	r.mu.Lock()
+	want := ""
+	if e, ok := r.entries[id]; ok {
+		want = e.token
+	}
+	r.mu.Unlock()
+	// ConstantTimeCompare("", "") is 1: an entry with no token must
+	// never accept an empty one.
+	return want != "" && token != "" && subtle.ConstantTimeCompare([]byte(want), []byte(token)) == 1
 }
 
 // HiveEnvForTest exposes hiveEnv to other packages' tests, so the
 // daemon can assert on the environment it actually hands a session.
+// It issues a new token, like any spawn.
 func (r *Registry) HiveEnvForTest(id string) []string { return r.hiveEnv(id) }
+
+// SessionTokenForTest returns session id's current token without
+// rotating it, so other packages' tests can open session connections.
+func (r *Registry) SessionTokenForTest(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e, ok := r.entries[id]; ok {
+		return e.token
+	}
+	return ""
+}
 
 // spawnInfo builds the agent.SpawnInfo a Def.SpawnArgs call needs.
 // Takes r.mu.
@@ -1164,7 +1264,7 @@ func (r *Registry) applyAgentSpawn(opts *session.Options, id, agentID string) {
 // metadata on disk is loaded; live sessions are not auto-started.
 func Open(stateDir string) (*Registry, error) {
 	if stateDir == "" {
-		stateDir = StateDir()
+		stateDir = statedir.Path()
 	}
 	r := &Registry{
 		inboxSend:         agent.SendToClaude,
@@ -1179,12 +1279,15 @@ func Open(stateDir string) (*Registry, error) {
 		ideaListeners:     make(map[IdeaListener]struct{}),
 		activityListeners: make(map[ActivityListener]struct{}),
 		acpListeners:      make(map[AcpListener]struct{}),
+		pinsListeners:     make(map[PinsListener]struct{}),
+		closing:           make(map[string]bool),
 		tickStop:          make(chan struct{}),
 		tickDone:          make(chan struct{}),
 	}
 	if err := r.load(); err != nil {
 		return nil, fmt.Errorf("registry: load: %w", err)
 	}
+	r.dictation = r.loadDictation()
 	go r.tickStates()
 	r.startClassifier()
 	return r, nil
@@ -1269,14 +1372,16 @@ func (r *Registry) load() error {
 		return err
 	}
 
+	sweepStaleTemps(dir, pdir)
+
 	// Load projects first, so session->project lookups during
 	// migration succeed.
 	var pidx ProjectIndexFile
-	_ = readJSON(filepath.Join(pdir, "index.json"), &pidx)
+	r.readState(filepath.Join(pdir, "index.json"), &pidx)
 	pseen := make(map[string]bool)
 	for _, id := range pidx.Order {
 		var meta ProjectMetaFile
-		if err := readJSON(filepath.Join(pdir, id, "project.json"), &meta); err != nil {
+		if !r.readState(filepath.Join(pdir, id, "project.json"), &meta) {
 			continue
 		}
 		// Index position wins over meta.Order — see the session
@@ -1284,7 +1389,7 @@ func (r *Registry) load() error {
 		r.projects[meta.ID] = &Project{
 			ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
 			Order: len(r.projectOrder), Created: meta.Created,
-			WorktreeLabels: meta.WorktreeLabels,
+			WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
 		}
 		r.projectOrder = append(r.projectOrder, meta.ID)
 		pseen[meta.ID] = true
@@ -1295,14 +1400,14 @@ func (r *Registry) load() error {
 				continue
 			}
 			var meta ProjectMetaFile
-			if err := readJSON(filepath.Join(pdir, d.Name(), "project.json"), &meta); err != nil {
+			if !r.readState(filepath.Join(pdir, d.Name(), "project.json"), &meta) {
 				continue
 			}
 			meta.Order = len(r.projectOrder)
 			r.projects[meta.ID] = &Project{
 				ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
 				Order: meta.Order, Created: meta.Created,
-				WorktreeLabels: meta.WorktreeLabels,
+				WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
 			}
 			r.projectOrder = append(r.projectOrder, meta.ID)
 		}
@@ -1316,7 +1421,7 @@ func (r *Registry) load() error {
 	}
 
 	var idx IndexFile
-	_ = readJSON(filepath.Join(dir, "index.json"), &idx) // OK if missing
+	r.readState(filepath.Join(dir, "index.json"), &idx) // OK if missing
 
 	// Build entries from per-session metadata files. The index gives
 	// order; any sessions present on disk but missing from the index
@@ -1324,26 +1429,16 @@ func (r *Registry) load() error {
 	seen := make(map[string]bool)
 	for _, id := range idx.Order {
 		var meta MetaFile
-		if err := readJSON(filepath.Join(dir, id, "session.json"), &meta); err != nil {
+		if !r.readState(filepath.Join(dir, id, "session.json"), &meta) {
 			continue
 		}
 		// Order comes from the index position, never from meta.Order:
 		// the per-session copy is advisory and goes stale whenever a
 		// sibling is killed or moved. Deriving it here also heals any
 		// state dir already skewed by an older build.
-		r.entries[meta.ID] = &Entry{
-			ID: meta.ID, Name: meta.Name, Color: meta.Color,
-			Order: len(r.order), Created: meta.Created, Agent: meta.Agent,
-			ProjectID:      meta.ProjectID,
-			WorktreePath:   meta.WorktreePath,
-			WorktreeBranch: meta.WorktreeBranch,
-			AgentSessionID: meta.AgentSessionID,
-			awaitingChoice: meta.AwaitingWorktreeChoice,
-			Kind:           meta.Kind,
-			SpawnedBy:      meta.SpawnedBy,
-			ACPMode:        meta.ACPMode,
-			Orchestrator:   meta.Orchestrator,
-		}
+		e := entryFromMeta(meta)
+		e.Order = len(r.order)
+		r.entries[meta.ID] = e
 		r.order = append(r.order, meta.ID)
 		seen[meta.ID] = true
 	}
@@ -1354,25 +1449,22 @@ func (r *Registry) load() error {
 				continue
 			}
 			var meta MetaFile
-			if err := readJSON(filepath.Join(dir, d.Name(), "session.json"), &meta); err != nil {
+			if !r.readState(filepath.Join(dir, d.Name(), "session.json"), &meta) {
 				continue
 			}
-			meta.Order = len(r.order)
-			r.entries[meta.ID] = &Entry{
-				ID: meta.ID, Name: meta.Name, Color: meta.Color,
-				Order: meta.Order, Created: meta.Created, Agent: meta.Agent,
-				ProjectID:      meta.ProjectID,
-				WorktreePath:   meta.WorktreePath,
-				WorktreeBranch: meta.WorktreeBranch,
-				AgentSessionID: meta.AgentSessionID,
-				Kind:           meta.Kind,
-				SpawnedBy:      meta.SpawnedBy,
-				ACPMode:        meta.ACPMode,
-				Orchestrator:   meta.Orchestrator,
-			}
+			ent := entryFromMeta(meta)
+			ent.Order = len(r.order)
+			r.entries[meta.ID] = ent
 			r.order = append(r.order, meta.ID)
 		}
 	}
+	// Pins (spec 566): headers only, before any revive. Then drop pins
+	// left beside a record that no longer exists.
+	for _, e := range r.entries {
+		r.loadPins(e)
+	}
+	sweepOrphanPinRecords(ClosedDir(r.stateDir))
+	sweepOrphanPinRecords(ArchivedDir(r.stateDir))
 	return nil
 }
 
@@ -1756,6 +1848,15 @@ func (r *Registry) KillAndRemoveWorktree(id string, force bool) error {
 	return r.kill(id, force, true, false)
 }
 
+// testHookKillTeardown, when set by a test, runs during kill's
+// teardown, after the entry is gone and before its directory is
+// removed. Nil outside tests.
+var testHookKillTeardown func(id string)
+
+// SetKillTeardownHookForTest sets testHookKillTeardown for another
+// package's tests (the daemon's error-mapping test). Pass nil to clear.
+func SetKillTeardownHookForTest(fn func(id string)) { testHookKillTeardown = fn }
+
 // kill closes a session. archive=true is the Archive path: the durable
 // archive record replaces the tombstone, the worktree is never disposed,
 // tombstone retention is not run, and a failed record write aborts
@@ -1806,7 +1907,7 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	}
 	// Count siblings sharing this worktree. The worktree is only
 	// cleaned up when the LAST session in it is killed — duplicating
-	// (⌘P) creates extra entries that share the same worktree dir.
+	// (⌘K) creates extra entries that share the same worktree dir.
 	worktreeShared := false
 	if wtPath != "" {
 		for sid, other := range r.entries {
@@ -1830,10 +1931,19 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	if wtPath != "" && !worktreeShared && !force {
 		r.setPhase(id, wire.PhaseChecking)
 		r.gitMu.Lock()
-		dirty, _ := worktree.HasUncommitted(wtPath)
+		dirty, derr := worktree.HasUncommitted(wtPath)
 		r.gitMu.Unlock()
-		if dirty {
+		// Fail closed: a git status that errored (wedged repo, timeout,
+		// corrupt worktree) has not shown the worktree is clean, so it
+		// gets the same refusal as a dirty one. force overrides.
+		if derr != nil {
+			log.Printf("registry: kill %s: cannot check worktree %s for uncommitted changes (%v); treating it as dirty", id, wtPath, derr)
+		}
+		if dirty || derr != nil {
 			r.setPhase(id, wire.PhaseReady)
+			if derr != nil {
+				return fmt.Errorf("%w: cannot check worktree: %v", ErrWorktreeDirty, derr)
+			}
 			return ErrWorktreeDirty
 		}
 	}
@@ -1885,6 +1995,7 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	}
 	e.dropSendStateLocked()
 	delete(r.entries, id)
+	r.closing[id] = true
 	for i, sid := range r.order {
 		if sid == id {
 			r.order = append(r.order[:i], r.order[i+1:]...)
@@ -1910,7 +2021,6 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	// don't keep the stale values and misplace the next move.
 	r.reindexLocked()
 	r.persistIndexLoggedLocked("kill")
-	dir := filepath.Join(SessionsDir(r.stateDir), id)
 	// Snapshot the PTY under the lock. Reading e.sess after the unlock
 	// races the create tail, which binds it under r.mu.
 	sess := e.sess
@@ -1919,6 +2029,15 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	// resolves its pending permission, which writes e's state under r.mu.
 	removed := e.Info()
 	r.mu.Unlock()
+
+	// Past the point of no return: the entry is out of r.entries. Stop
+	// every pin change and carry the pins beside the record, before the
+	// session directory they live in is removed below.
+	pinsTo := ClosedDir(r.stateDir)
+	if archive {
+		pinsTo = ArchivedDir(r.stateDir)
+	}
+	r.closePins(e, pinsTo)
 
 	// The entry is already gone from r.entries, so watchACPExit no-ops.
 	if ac != nil {
@@ -1934,7 +2053,15 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	if wtPath != "" && !worktreeShared && !archive {
 		r.disposeWorktree(id, projectID, projectCwd, wtPath, wtBranch, removeWorktree)
 	}
-	_ = os.RemoveAll(dir)
+	if testHookKillTeardown != nil {
+		testHookKillTeardown(id)
+	}
+	r.removeSessionDir(id)
+	// Only now may the session be reopened: its directory is gone, so a
+	// restore writes a fresh one nothing will delete.
+	r.mu.Lock()
+	delete(r.closing, id)
+	r.mu.Unlock()
 	r.broadcast(wire.SessionEventRemoved, removed)
 	// Re-read the survivors HERE rather than snapshotting them back
 	// under the lock above: the worktree teardown between the two can
@@ -1954,6 +2081,17 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	return nil
 }
 
+// rootOfProject is worktree.Root for a project's cwd, where an empty cwd
+// is a failure: the project is gone (KillProject removes it before it
+// kills the sessions), and git -C "" would resolve whatever repo the
+// daemon itself happens to run in.
+func rootOfProject(cwd string) (string, error) {
+	if cwd == "" {
+		return "", errors.New("project no longer exists")
+	}
+	return worktree.Root(cwd)
+}
+
 // disposeWorktree decides what happens to a killed session's worktree
 // and carries it out. Extracted from kill, which was 164 lines: this
 // is the half that can delete a directory on someone's disk, so it is
@@ -1967,12 +2105,15 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 func (r *Registry) disposeWorktree(id, projectID, projectCwd, wtPath, wtBranch string, removeWorktree bool) {
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()
-	root, err := worktree.Root(projectCwd)
+	root, err := rootOfProject(projectCwd)
 	switch {
 	case err != nil:
-		log.Printf("registry: kill %s: project cwd %q is not (or no longer) a git repo; falling back to RemoveAll on %s", id, projectCwd, wtPath)
-		_ = os.RemoveAll(wtPath)
-		r.pruneWorktreeLabel(projectID, wtPath)
+		// Without the repo root hive can neither prove it manages
+		// wtPath nor inspect it, and the failure may be transient (git
+		// timeout, permissions). Keep the directory — and its label —
+		// even for an explicit removeWorktree: the worktree browser's
+		// removal can retry once the project resolves again.
+		log.Printf("registry: kill %s: cannot resolve the git root of project cwd %q (%v); leaving worktree %s on disk", id, projectCwd, err, wtPath)
 	case !worktree.IsManaged(root, wtPath):
 		// Second guard, independent of whatever set WorktreePath:
 		// only ever delete a worktree hive owns. An entry pointing
@@ -2099,6 +2240,10 @@ func (r *Registry) Close() error {
 	for ch := range r.acpListeners {
 		close(ch)
 	}
+	for ch := range r.pinsListeners {
+		close(ch)
+	}
+	r.pinsListeners = nil
 	r.acpListeners = nil
 	r.listeners = nil
 	r.projectListeners = nil
@@ -2169,7 +2314,16 @@ func (r *Registry) reindexLocked() {
 
 func (r *Registry) persistEntryLocked(e *Entry) error {
 	path := filepath.Join(SessionsDir(r.stateDir), e.ID, "session.json")
-	return writeJSON(path, MetaFile{
+	return writeJSONDurable(path, metaFromEntry(e))
+}
+
+// metaFromEntry and entryFromMeta are the two halves of the session.json
+// round trip. load() builds every Entry through entryFromMeta, so a
+// field cannot be restored on one load path and dropped on the other.
+// TestEntryMetaRoundTripCoversEveryField fails when MetaFile gains a
+// field that does not survive the trip.
+func metaFromEntry(e *Entry) MetaFile {
+	return MetaFile{
 		ID: e.ID, Name: e.Name, Color: e.Color,
 		Order: e.Order, Created: e.Created, Agent: e.Agent,
 		ProjectID:      e.ProjectID,
@@ -2183,27 +2337,49 @@ func (r *Registry) persistEntryLocked(e *Entry) error {
 		Kind:                   e.Kind,
 		SpawnedBy:              e.SpawnedBy,
 		ACPMode:                e.ACPMode,
+		ResultSchema:           e.ResultSchema,
 		Orchestrator:           e.Orchestrator,
-	})
+	}
+}
+
+// entryFromMeta rebuilds an Entry from its session.json. Order is left
+// zero: callers set it from the index position, never from meta.Order
+// (the per-session copy is advisory and goes stale whenever a sibling
+// is killed or moved).
+func entryFromMeta(meta MetaFile) *Entry {
+	return &Entry{
+		ID: meta.ID, Name: meta.Name, Color: meta.Color,
+		Created: meta.Created, Agent: meta.Agent,
+		ProjectID:      meta.ProjectID,
+		WorktreePath:   meta.WorktreePath,
+		WorktreeBranch: meta.WorktreeBranch,
+		AgentSessionID: meta.AgentSessionID,
+		awaitingChoice: meta.AwaitingWorktreeChoice,
+		Kind:           meta.Kind,
+		SpawnedBy:      meta.SpawnedBy,
+		ACPMode:        meta.ACPMode,
+		ResultSchema:   meta.ResultSchema,
+		Orchestrator:   meta.Orchestrator,
+	}
 }
 
 func (r *Registry) persistProjectLocked(p *Project) error {
 	path := filepath.Join(ProjectsDir(r.stateDir), p.ID, "project.json")
-	return writeJSON(path, ProjectMetaFile{
+	return writeJSONDurable(path, ProjectMetaFile{
 		ID: p.ID, Name: p.Name, Color: p.Color, Cwd: p.Cwd,
 		Order: p.Order, Created: p.Created,
-		WorktreeLabels: p.WorktreeLabels,
+		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
 	})
 }
 
 func (r *Registry) persistProjectIndexLocked() error {
 	idx := ProjectIndexFile{Order: append([]string(nil), r.projectOrder...)}
-	return writeJSON(filepath.Join(ProjectsDir(r.stateDir), "index.json"), idx)
+	return writeJSONDurable(filepath.Join(ProjectsDir(r.stateDir), "index.json"), idx)
 }
 
 func (r *Registry) persistIndexLocked() error {
 	idx := IndexFile{Order: append([]string(nil), r.order...)}
-	return writeJSON(filepath.Join(SessionsDir(r.stateDir), "index.json"), idx)
+	return writeJSONDurable(filepath.Join(SessionsDir(r.stateDir), "index.json"), idx)
 }
 
 // persistEntryLoggedLocked persists e, logging (rather than returning)

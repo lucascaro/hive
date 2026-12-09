@@ -5,12 +5,12 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -37,7 +37,7 @@ type createPlan struct {
 	cwd       string
 
 	// adoptedPath/adoptedBranch are set when cwd already lives in a
-	// worktree owned by a sibling session in the same project (e.g. ⌘P
+	// worktree owned by a sibling session in the same project (e.g. ⌘K
 	// duplicate): the new entry joins that worktree instead of creating
 	// one.
 	adoptedPath   string
@@ -98,14 +98,39 @@ type createPlan struct {
 // daemon-scoped, not per-connection (see
 // startAgentSessionIDCaptureLocked).
 func (r *Registry) Create(ctx context.Context, spec wire.CreateSpec) (*Entry, error) {
-	if err := validateKind(spec); err != nil {
-		return nil, err
-	}
-	e, p, err := r.beginCreate(spec)
+	e, p, err := r.BeginCreate(spec)
 	if err != nil {
 		return nil, err
 	}
-	return e, r.finishCreate(ctx, e, spec, p)
+	return e, r.FinishCreate(ctx, e, spec, p)
+}
+
+// CreatePlan is the opaque state BeginCreate hands to FinishCreate.
+type CreatePlan = createPlan
+
+// BeginCreate is Create's synchronous half: it validates the spec,
+// registers and persists the entry and broadcasts SESSION_EVENT(added).
+// A refused spec leaves no entry and broadcasts nothing. The daemon
+// calls it apart from FinishCreate so it can ACK a CREATE_SESSION as
+// soon as the session exists, before the slow worktree and adapter start.
+func (r *Registry) BeginCreate(spec wire.CreateSpec) (*Entry, CreatePlan, error) {
+	// An explicit "result_schema": null is no schema, not a schema "null".
+	if bytes.Equal(bytes.TrimSpace(spec.ResultSchema), []byte("null")) {
+		spec.ResultSchema = nil
+	}
+	if err := validateKind(spec); err != nil {
+		return nil, CreatePlan{}, err
+	}
+	if err := validateResultSchema(spec); err != nil {
+		return nil, CreatePlan{}, err
+	}
+	return r.beginCreate(spec)
+}
+
+// FinishCreate is Create's slow half: worktree setup, the adapter or PTY
+// start and the opening prompt. Pass it what BeginCreate returned.
+func (r *Registry) FinishCreate(ctx context.Context, e *Entry, spec wire.CreateSpec, p CreatePlan) error {
+	return r.finishCreate(ctx, e, spec, p)
 }
 
 // beginCreate is Create's synchronous prefix: it resolves the plan,
@@ -465,7 +490,7 @@ func (r *Registry) resolveCreateTarget(spec wire.CreateSpec) createPlan {
 		p.cwd = spec.WorktreePath
 	}
 	// Detect when cwd already lives in a worktree owned by another
-	// session in the same project (e.g. ⌘P duplicate). The new entry
+	// session in the same project (e.g. ⌘K duplicate). The new entry
 	// adopts that worktree's path+branch so the sidebar shows the
 	// worktree badge and Kill can keep the worktree alive until the
 	// last session in it goes away.
@@ -625,9 +650,10 @@ func (r *Registry) insertEntry(spec wire.CreateSpec, p createPlan) (*Entry, erro
 		ID: p.id, Name: p.name, Color: p.color,
 		Created: time.Now().UTC(),
 		Agent:   spec.Agent, ProjectID: projectID,
-		Kind:      acpKind(spec.Kind),
-		SpawnedBy: spec.SpawnedBy,
-		ACPMode:   spec.ACPMode,
+		Kind:         acpKind(spec.Kind),
+		SpawnedBy:    spec.SpawnedBy,
+		ACPMode:      spec.ACPMode,
+		ResultSchema: spec.ResultSchema,
 		// Set by the user's launcher; the daemon clears it on a plugin's
 		// create (daemon.go), so a spawned session never self-grants.
 		Orchestrator: spec.Orchestrator,
@@ -649,6 +675,9 @@ func (r *Registry) insertEntry(spec wire.CreateSpec, p createPlan) (*Entry, erro
 		delete(r.entries, p.id)
 		r.order = slices.Delete(r.order, pos, pos+1)
 		r.reindexLocked()
+		// A failed create must not come back at boot: load() adopts any
+		// session dir holding a session.json.
+		r.removeSessionDir(p.id)
 	}
 	if err := r.persistEntryLocked(e); err != nil {
 		rollback()
@@ -1022,7 +1051,7 @@ func (r *Registry) addWorktree(ctx context.Context, e *Entry, spec wire.CreateSp
 	_, statErr := os.Stat(p.wtPath)
 	existedBefore := statErr == nil
 	branchExistedBefore := worktree.BranchExists(root, p.wtBranch)
-	cerr := worktree.CreateWorktreeAt(ctx, root, p.wtBranch, p.wtPath, base)
+	cerr := worktree.CreateWorktreeAt(r.hooksCtx(ctx, p.projectID), root, p.wtBranch, p.wtPath, base)
 	// Claim only what is actually there afterwards. A pre-add stat
 	// alone would claim a delete-right over a still-empty path for the
 	// whole of an indefinite park (an add that fails on "invalid
@@ -1300,7 +1329,7 @@ func (r *Registry) removeEntry(id string) {
 	}
 	r.reindexLocked()
 	r.persistIndexLoggedLocked("remove parked entry")
-	_ = os.RemoveAll(filepath.Join(SessionsDir(r.stateDir), id))
+	r.removeSessionDir(id)
 	r.broadcastLocked(wire.SessionEventRemoved, e.Info())
 }
 

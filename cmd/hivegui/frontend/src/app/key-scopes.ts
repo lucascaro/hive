@@ -142,7 +142,15 @@ const choiceDialog: KeyScope = {
   active: () => choiceDialogOpen(),
   owns: 'exclusive',
   trap: 'choice-dialog',
-  bindings: () => [{ keys: ESCAPE, command: 'choice-dialog.dismiss' }],
+  // Enter answers the focused choice (the spec's default until Tab
+  // moves it). Bound rather than left to the button's own activation so
+  // the `[enter]` hint holds even when focus has left the buttons.
+  bindings: () => [
+    { keys: ESCAPE, command: 'choice-dialog.dismiss' },
+    // repeat: false — a held Enter that opened the dialog must not
+    // answer it before the user has read the question.
+    { keys: 'Any+Enter', command: 'choice-dialog.confirm', repeat: false },
+  ],
 };
 
 // The launcher's own listener handles every key.
@@ -162,8 +170,14 @@ const projectEditor = modal(
 // is here because that listener only hears keys typed INSIDE the palette:
 // anything that moves focus out (the focus pipeline's retry) would leave
 // it with no way to close and every key swallowed.
-const commandPalette = modal('command-palette', 'command-palette', [
+//
+// Both openers mirror (spec 544): this one box lists commands or sessions,
+// and the chord for the list on screen closes it while the other chord
+// swaps lists in place. The opener commands carry that logic.
+const commandPalette = modal('command-palette', 'command-palette', () => [
   { keys: ESCAPE, command: 'command-palette.close' },
+  mirror('command-palette', 'command-palette'),
+  mirror('session-finder', 'session-finder'),
 ]);
 
 // Settings › Shortcuts' elements that answer their own keys, marked

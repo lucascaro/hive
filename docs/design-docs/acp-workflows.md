@@ -228,9 +228,20 @@ or the engine plugin, which `hived` identifies by its plugin socket.
      `workflow:<run-id>`, or `plugin:<id>` for a create sent on a plugin's
      own socket (spec 496, phase 1); empty means the user. It is shown on
      every row the principal creates.
+   - **Workflow runs (spec 528).** The engine is a plugin, so its work is
+     labelled `plugin:<id>/workflow:<run-id>`: the daemon composes it from
+     its own principal for the connection plus the run id the plugin sends
+     (`workflow_run_id`, `[a-z0-9][a-z0-9-]{0,62}`) on `CREATE_SESSION`, a
+     create `HELLO` and `PROMPT_ACP`, so a prompt's transcript origin names
+     the run too. `wire.ParsePrincipal` is the one parser; the transcript
+     shows "From workflow `<run>` (plugin `<id>`)". The user's connection
+     cannot send a run id (`mode_not_allowed`), and the id's charset has no
+     `/` or `:`, so a plugin cannot pose as the user or another plugin. It is
+     an integrity label, not a defence: a plugin already runs with the
+     user's access.
    - **Prompts.** Every engine prompt records its origin (run and node) in the
      registry's activity for that session.
-   - The caller never supplies either value.
+   - The caller never supplies the principal itself, only the run id.
 3. **Nothing is inherited, and nothing escalates.**
    - A spawned node never holds the orchestrator grant.
    - Its ACP mode is set explicitly and capped at the user's per-agent setting.
@@ -239,7 +250,8 @@ or the engine plugin, which `hived` identifies by its plugin socket.
      closes F4.
    - Pi runs only where the user's setting allows unattended tool use (F5).
 4. **Permission requests go to the user.** The engine never answers
-   `request_permission` except for its own `submit_result`, matched by exact
+   `request_permission`, and `hived` refuses `ANSWER_PERMISSION` on a plugin
+   socket; `hived` itself auto-allows only the node's own `submit_result`, matched by exact
    identity and bound to the node's own server name (F7). Everything else surfaces as `waiting_permission`, just like a
    hook-tier session.
 5. **Caps.** The engine is limited to a fixed number of live nodes per run, in

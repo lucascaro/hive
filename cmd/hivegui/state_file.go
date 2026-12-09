@@ -12,15 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // writeStateJSON writes v as indented JSON to <stateDir>/<name>, atomically
 // (temp file + rename), so a crash mid-write never leaves a half file that
 // the next load would refuse.
 func writeStateJSON(name string, v any) error {
-	dir := registry.StateDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := statedir.Path()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}
 	return writeJSONFile(filepath.Join(dir, name), v, 0o600)

@@ -67,10 +67,14 @@ import { raiseWorktreeChoice } from './events.js';
 import { openFindInSession } from './find-session.js';
 import { cancelInlineRename } from './inline-rename.js';
 import { closeBuildLog } from './modals/build-log.js';
-import { dismissChoiceDialog } from './modals/choice-dialog.js';
+import {
+  confirmChoiceDialog,
+  dismissChoiceDialog,
+} from './modals/choice-dialog.js';
 import {
   closeCommandPalette,
   openCommandPalette,
+  openSessionFinder,
 } from './modals/command-palette.js';
 import { closeHelp, handOffToShortcuts, openHelp } from './modals/help.js';
 import { closeHelpOverlay, toggleHelpOverlay } from './modals/help-overlay.js';
@@ -176,6 +180,16 @@ const PALETTE: readonly Command[] = [
     title: 'Message Session…',
     run: () => messageActiveSession(),
   },
+  // The dictation HUD's system-wide chord (spec 553). No title: it is
+  // not something to run from inside Hive, so the palette leaves it out.
+  // The OS hands the chord to the dictation box (the menu bar on macOS,
+  // one Hive window on Windows) before the webview sees it; if the key
+  // does arrive here (no box to take it), decline, so it
+  // reaches the terminal like any unbound key.
+  {
+    id: 'dictate-hud',
+    run: () => false,
+  },
   {
     id: 'notify-when-idle',
     title: 'Notify When Session Is Idle',
@@ -201,6 +215,11 @@ const PALETTE: readonly Command[] = [
     id: 'archive-session',
     title: 'Archive Session',
     run: () => archiveActiveSession(),
+  },
+  {
+    id: 'session-finder',
+    title: 'Go to Session…',
+    run: () => openSessionFinder(),
   },
   {
     id: 'archived-sessions',
@@ -347,6 +366,7 @@ const UNLISTED: readonly Command[] = [
 
   { id: 'inline-rename.cancel', run: () => cancelInlineRename() },
   { id: 'choice-dialog.dismiss', run: () => dismissChoiceDialog() },
+  { id: 'choice-dialog.confirm', run: () => confirmChoiceDialog() },
   { id: 'command-palette.close', run: () => closeCommandPalette() },
   { id: 'settings.close', run: () => dismissSettings() },
   { id: 'worktrees.close', run: () => closeWorktrees() },

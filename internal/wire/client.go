@@ -142,11 +142,28 @@ var controlEvents = map[FrameType]string{
 	FrameSent: "session:sent",
 	// The answer to WAIT_SESSION (spec 390).
 	FrameWaited: "session:waited",
+	// Replies to a request that carried a req_id (spec 528). The GUI
+	// sends none today; the ws-bridge forwards them to the e2e-real
+	// browser tests that do.
+	FrameAck:       "control:ack",
+	FrameAcpAgents: "acp:agents",
+	// Spec 528: a plugin's message to the GUI, and the answer to
+	// PREPARE_WORKTREE.
+	FramePluginMessage:    "plugin:message",
+	FramePreparedWorktree: "worktree:prepared",
 
 	FrameIdeas:     "idea:list",
 	FrameIdeaEvent: "idea:event",
 
+	// Spec 553: the capture-HUD chord, after WELCOME and on change. The
+	// GUI reconciles it against its keymap.
+	FrameDictation: "dictation:settings",
+
 	FrameActivity: "activity:event",
+	// Spec 566: pin header pages, one pin's body, and the delta.
+	FramePins:        "pins:page",
+	FramePinBody:     "pins:body",
+	FramePinsChanged: "pins:changed",
 	// Not transcript:* — find-in-session (spec 431) owns those names.
 	FrameAcpTranscript: "acp:transcript",
 

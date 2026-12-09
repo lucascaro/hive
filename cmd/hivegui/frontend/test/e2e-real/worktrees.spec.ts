@@ -99,6 +99,11 @@ test.describe('worktree browser against real hived', () => {
       await expect(panel(page)).toBeVisible();
       await expect(rowFor(page, branch)).toBeVisible();
       await expect(rowFor(page, branch)).toContainText('clean');
+      // The real daemon sends HEAD's commit date over the wire; a clean
+      // worktree has no edit age.
+      await expect(rowFor(page, branch).locator('.worktree-age')).toHaveText(
+        /^committed .+ ago$|^committed just now$/,
+      );
     } finally {
       cleanupWorktree(branch);
     }
@@ -119,6 +124,7 @@ test.describe('worktree browser against real hived', () => {
       await expect(row).toBeVisible();
       await expect(row).toContainText('uncommitted changes');
       await expect(row).toHaveAttribute('data-kind', 'holding');
+      await expect(row.locator('.worktree-age')).toContainText('edited');
       // Still on disk, with the work intact.
       expect(fs.existsSync(path.join(wt, 'unsaved.txt'))).toBe(true);
     } finally {

@@ -118,7 +118,9 @@ describe('paletteShortcuts', () => {
     expect(m['new-project']).toBe('⌘N');
     expect(m['new-session']).toBe('⌘T');
     expect(m['new-session-worktree']).toBe('⇧⌘T');
-    expect(m['duplicate-session']).toBe('⌘P');
+    expect(m['duplicate-session']).toBe('⌘K');
+    expect(m['session-finder']).toBe('⌘P');
+    expect(m['command-palette']).toBe('⇧⌘P');
     expect(m['delete-project']).toBe('⇧⌘⌫');
     expect(m['close-session']).toBe('⌘W');
     expect(m['new-window']).toBe('⇧⌘N');
@@ -170,5 +172,39 @@ describe('agent activity chords (spec 416)', () => {
       expect(keys).toContain(p['toggle-activity']);
       expect(keys).toContain(p['activity-grid']);
     }
+  });
+});
+
+// Spec 575: Windows has the dictation box too, hosted by each Hive window,
+// with its keys written out; Linux has none.
+describe('dictation box rows off macOS', () => {
+  const titles = (dictation: boolean) =>
+    shortcutGroups({ isMac: false, dictation }).map((g) => g.title);
+
+  it('lists the Windows box and its chord', () => {
+    const groups = shortcutGroups({
+      isMac: false,
+      dictation: true,
+      keymap: { other: { 'dictate-hud': ['Ctrl+Shift+[Space]'] } },
+    });
+    const global = groups.find((g) => g.title === 'Global (system-wide)');
+    expect(global?.items).toEqual([
+      {
+        keys: 'Ctrl+Shift+Space',
+        label: 'Dictate into a session from any app',
+      },
+    ]);
+    const box = groups.find((g) => g.title === 'Dictation box');
+    expect(box?.items.map((i) => i.keys)).toEqual([
+      'Enter',
+      'Shift+Enter',
+      'Up/Down',
+      'Esc',
+    ]);
+  });
+
+  it('lists nothing for dictation on Linux', () => {
+    expect(titles(false)).not.toContain('Global (system-wide)');
+    expect(titles(false)).not.toContain('Dictation box');
   });
 });

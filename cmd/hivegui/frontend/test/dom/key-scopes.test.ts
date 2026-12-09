@@ -65,7 +65,7 @@ vi.mock('../../src/bridge.js', () => {
     SetClipboardText: fn(),
     EventsOn: vi.fn(),
     WindowSetTitle: vi.fn(),
-    ClipboardGetText: fn(),
+    ReadClipboard: fn(),
   };
 });
 
@@ -97,6 +97,7 @@ const choiceOpen = { value: false };
 vi.mock('../../src/app/modals/choice-dialog.js', () => ({
   choiceDialogOpen: () => choiceOpen.value,
   dismissChoiceDialog: vi.fn(),
+  confirmChoiceDialog: vi.fn(),
   openChoiceDialog: vi.fn(),
   resolveChoiceDialog: vi.fn(),
 }));
@@ -435,7 +436,7 @@ describe('app chords', () => {
   });
 
   it('an unbound chord runs nothing', () => {
-    const e = press('k', { ctrlKey: true });
+    const e = press('u', { ctrlKey: true });
     expect(e.defaultPrevented).toBe(false);
     expect(runCommand).not.toHaveBeenCalled();
   });

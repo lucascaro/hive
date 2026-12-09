@@ -5,7 +5,8 @@
 // Pure helpers for the idea inbox. No DOM, unit-testable — the same
 // split lib/worktrees.ts makes for the worktree browser.
 
-// relativeAge renders how long ago an idea was captured, in the one
+// relativeAge renders how long ago something happened (an idea was
+// captured, a session archived, a worktree last committed), in the one
 // coarse unit that fits. Coarse on purpose: the inbox is a list of
 // notes to triage, where "3d" is the whole signal and a live-updating
 // "2 minutes ago" is churn.
@@ -25,7 +26,12 @@ export function relativeAge(iso: string, now: number = Date.now()): string {
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  if (days < 14) return `${days}d ago`;
+  // Past two weeks a day count stops reading at a glance ("152d"), and
+  // the worktree browser lists work months old.
+  if (days < 60) return `${Math.floor(days / 7)}w ago`;
+  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+  return `${Math.floor(days / 365)}y ago`;
 }
 
 // MAX_IDEA_TEXT mirrors wire.MaxIdeaText (internal/wire/control.go).

@@ -34,13 +34,17 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"fyne.io/systray"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/dictation"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // iconTemplate is a template image: black plus alpha only, which macOS
@@ -57,10 +61,35 @@ import (
 //go:embed assets/hive-template.png
 var iconTemplate []byte
 
+// options is hivebar's command line.
+type options struct {
+	version bool
+	restart bool
+}
+
+func parseFlags(args []string) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("hivebar", flag.ContinueOnError)
+	fs.BoolVar(&o.version, "version", false, "print build identity and exit")
+	fs.BoolVar(&o.restart, "restart", false,
+		"started by Restart Menu Bar: wait for the previous instance to release the lock")
+	return o, fs.Parse(args)
+}
+
+// lockWait is how long this instance waits for the singleton lock.
+func (o options) lockWait() time.Duration {
+	if o.restart {
+		return restartLockWait
+	}
+	return 0
+}
+
 func main() {
-	version := flag.Bool("version", false, "print build identity and exit")
-	flag.Parse()
-	if *version {
+	opts, err := parseFlags(os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
+	}
+	if opts.version {
 		id := buildinfo.CurrentIdentity()
 		log.SetFlags(0)
 		log.SetOutput(os.Stdout)
@@ -73,17 +102,17 @@ func main() {
 	// A bundled agent has no terminal, so its stderr goes nowhere.
 	// Tee to the state dir beside hived.log — the same reasoning that
 	// put hived's log there.
-	if f, err := registry.OpenLogFile("hivebar.log"); err == nil {
+	if f, err := statedir.OpenLog("hivebar.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hivebar: log tee to %s",
-			filepath.Join(registry.StateDir(), "hivebar.log"))
+			filepath.Join(statedir.Path(), "hivebar.log"))
 	}
 
 	// Exit quietly, not loudly: both hived and hivegui spawn hivebar
 	// best-effort on boot and launchd may have started it at login, so
 	// losing this race is the normal case, not an error worth a dialog
 	// or a non-zero status.
-	release, ok := claimSingleton()
+	release, ok := claimSingleton(opts.lockWait())
 	if !ok {
 		log.Printf("hivebar: another instance holds the lock; exiting")
 		return
@@ -94,12 +123,34 @@ func main() {
 	client := NewClient(menu.Update)
 	menu.Attach(client)
 
+	// The dictation capture HUD (spec 553): a native panel, the Carbon
+	// hotkey that opens it, and the menu item that names that hotkey.
+	// Handy, when installed and switched on, records as it opens (573).
+	hud := dictation.NewHUD(nativeView{}, client, dictation.NewExecHandy(nativeHandyRunning), dictation.MacKeys)
+	dict := dictation.NewHotkeys(nativeRegistrar{}, menu.SetDictation)
+	setNativeTargets(hud, dict)
+	client.AttachHUD(hud, dict)
+	menu.AttachHUD(hud)
+
 	go client.Run()
+
+	// A Handy recording the HUD started must not outlive the menu bar:
+	// Quit runs the exit hook below, and SIGTERM/SIGINT (a logout, `kill`)
+	// go through the same quit rather than killing the process outright.
+	// SIGKILL and a crash cannot be caught.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sigs
+		hud.Shutdown()
+		systray.Quit()
+	}()
 
 	// systray.Run must be called from main: the package locks the OS
 	// thread itself, and Go guarantees main starts on the initial one —
 	// which is the thread AppKit requires.
 	systray.Run(menu.Ready, func() {
+		hud.Shutdown()
 		log.Printf("hivebar: exiting")
 	})
 }

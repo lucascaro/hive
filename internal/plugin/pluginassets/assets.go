@@ -10,6 +10,7 @@
 package pluginassets
 
 import (
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
@@ -27,6 +28,11 @@ const Prefix = "/plugins/"
 // plugins, one subdirectory per id. internal/plugin shares it.
 const InstallDir = "plugins"
 
+// StoreFile is the installed set under the state dir: one record per
+// plugin with its id and enabled flag. internal/plugin is its only
+// writer; this package reads it to serve enabled plugins only.
+const StoreFile = "plugins.json"
+
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // ValidID reports whether id is a well-formed plugin id: lowercase
@@ -35,9 +41,34 @@ var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // id that installs is always one that can be served.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
-// Handler serves GET /plugins/<id>/<path> from stateDir/plugins/<id>.
-// Directories, unknown ids, malformed ids and paths that escape the
-// plugin dir are all 404 (or 400 from net/http for "..").
+// enabled reports whether StoreFile lists id as enabled. An unreadable
+// or unparsable store serves nothing.
+func enabled(stateDir, id string) bool {
+	b, err := os.ReadFile(filepath.Join(stateDir, StoreFile))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Plugins []struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		} `json:"plugins"`
+	}
+	if json.Unmarshal(b, &doc) != nil {
+		return false
+	}
+	for _, p := range doc.Plugins {
+		if p.ID == id {
+			return p.Enabled
+		}
+	}
+	return false
+}
+
+// Handler serves GET /plugins/<id>/<path> from stateDir/plugins/<id>,
+// for an enabled plugin only. Directories, unknown, disabled or
+// malformed ids, and paths that escape the plugin dir (by ".." or by a
+// symlink) are all 404 (or 400 from net/http for "..").
 func Handler(stateDir string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -54,7 +85,19 @@ func Handler(stateDir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		fsys := os.DirFS(filepath.Join(stateDir, InstallDir, id))
+		if !enabled(stateDir, id) {
+			http.NotFound(w, r)
+			return
+		}
+		// os.Root, not os.DirFS: a symlink that resolves outside the
+		// plugin dir is refused instead of followed.
+		root, err := os.OpenRoot(filepath.Join(stateDir, InstallDir, id))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		fsys := root.FS()
 		st, err := fs.Stat(fsys, name)
 		if err != nil || st.IsDir() {
 			http.NotFound(w, r)

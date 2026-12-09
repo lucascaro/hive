@@ -37,6 +37,15 @@ var ErrNotAGitRepo = errors.New("registry: project is not a git repository")
 
 // projectRoot resolves a project's git root, or an error. Takes r.mu
 // only long enough to read the project's cwd.
+// hooksCtx marks ctx with the project's RunWorktreeHooks opt-in, for the
+// worktree-creating `git worktree add` calls beneath it.
+func (r *Registry) hooksCtx(ctx context.Context, projectID string) context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.projects[projectID]
+	return worktree.WithHooks(ctx, ok && p.RunWorktreeHooks)
+}
+
 func (r *Registry) projectRoot(projectID string) (string, error) {
 	r.mu.Lock()
 	p, ok := r.projects[projectID]
@@ -140,6 +149,20 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 		branches, branchesErr = worktree.ListBranches(root)
 		branchesElapsed = time.Since(branchesStart)
 	}()
+	// Every worktree's HEAD commit date, main and detached included, in
+	// one git spawn alongside the rest.
+	var (
+		commitTimes map[string]time.Time
+		commitsDone = make(chan struct{})
+	)
+	go func() {
+		defer close(commitsDone)
+		heads := make([]string, 0, len(trees))
+		for _, t := range trees {
+			heads = append(heads, t.Head)
+		}
+		commitTimes = worktree.CommitTimes(root, heads)
+	}()
 	claims := r.sessionsByWorktree()
 	mainPath := worktree.ResolvePath(root)
 
@@ -180,6 +203,9 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 				info.Uncommitted, info.Unpushed, info.Unknown = st.Uncommitted, st.Unpushed, st.Unknown
 				info.Upstream = st.Upstream
 				info.Merged = st.Merged || ghConfirms(root, t.Branch, ghSet)
+				if st.Uncommitted {
+					info.EditTime = rfc3339(st.LastEdit)
+				}
 			}
 			resp.Worktrees[i] = info
 		}(i, t, info)
@@ -201,15 +227,18 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 			continue
 		}
 		resp.OrphanBranches = append(resp.OrphanBranches, wire.BranchInfo{
-			Name:     b.Name,
-			Upstream: b.Upstream,
-			Ahead:    b.Ahead,
-			Merged:   b.Merged || ghConfirms(root, b.Name, ghSet),
-			Subject:  b.Subject,
+			Name:       b.Name,
+			Upstream:   b.Upstream,
+			Ahead:      b.Ahead,
+			Merged:     b.Merged || ghConfirms(root, b.Name, ghSet),
+			Subject:    b.Subject,
+			CommitTime: rfc3339(b.CommitTime),
 		})
 	}
+	<-commitsDone
 	for i := range resp.Worktrees {
 		resp.Worktrees[i].Subject = subjects[resp.Worktrees[i].Branch]
+		resp.Worktrees[i].CommitTime = rfc3339(commitTimes[strings.ToLower(trees[i].Head)])
 	}
 	sort.Slice(resp.OrphanBranches, func(i, j int) bool {
 		return resp.OrphanBranches[i].Name < resp.OrphanBranches[j].Name
@@ -221,6 +250,15 @@ func (r *Registry) ListWorktrees(projectID string) (wire.WorktreesResp, error) {
 		branchesElapsed.Round(time.Millisecond),
 		inspectElapsed.Round(time.Millisecond))
 	return resp, nil
+}
+
+// rfc3339 formats t for the wire, "" for the zero time so the field is
+// omitted rather than sent as year 1.
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // managedPath validates that path is a worktree hive may act on: it
@@ -254,6 +292,18 @@ func (r *Registry) liveSessionsIn(path string) []string {
 // It defaults off because `git worktree remove` deliberately leaves
 // the ref behind, and that ref is the user's last handle on the work.
 func (r *Registry) RemoveWorktree(projectID, path string, force, deleteBranch, deleteRemote bool) error {
+	return r.RemoveWorktreeForRun(projectID, path, force, deleteBranch, deleteRemote, "")
+}
+
+// RemoveWorktreeForRun is RemoveWorktree for a plugin cleaning up after
+// workflow run runID (B-25). It skips ONLY the ErrWorktreeUnpushed
+// refusal, and only when every one of these holds: runID is a valid run
+// id, deleteBranch is false (the branch keeps every commit, so nothing
+// is lost), and the worktree's own branch — read by Inspect, never taken
+// from the caller — is under hive/wf/<runID>/. Dirty and in-use
+// refusals are unchanged. The caller (the daemon) passes a non-empty
+// runID only for a plugin principal.
+func (r *Registry) RemoveWorktreeForRun(projectID, path string, force, deleteBranch, deleteRemote bool, runID string) error {
 	root, err := r.projectRoot(projectID)
 	if err != nil {
 		return err
@@ -290,6 +340,13 @@ func (r *Registry) RemoveWorktree(projectID, path string, force, deleteBranch, d
 	if ids := r.liveSessionsIn(resolved); len(ids) > 0 {
 		return fmt.Errorf("%w: %s", ErrWorktreeInUse, strings.Join(ids, ", "))
 	}
+	// Likewise a session archived in that gap: Archive does not take the
+	// git lock, so it can land between the earlier check and here. This
+	// narrows the window rather than closing it; the exemption is what
+	// made it reachable.
+	if name, held := r.archivedHolder(resolved, ""); held {
+		return fmt.Errorf("%w: archived session %q", ErrWorktreeInUse, name)
+	}
 
 	st, err := worktree.Inspect(root, resolved)
 	if err != nil {
@@ -303,7 +360,9 @@ func (r *Registry) RemoveWorktree(projectID, path string, force, deleteBranch, d
 		if st.Uncommitted {
 			return ErrWorktreeDirty
 		}
-		if (st.Unpushed > 0 && !merged) || st.Unknown {
+		runBranch := runID != "" && wire.ValidWorkflowRunID(runID) && !deleteBranch &&
+			strings.HasPrefix(st.Branch, "hive/wf/"+runID+"/")
+		if ((st.Unpushed > 0 && !merged) || st.Unknown) && !runBranch {
 			return ErrWorktreeUnpushed
 		}
 	}
@@ -367,13 +426,72 @@ func (r *Registry) CreateWorktreeForBranch(ctx context.Context, projectID, branc
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()
 
-	if err := worktree.CreateWorktree(ctx, root, branch, path); err != nil {
+	if err := worktree.CreateWorktree(r.hooksCtx(ctx, projectID), root, branch, path); err != nil {
 		return "", err
 	}
 	worktree.EnsureGitignore(root)
 	worktree.LinkAgentConfig(root, path)
 	log.Printf("registry: created worktree %s for branch %s", path, branch)
 	return path, nil
+}
+
+// PrepareWorktree is PREPARE_WORKTREE (spec 528): a worktree on the
+// run-owned branch req.Branch, from req.Base, with req.Merge merged in.
+// The git work and its validation live in worktree.PrepareRun; this
+// holds the project lookup and the git lock around it. Errors wrap the
+// worktree package's sentinels (ErrInvalidWorkflowBranch, ErrNoCommit,
+// ErrIdentityMissing, …) so the daemon can name them on the wire.
+func (r *Registry) PrepareWorktree(ctx context.Context, req wire.PrepareWorktreeReq) (wire.PreparedWorktreeMsg, error) {
+	root, err := r.projectRoot(req.ProjectID)
+	if err != nil {
+		return wire.PreparedWorktreeMsg{}, err
+	}
+	// Probe git before the lock: a stalled probe must not hold gitMu.
+	if err := worktree.EnsureSupportedGit(ctx); err != nil {
+		return wire.PreparedWorktreeMsg{}, err
+	}
+	r.gitMu.Lock()
+	defer r.gitMu.Unlock()
+
+	p, err := worktree.PrepareRun(r.hooksCtx(ctx, req.ProjectID), root, req.WorkflowRunID, req.Branch, req.Base, req.Merge)
+	if err != nil {
+		return wire.PreparedWorktreeMsg{}, err
+	}
+	msg := wire.PreparedWorktreeMsg{
+		ProjectID:  req.ProjectID,
+		Path:       p.Path,
+		Branch:     req.Branch,
+		Reattached: p.Reattached,
+		BaseSHA:    p.BaseSHA,
+		HeadSHA:    p.HeadSHA,
+		Merged:     p.Merged,
+	}
+	if msg.Merged == nil {
+		msg.Merged = []string{}
+	}
+	if p.Conflict != nil {
+		msg.Conflict = &wire.MergeConflict{Branch: p.Conflict.Branch, Files: p.Conflict.Files}
+	}
+	log.Printf("registry: prepared worktree %s on %s (reattached=%v, merged=%d, conflict=%v)",
+		p.Path, req.Branch, p.Reattached, len(p.Merged), p.Conflict != nil)
+	return msg, nil
+}
+
+// CommitWorktree is COMMIT_WORKTREE (spec 528): commit everything in the
+// worktree that has the run's branch checked out. committed is false on
+// a clean tree.
+func (r *Registry) CommitWorktree(ctx context.Context, req wire.CommitWorktreeReq) (committed bool, head string, err error) {
+	root, err := r.projectRoot(req.ProjectID)
+	if err != nil {
+		return false, "", err
+	}
+	// Probe git before the lock: a stalled probe must not hold gitMu.
+	if err := worktree.EnsureSupportedGit(ctx); err != nil {
+		return false, "", err
+	}
+	r.gitMu.Lock()
+	defer r.gitMu.Unlock()
+	return worktree.CommitRun(ctx, root, req.WorkflowRunID, req.Branch, req.Message)
 }
 
 // ErrBranchUnmerged is returned when deleting a branch would discard

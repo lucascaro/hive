@@ -12,7 +12,7 @@ What works:
 - Multi-session daemon (`hived`) — sessions persist across GUI restart
 - Wails-based desktop GUI with xterm.js — full keyboard control,
   font scaling, dark theme
-- Projects (name, color, working dir) — sidebar tree
+- Projects (name, color, working dir) — sidebar tree. Per project, opt in to running the repo's git hooks (post-checkout, e.g. npm install) when Hive creates a worktree; off by default
 - Agent launcher (Claude, Codex, Gemini, Copilot, Aider, Pi, shell) — hide the
   agents you don't use and pin favourites to the top in Settings → Agents
 - ACP sessions: pick **ACP** instead of **Terminal** in the launcher
@@ -34,7 +34,8 @@ What works:
   waiting for you, exited — derived from what the terminal renders, so
   every agent and plain shell gets it. Claude sessions get a more
   precise answer via Claude Code hooks: every session Hive spawns sets
-  `HIVE_SESSION_ID` / `HIVE_SOCKET` in the child's environment, and
+  `HIVE_SESSION_ID` / `HIVE_SOCKET` / `HIVE_SESSION_TOKEN` in the
+  child's environment, and
   `hived hook` (invoked by hooks Hive wires through `claude --settings`)
   reports prompts, turn-end, and permission prompts back to the daemon
   over that socket. The same hooks carry Claude's task list, shown as a
@@ -86,6 +87,15 @@ What works:
   session whose agent stops reporting mid-turn greys out and says how long
   it has been quiet.
   (Ctrl+Shift+J / Ctrl+Alt+Shift+J on Windows and Linux.)
+- Pinned responses — Claude and Pi (not Pi under ACP) pin the answers worth keeping (a
+  decision, a root cause, a recipe) with a title, and they collect in a
+  Pinned section at the top of the inspector, newest first: one line
+  each, a click opens the body, and the section collapses to its header
+  so the activity below stays usable. Copy a pin, unpin it, or unpin all
+  (after a confirm). The sidebar row shows how many a session has, and
+  activity-grid tiles list their titles. Pins survive restarts and come
+  back when you reopen or unarchive the session. Agents pin on their own
+  initiative; turn it off in Settings → Agents.
 - Idea inbox — notes captured against a project instead of derailing the
   session you are in. Every session Hive spawns can file one from its
   own shell:
@@ -140,7 +150,9 @@ What works:
   does the same from an ordinary shell (exact id or exact name only).
   Plugins cannot send messages. A session can message its siblings only
   if you let it: tick **May direct other sessions** in the launcher, or
-  toggle it from the command palette. Its agent
+  toggle it from the command palette. The grant limits only agents that
+  use Hive's messaging; any agent with a shell can reach Hive directly
+  (see [SECURITY.md › Trust model](SECURITY.md#trust-model)). Its agent
   can then run `hived msg <id-or-name> <text…>` to reach another agent
   session in the same project; the note arrives marked as coming from
   that session, is always queued, and a plain shell is refused. Revoking
@@ -221,10 +233,18 @@ also the only time you can't ask the GUI. It shows:
 
 Plus **Reload GUI**, **Restart Daemon…** (confirmed — it ends every
 running shell and agent), **Check for Updates…**, **Open Hive** and
-**Quit Hive**.
+**Quit Hive** (confirmed, and it too ends everything).
+
+Three items act on the menu bar alone and leave the daemon and every
+session running: **Quit Menu Bar** (no confirmation — nothing is lost),
+**Restart Menu Bar**, and a **Start at Login** checkmark that is the same
+login item as `Settings ▸ Menu bar ▸ Start at login`. The checkmark is
+re-read each time you open the menu, and is hidden where macOS can't
+register a login item (a build run outside `Hive.app`).
 
 It starts on its own whenever `hived` or a window does, so in normal use
-it is simply there. `Settings ▸ Menu bar ▸ Start at login` additionally
+it is simply there — a quit menu bar comes back the next time either
+starts, or from **Restart Menu Bar**. `Start at Login` additionally
 registers it with macOS so it appears at login before either has run.
 Set `HIVE_NO_MENUBAR=1` to suppress it; an isolated run
 (`HIVE_STATE_DIR` set, e.g. `scripts/dev-iso.sh`) never starts one.
@@ -234,6 +254,61 @@ The agent ships inside the app bundle at
 renamed the bundle to on install). It is a client like
 the GUI — it talks to the daemon over the wire protocol and never opens
 a PTY of its own.
+
+### Dictate into a session from any app
+
+Press **⌃⌥Space** anywhere, with Hive in front or not, and a small box
+opens over whatever you are doing. Dictate into it with macOS Dictation,
+Handy or any other tool that types or pastes, or just type. The box says
+which session the text will go to. That defaults to the session a Hive
+window last showed you; **↑/↓** picks another live session. Nothing
+reaches the agent until you press **↩**, which sends it the way ⇧⌘M
+does. If the agent is working, the box says so and a second ↩ queues the
+text for when it settles (an ACP session can't queue, so the box asks
+you to try again once it is idle). **⇧↩** starts a new line and **Esc** throws
+the text away; either way focus goes back to the app you were in.
+
+Hive itself never listens to the microphone, and needs no Accessibility
+permission for the hotkey, which is active whenever Hive's daemon is
+running. Rebind it, or remove it, under
+`Settings ▸ Shortcuts ▸ Global (system-wide)`. The menu bar's
+**Dictate into a Session…** item opens the same box and shows the
+current hotkey, or says so when another app already owns it. Usually one
+press opens the box and a second starts your dictation tool: macOS gives
+an app no supported way to start Dictation for you.
+
+With [Handy](https://handy.computer) installed, one press can do both.
+Turn on **Start Handy recording when the dictation box opens** under
+`Settings ▸ Menu bar`, and ⌃⌥Space opens the box with Handy already
+listening. Handy must be running (Hive never launches it), and it only
+starts when the box has a live session to send to. Then either:
+
+- stop Handy with its own key, and its text lands in the box for you to
+  read before ↩ sends it; or
+- press **↩** while it is still recording, which stops Handy and sends
+  the transcription as soon as it arrives. If none arrives within 10
+  seconds, nothing is sent and the box says so.
+
+**Esc**, or anything else that closes the box, including quitting the
+menu bar, cancels Handy, so a recording Hive started never pastes into
+another app. Handy can't tell
+other apps whether it is recording, so if it already was when you press
+⌃⌥Space, the press stops it instead.
+
+#### On Windows
+
+The same box works on Windows while at least one Hive window is open
+(there is no menu bar to keep it alive otherwise). The chord is
+**Ctrl+Shift+Space**, because Ctrl+Alt doubles as AltGr on many keyboard
+layouts. In the box, **Enter** sends, **Shift+Enter** starts a new line,
+**Up/Down** picks the target and **Esc** discards. With several Hive
+windows open, one of them holds the chord and a press opens one box; if
+that window closes, another takes over within a couple of seconds.
+
+The Handy switch lives under `Settings ▸ Dictation`, which appears when
+Handy is installed (in `%LOCALAPPDATA%\Handy` or `%ProgramFiles%\Handy`).
+It behaves as on macOS. Leave Handy's paste method on its default,
+Ctrl+V, so the box can tell its transcription from typing.
 
 ## Reloading vs restarting
 
@@ -343,7 +418,8 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | Key | Action |
 |---|---|
 | ⌘T / ⇧⌘T | New session (agent launcher) / in a git worktree |
-| ⌘P / ⇧⌘P | Duplicate session / duplicate choosing the tool |
+| ⌘P | Go to session: search every session by name, window title, branch or project, then Enter to jump (empty search lists the one you were just in first, then sessions waiting on you; while typing, a waiting session wins a tie). Ctrl+P on Windows and Linux |
+| ⌘K / ⇧⌘K | Duplicate session / duplicate choosing the tool |
 | ⌘N | New project |
 | ⇧⌘N | New window |
 | ⌘W | Kill active session |
@@ -362,6 +438,7 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌘E | Worktrees in the active project (browse, resume, delete) |
 | ⌘I | Capture an idea for later (note, kind, project) |
 | ⇧⌘I | Ideas captured for the active project |
+| ⌃⌥Space | Dictate into a session from any app (system-wide, opens the capture box — see [The menu bar](#the-menu-bar-macos); Ctrl+Shift+Space on Windows, while a Hive window is open) |
 | ⇧⌘M | Message the active session: a note sent to it — through the agent's own inbox for Claude Code and Pi, otherwise typed when it is quiet (queued if it is working) |
 | ⌥⌘B | Notify me once when the active session stops working (Ctrl+Alt+Shift+B on Windows and Linux) |
 | ⌘1–9 | Jump to nth session |
@@ -369,8 +446,8 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌘S | Toggle sidebar |
 | ⌘J / ⇧⌘J | Agent activity: the inspector panel beside the terminal (single view) or the activity grid (grid) / go to the activity grid from any view. Ctrl+Shift+J / Ctrl+Alt+Shift+J on Windows and Linux, where Ctrl+J is the terminal's newline |
 | ⌘F | Find in the active session. On a normal shell it searches the terminal's scrollback and highlights in place; on a full-screen agent (Claude, Pi), where the terminal keeps no scrollback, it searches that session's transcript on disk instead — so it finds text that scrolled away long ago. Search runs bottom-up: the first match is the most recent, Enter steps to older ones, Shift+Enter to newer. Ctrl+Shift+F on Windows and Linux, where Ctrl+F is the shell's forward-char |
-| ⌘-click / ⇧⌘-click | On a file path in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
-| ⇧⌘K / ⌘/ | Command palette / keyboard-shortcuts overlay |
+| ⌘-click / ⇧⌘-click | On a file path or a `file://` URL in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
+| ⇧⌘P / ⌘/ | Command palette / keyboard-shortcuts overlay. ⌘P and ⇧⌘P share one box: pressing the other chord swaps its list in place (sessions ↔ commands), pressing the same chord closes it |
 
 Full list in the app: **⌘/**. (Ctrl replaces ⌘ on Windows and Linux.)
 Plugins can add their own shortcuts; they are listed under **Plugins**

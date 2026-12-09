@@ -44,6 +44,8 @@ import type {
 import {
   claimPluginEvent,
   claimPluginInstallError,
+  deliverPluginMessage,
+  type PluginMessage,
   relistPluginsIfWanted,
 } from './plugins.js';
 import { readNeedsAttention } from './state.js';
@@ -76,6 +78,16 @@ import {
   forgetActivity,
   resetActivityOnSessionList,
 } from '../store/activity.js';
+import {
+  applyPinBody,
+  applyPinsChanged,
+  applyPinsPage,
+  forgetPins,
+  resetPinsOnSessionList,
+  type PinBody,
+  type PinsChanged,
+  type PinsPage,
+} from '../store/pins.js';
 import type { ActivityMsg } from '../lib/activity.js';
 import type { AcpTranscriptMsg } from '../lib/acp.js';
 import {
@@ -489,8 +501,8 @@ async function askWorktreeChoice(id: string) {
         : `Nothing was ever fetched from origin here, so ${branch} would ` +
           'come off this checkout\u2019s local HEAD rather than upstream. ' +
           'Retry once the remote is reachable.',
-    // Retry leads, because the FIRST choice is the one that takes
-    // focus — and this dialog raises itself, unprompted, possibly
+    // Retry leads, because with no defaultValue the FIRST choice is the
+    // one Enter answers — and this dialog raises itself, unprompted, possibly
     // while the user is typing. A stray Enter must not destroy a
     // session, and Retry is the one answer that neither destroys work
     // nor commits to a degraded base. Cancel sits last, marked
@@ -785,9 +797,34 @@ export function wireDaemonEvents(injected: EventsDeps) {
       flashStatus('bad plugin event', true);
       return;
     }
+    // One notice per transition into failed: the supervisor gave up
+    // (spec 528), and Settings → Plugins may not be open.
+    const wasFailed =
+      appData().plugins.find((p) => p.id === ev.plugin.id)?.status === 'failed';
     if (ev.kind === 'removed') dropPlugin(ev.plugin.id);
-    else upsertPlugin(ev.plugin);
+    else {
+      upsertPlugin(ev.plugin);
+      if (ev.plugin.status === 'failed' && !wasFailed)
+        flashStatus(
+          `Plugin ${ev.plugin.name} stopped after repeated crashes`,
+          true,
+        );
+    }
     claimPluginEvent(ev);
+  });
+
+  // A plugin's message to the GUI (spec 528). Passed through untouched;
+  // a malformed frame is dropped (it can only come from a daemon bug).
+  EventsOn('plugin:message', (jsonStr: string) => {
+    let m: PluginMessage;
+    try {
+      m = JSON.parse(jsonStr) as PluginMessage;
+    } catch {
+      return;
+    }
+    if (m && typeof m.plugin_id === 'string' && typeof m.topic === 'string') {
+      deliverPluginMessage(m);
+    }
   });
 
   // Agent activity (spec 416): every session's tool calls and plan, plus
@@ -796,6 +833,29 @@ export function wireDaemonEvents(injected: EventsDeps) {
   EventsOn('activity:event', (jsonStr: string) => {
     try {
       applyActivityFrame(JSON.parse(jsonStr) as ActivityMsg);
+    } catch {
+      /* dropped */
+    }
+  });
+
+  // Pinned responses (spec 566): header pages, one body, and the deltas.
+  EventsOn('pins:page', (jsonStr: string) => {
+    try {
+      applyPinsPage(JSON.parse(jsonStr) as PinsPage);
+    } catch {
+      /* dropped */
+    }
+  });
+  EventsOn('pins:body', (jsonStr: string) => {
+    try {
+      applyPinBody(JSON.parse(jsonStr) as PinBody);
+    } catch {
+      /* dropped */
+    }
+  });
+  EventsOn('pins:changed', (jsonStr: string) => {
+    try {
+      applyPinsChanged(JSON.parse(jsonStr) as PinsChanged);
     } catch {
       /* dropped */
     }
@@ -967,6 +1027,7 @@ export function wireDaemonEvents(injected: EventsDeps) {
     pruneNav(appData().nav, (id) => liveIds.has(id));
     // Sent on every (re)connect: refetch what may have missed deltas.
     resetActivityOnSessionList(liveIds);
+    resetPinsOnSessionList(liveIds);
     resetAcpOnSessionList(liveIds);
     if (!appData().activeId && appData().sessions.length > 0) {
       deps.switchTo(orderedSessions()[0].id);
@@ -1093,6 +1154,7 @@ export function wireDaemonEvents(injected: EventsDeps) {
       onSessionRemoved(ev.session.id);
       forgetSession(ev.session.id);
       forgetActivity(ev.session.id);
+      forgetPins(ev.session.id);
       forgetAcp(ev.session.id);
       const nextId =
         appData().activeId === ev.session.id
@@ -1372,6 +1434,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
             danger: true,
           },
         ],
+        // No defaultValue: Enter answers Cancel. This question arrives
+        // after the daemon refuses the kill, and closing stops a running
+        // agent — the async rule (AGENTS.md). Only `[esc] Cancel` is
+        // shown (operator's call): an `[enter] Cancel` hint reads as
+        // wrong once Tab moves focus.
+        enterHint: false,
       });
       if (answer === 'cancel') return;
       // The dialog is async + modal; the session may have been removed
@@ -1414,6 +1482,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
           { label: 'Cancel', value: 'cancel' },
           { label: 'Delete project and ideas', value: 'delete', danger: true },
         ],
+        // No defaultValue: Enter answers Cancel. This question arrives
+        // after an async gap (the daemon's refusal of the native
+        // Confirm), possibly with Enter still held, and its only yes
+        // deletes the ideas for good — the async rule (AGENTS.md). Only
+        // `[esc] Cancel` is shown, as on the dirty-close refusal.
+        enterHint: false,
       });
       if (answer !== 'delete') return;
       // The dialog is async and modal: the project may be gone (another

@@ -50,7 +50,7 @@ jobs:
       # already exists — a bad expression or an unknown key there is
       # discovered at the worst possible moment.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -63,6 +63,66 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -color
 
+  node26:
+    # The workflow engine's floor is Node 26 (spec 528); the build job's
+    # Node 24 would never notice a plugin that only works there, or one
+    # that broke on it. Only what shells out to Node: the SDK's own tests
+    # and the Go packages that run a real node (plugin SDK drift, the
+    # plugin e2e, the Pi extension).
+    name: Plugins on Node 26
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node 26
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '26'
+
+      - name: Node version
+        run: node --version
+
+      - name: Plugin SDK tests
+        run: node --test 'plugins/sdk/*.test.mjs'
+
+      - name: Plugin and Pi Go tests
+        run: go test ./internal/plugin/... ./internal/agent/... ./cmd/hived/
+        env:
+          TERM: dumb
+
+      - name: Workflow engine tests on Node 26 (spec 529)
+        # The engine's own floor. The build job runs the same files on Node 24;
+        # this is the one that runs them where the manifest says they need to.
+        run: |
+          node --test --test-timeout=120000 'plugins/workflows/**/*.test.ts'
+          HIVE_SIM_REPLY_MS=30 node --test --test-timeout=120000 'plugins/workflows/**/*.test.ts'
+
+      - name: Workflow engine e2e (real hived, real plugin, unmodified manifest)
+        # HIVE_REQUIRE_NODE makes a missing or older Node fail the step instead
+        # of skipping it. Isolated like the other e2e steps: the harness sets
+        # HIVE_SOCKET and HIVE_STATE_DIR to temp paths itself.
+        run: go test -count=1 -timeout 280s ./internal/workflowe2e/...
+        env:
+          HIVE_REQUIRE_NODE: '26'
+          TERM: dumb
+
+      - name: Plugin e2e (real hived starting a real plugin)
+        # Behind the e2e build tag, so the step above skips it. Isolated
+        # like the build job's e2e step; never touches real hive state.
+        run: |
+          HOME="$(mktemp -d)"
+          HIVE_STATE_DIR="$(mktemp -d)"
+          HIVE_SOCKET="$(mktemp -d)/hived.sock"
+          export HOME HIVE_STATE_DIR HIVE_SOCKET
+          go test -tags=e2e -timeout 180s ./cmd/hived/...
+        env:
+          TERM: dumb
+
   build:
     name: Build, Vet & Test (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
@@ -73,6 +133,7 @@ jobs:
           - label: Linux
             os: ubuntu-latest
             biome: true      # platform-independent, so Linux leg only
+            go_race: true
             go_e2e: true
             e2e_mock: true
             e2e_real: true
@@ -103,7 +164,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -266,6 +327,17 @@ jobs:
         env:
           TERM: dumb  # deterministic golden file output (no ANSI colors)
 
+      - name: Test (Go, race detector)
+        if: matrix.go_race
+        # The daemon runs three interacting locks (Registry.mu, gitMu,
+        # Session.mu) and many goroutines; a concurrent map write is a
+        # fatal error recover() cannot catch. Linux only: about a minute
+        # on top of the plain run, and the race runtime is the same
+        # everywhere.
+        run: go test -race -count=1 ./internal/... ./cmd/hived/...
+        env:
+          TERM: dumb
+
       - name: Test (Go e2e — real hived binary)
         if: matrix.go_e2e
         # Layer A: spawns the real hived binary in temp dirs and drives
@@ -360,17 +432,25 @@ jobs:
           node --test 'scripts/acp-probe/*.test.mjs'
           node scripts/acp-probe/check-doc.mjs docs/design-docs/acp-workflows.md
 
-      - name: Workflow prototype tests + design-doc drift check (spec 495)
+      - name: Plugin SDK tests (spec 528)
         if: matrix.biome
-        # Repo root, like the probe step above. Runs the prototype's .ts files
+        # A fake daemon on a temp unix socket; no network, no hived binary.
+        # Repo root, like the steps around it.
+        run: node --test 'plugins/sdk/*.test.mjs'
+
+      - name: Workflow plugin tests + design-doc drift check (specs 495, 529)
+        if: matrix.biome
+        # Repo root, like the probe step above. Runs the plugin's .ts files
         # on Node's native type stripping (no build, no install), type-checks
         # them with the frontend's pinned tsc (node_modules installed by the
         # bootstrap step above), and fails when the IR / Mermaid / schema
-        # blocks in workflow-engine.md differ from what the prototype builds.
+        # blocks in workflow-engine.md differ from what the plugin builds.
         run: |
-          node --test 'scripts/workflow-proto/*.test.ts'
-          node scripts/workflow-proto/check-doc.ts docs/design-docs/workflow-engine.md
-          cmd/hivegui/frontend/node_modules/.bin/tsc -p scripts/workflow-proto/tsconfig.json
+          node --test --test-timeout=120000 'plugins/workflows/**/*.test.ts'
+          # The same suite against a daemon that answers a read after a moment: a test that only passes when the daemon is instant is racy.
+          HIVE_SIM_REPLY_MS=30 node --test --test-timeout=120000 'plugins/workflows/**/*.test.ts'
+          node plugins/workflows/tools/check-doc.ts docs/design-docs/workflow-engine.md
+          cmd/hivegui/frontend/node_modules/.bin/tsc -p plugins/workflows/tsconfig.json
 
       - name: Test (frontend E2E — mock Wails)
         if: matrix.e2e_mock

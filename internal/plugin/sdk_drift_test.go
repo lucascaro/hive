@@ -76,6 +76,13 @@ func TestSDKTypedefsMatchWireStructs(t *testing.T) {
 		"PluginInfo":    wire.PluginInfo{},
 		"PluginEvent":   wire.PluginEvent{},
 		"ClientCommand": wire.ClientCommand{},
+		"Ack":           wire.AckMsg{},
+		"AcpAgentInfo":  wire.AcpAgentInfo{},
+		"AcpAgents":     wire.AcpAgentsMsg{},
+		// Spec 528 part two.
+		"PluginMessage":    wire.PluginMessage{},
+		"MergeConflict":    wire.MergeConflict{},
+		"PreparedWorktree": wire.PreparedWorktreeMsg{},
 	} {
 		block := typedefBlock(sdk, typedef)
 		if block == "" {
@@ -118,6 +125,36 @@ func TestWebhookVendorsCurrentSDK(t *testing.T) {
 	}
 	if !bytes.Equal(sdk, vendored) {
 		t.Fatal("plugins/webhook/hive-plugin.mjs differs from plugins/sdk/hive-plugin.mjs; copy the SDK over it")
+	}
+}
+
+// The workflow engine vendors the SDK too (spec 529): byte for byte.
+func TestWorkflowsVendorsCurrentSDK(t *testing.T) {
+	sdk, err := os.ReadFile(sdkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendored, err := os.ReadFile("../../plugins/workflows/hive-plugin.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sdk, vendored) {
+		t.Fatal("plugins/workflows/hive-plugin.mjs differs from plugins/sdk/hive-plugin.mjs; copy the SDK over it")
+	}
+}
+
+// The engine's manifest loads in this build and pins the Node floor its
+// TypeScript (type stripping) and node:sqlite need.
+func TestManifest_NodeFloor26(t *testing.T) {
+	m, err := LoadManifest("../../plugins/workflows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != "workflows" || m.Node != "26.0.0" || m.UI != nil {
+		t.Fatalf("workflows manifest = %+v, want id workflows, node 26.0.0, no ui", m)
+	}
+	if got := strings.Join(m.Main.Command, " "); got != "node --disable-sigusr1 ./main.mjs" {
+		t.Fatalf("main command = %q", got)
 	}
 }
 

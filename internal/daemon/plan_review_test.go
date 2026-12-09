@@ -6,10 +6,12 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -72,16 +74,29 @@ func reviewUI(t *testing.T, d *Daemon) net.Conn {
 	return gui
 }
 
-// requestPlanReview dials the events socket and sends one request.
+// requestPlanReview dials the events socket and sends one request, as
+// the requested session (its id and spawn token in the HELLO).
 func requestPlanReview(t *testing.T, d *Daemon, req wire.PlanReviewRequest) net.Conn {
+	t.Helper()
+	return requestPlanReviewAs(t, d, req.SessionID, sessionToken(d, req.SessionID), req)
+}
+
+// requestPlanReviewAs is requestPlanReview with an arbitrary claimed
+// identity in the HELLO.
+func requestPlanReviewAs(t *testing.T, d *Daemon, id, tok string, req wire.PlanReviewRequest) net.Conn {
 	t.Helper()
 	c := dialEvents(t, d)
 	if err := wire.WriteJSON(c, wire.FrameHello, wire.Hello{
 		Version: wire.PROTOCOL_VERSION, Client: "hived-hook/0", Mode: wire.ModePlanReview,
+		SessionID: id, SessionToken: tok,
 	}); err != nil {
 		t.Fatalf("write hello: %v", err)
 	}
-	if err := wire.WriteJSON(c, wire.FramePlanReviewRequest, req); err != nil {
+	// A refused HELLO can close the connection before this write lands
+	// (a slow runner, -race). That is the refusal arriving early, not a
+	// failure here: callers that expect one assert on the ERROR frame.
+	if err := wire.WriteJSON(c, wire.FramePlanReviewRequest, req); err != nil &&
+		!errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("write request: %v", err)
 	}
 	return c
@@ -179,26 +194,43 @@ func TestPlanReviewFailsFastWithoutClient(t *testing.T) {
 	}
 }
 
-func TestPlanReviewHivebarIsNotAnAnswerer(t *testing.T) {
+func TestPlanReviewHeadlessClientsAreNotAnswerers(t *testing.T) {
 	skipOnWindows(t)
-	planReviewEnv(t)
-	d := startTestDaemon(t)
-	enableReview(t, d, "")
-	id := bootstrapSessionID(t, d)
-	bar := answerer(t, d, "hivebar/0.1")
-	defer bar.Close()
-	waitFor(t, 2*time.Second, func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return len(d.clients) > 0
-	})
-	if n := answererCount(d); n != 0 {
-		t.Fatalf("hivebar counted as an answerer: %d", n)
+	for _, client := range []string{"hivebar/0.1", wire.DictationClientPrefix + "0.1"} {
+		t.Run(client, func(t *testing.T) {
+			planReviewEnv(t)
+			d := startTestDaemon(t)
+			enableReview(t, d, "")
+			id := bootstrapSessionID(t, d)
+			bar := answerer(t, d, client)
+			defer bar.Close()
+			waitFor(t, 2*time.Second, func() bool {
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				return len(d.clients) > 0
+			})
+			if n := answererCount(d); n != 0 {
+				t.Fatalf("%s counted as an answerer: %d", client, n)
+			}
+			c := requestPlanReview(t, d, claudeReq(id))
+			defer c.Close()
+			if dec := readDecision(t, c, 2*time.Second); dec.Status != wire.PlanReviewNoClient {
+				t.Errorf("with only %s attached: status %q, want no_client", client, dec.Status)
+			}
+		})
 	}
-	c := requestPlanReview(t, d, claudeReq(id))
-	defer c.Close()
-	if dec := readDecision(t, c, 2*time.Second); dec.Status != wire.PlanReviewNoClient {
-		t.Errorf("with only hivebar attached: status %q, want no_client", dec.Status)
+}
+
+func TestCanAnswerExcludesHeadless(t *testing.T) {
+	for client, want := range map[string]bool{
+		"hivebar/0.1":                      false,
+		wire.DictationClientPrefix + "0.1": false,
+		"hivegui/1.2":                      true,
+		"hived-ws-bridge":                  true,
+	} {
+		if got := canAnswer(wire.Hello{Client: client}); got != want {
+			t.Errorf("canAnswer(%q) = %v, want %v", client, got, want)
+		}
 	}
 }
 

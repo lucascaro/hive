@@ -7,6 +7,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -17,7 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/dictation"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // enclosingAppBundle walks up from p to the nearest .app directory,
@@ -137,7 +139,7 @@ func RestartDaemon(shutdown func()) error {
 // Resolved per call rather than cached: hivebar's client loop
 // reconnects forever, and the very next reconnect after a restart must
 // find the NEW daemon. Delete with daemon.LegacySocketPath.
-func activeSocket() string { return hdaemon.ActiveSocketPath() }
+func activeSocket() string { return statedir.ActiveSocketPath() }
 
 // socketDead reports whether nothing answers on sock within budget.
 // Dialling, not signalling: a zombie daemon answers signal(0) forever
@@ -206,4 +208,73 @@ func asAppleScriptString(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// runner runs an external command with a deadline and returns its stdout.
+// Everything hivebar execs for the menu goes through one so a hung child
+// cannot freeze a menu refresh, and tests can swap it out. The dictation
+// box's Handy calls share the same one.
+type runner = dictation.Runner
+
+// runWithTimeout is the production runner.
+var runWithTimeout = dictation.RunWithTimeout
+
+// guiBinary is the hivegui executable inside the enclosing Hive.app, or ""
+// outside a bundle (a dev tree has no login item to manage anyway).
+func guiBinary() string {
+	app := hiveAppBundle()
+	if app == "" {
+		return ""
+	}
+	return filepath.Join(app, "Contents", "MacOS", "hivegui")
+}
+
+// ownBundle is this process's hivebar.app, or "" outside a bundle.
+func ownBundle() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return enclosingAppBundle(self)
+}
+
+// relaunchArgs is the `open` command line that starts a NEW hivebar.
+//
+// -n is not optional: with the current instance still running, plain
+// `open -a` just activates it and launches nothing. -restart tells the new
+// instance to wait for the old one's lock instead of exiting quietly.
+func relaunchArgs(app string) []string {
+	return []string{"-n", "-a", app, "--args", restartFlag}
+}
+
+// restartMenuBar starts a replacement and, only if that worked, quits this
+// instance. Quitting first, or regardless, would leave a failed relaunch
+// with no menu bar at all until hived or hivegui next respawn one.
+func restartMenuBar(run runner, app string, quit func(), notify func(title, body string)) error {
+	if app == "" {
+		err := errors.New("not running from a Hive menu bar bundle")
+		notify("Could not restart the menu bar", err.Error())
+		return err
+	}
+	if _, err := run(loginItemTimeout, "open", relaunchArgs(app)...); err != nil {
+		log.Printf("hivebar: restart menu bar: %v", err)
+		notify("Could not restart the menu bar", err.Error())
+		return err
+	}
+	quit()
+	return nil
+}
+
+// Notify shows a native alert with a single OK button. Blocks until it is
+// dismissed, so callers run it off any loop that must stay responsive.
+func Notify(title, body string) {
+	script := fmt.Sprintf(
+		`tell application "System Events"
+			activate
+			display dialog %s with title %s buttons {"OK"} default button "OK" with icon caution
+		end tell`,
+		asAppleScriptString(body), asAppleScriptString(title))
+	if err := exec.Command("osascript", "-e", script).Run(); err != nil {
+		log.Printf("hivebar: notify %q: %v", title, err)
+	}
 }

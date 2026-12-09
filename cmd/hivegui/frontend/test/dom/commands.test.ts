@@ -44,7 +44,7 @@ vi.mock('../../src/bridge.js', () => {
       menuHandlers.set(name, handler);
     },
     WindowSetTitle: vi.fn(),
-    ClipboardGetText: fn(),
+    ReadClipboard: fn(),
   };
 });
 
@@ -151,6 +151,7 @@ describe('the palette', () => {
       'orchestrator',
       'close-session',
       'archive-session',
+      'session-finder',
       'archived-sessions',
       'reopen-closed-session',
       'new-window',

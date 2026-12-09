@@ -292,9 +292,63 @@ const (
 	// only: it is the in-session half of `hived wait`.
 	FrameWaitSession FrameType = 0x4d // C → S, JSON, control
 	FrameWaited      FrameType = 0x4e // S → C, JSON, control
+
+	// Workflow-engine prerequisites (spec 528). ACK answers a control
+	// request that carried a non-zero req_id and has no reply frame of
+	// its own; CANCEL_ACP stops an ACP session's running turn;
+	// LIST_ACP_AGENTS / ACP_AGENTS is the ACP catalog with the user's
+	// ceilings, for a plugin that has no Wails binding to ask.
+	FrameAck           FrameType = 0x4f // S → C, JSON, control
+	FrameCancelAcp     FrameType = 0x50 // C → S, JSON, control
+	FrameListAcpAgents FrameType = 0x51 // C → S, JSON, control
+	FrameAcpAgents     FrameType = 0x52 // S → C, JSON, control
+
+	// Workflow-engine prerequisites, part two (spec 528). PLUGIN_MESSAGE
+	// is the plugin ⇄ GUI side channel and travels both ways. PREPARE_
+	// WORKTREE builds (and optionally merges into) a worktree on a
+	// run-owned branch; COMMIT_WORKTREE commits everything in one.
+	FramePluginMessage    FrameType = 0x53 // C ⇄ S, JSON, control
+	FramePrepareWorktree  FrameType = 0x54 // C → S, JSON, control
+	FramePreparedWorktree FrameType = 0x55 // S → C, JSON, control
+	FrameCommitWorktree   FrameType = 0x56 // C → S, JSON, control
+
+	// Dictation capture HUD (spec 553). SET_FOCUSED_SESSION is a GUI's
+	// "the user is looking at this session" report, which the menu-bar
+	// HUD uses as its default target. The HUD's settings travel in
+	// SET_DICTATION / DICTATION below. None of these carries text for a
+	// session: the HUD delivers through SEND_TO_SESSION, and
+	// TestHUDFramesCarryNoText pins that.
+	FrameSetFocusedSession FrameType = 0x57 // C → S, JSON, control
+	// 0x58 and 0x59 were SET_GLOBAL_HOTKEY / GLOBAL_HOTKEY (contract 36),
+	// a hotkey-only payload. They are retired, not reused: a menu bar
+	// built against them can outlive a daemon upgrade, and would read a
+	// new payload shape on the old number as "hotkey disabled".
+
+	// Pinned responses (spec 566; types in pins.go). ADD_PIN is sent
+	// only on a session connection, for the session its HELLO named.
+	// GET_PINS answers one or more PINS pages; GET_PIN_BODY answers
+	// PIN_BODY. PINS_CHANGED is the delta broadcast to control clients.
+	FrameAddPin      FrameType = 0x5a // C → S, JSON, session mode only
+	FrameAddPinOK    FrameType = 0x5b // S → C, JSON
+	FrameGetPins     FrameType = 0x5c // C → S, JSON, control
+	FramePins        FrameType = 0x5d // S → C, JSON, control
+	FrameGetPinBody  FrameType = 0x5e // C → S, JSON, control
+	FramePinBody     FrameType = 0x5f // S → C, JSON, control
+	FrameUnpin       FrameType = 0x60 // C → S, JSON, control
+	FrameUnpinAll    FrameType = 0x61 // C → S, JSON, control
+	FramePinsChanged FrameType = 0x62 // S → C, JSON, control
+
+	// Dictation settings (spec 573). SET_DICTATION changes the fields it
+	// names and leaves the rest; DICTATION carries all of them to every
+	// control client after WELCOME and on change.
+	FrameSetDictation FrameType = 0x63 // C → S, JSON, control
+	FrameDictation    FrameType = 0x64 // S → C, JSON, control
 )
 
 // ControlRequestFrames lists every frame a control-mode client may send.
+// FramePluginMessage travels both ways but is classified here, once: the
+// classification test wants each frame in exactly one list, and the
+// client-to-daemon direction is the one that needs a gate.
 // It is the parity contract for plugins: a plugin is a control client,
 // so this is exactly what it can do (docs/plugins.md tabulates it and a
 // test keeps the two in step). TestEveryFrameClassified fails when a new
@@ -315,7 +369,10 @@ var ControlRequestFrames = []FrameType{
 	FrameGetAcpTranscript, FramePromptAcp, FrameAnswerPermission,
 	FrameSubmitResult, FrameSetSessionKind, FrameSendToSession,
 	FrameArchiveSession, FrameListArchived, FrameUnarchiveSession, FrameDeleteArchived,
-	FrameWaitSession,
+	FrameWaitSession, FrameCancelAcp, FrameListAcpAgents,
+	FramePluginMessage, FramePrepareWorktree, FrameCommitWorktree,
+	FrameSetFocusedSession, FrameSetDictation,
+	FrameAddPin, FrameGetPins, FrameGetPinBody, FrameUnpin, FrameUnpinAll,
 }
 
 // ControlEventFrames lists every frame the daemon sends on a control
@@ -328,6 +385,9 @@ var ControlEventFrames = []FrameType{
 	FrameTranscriptMatches, FrameTranscriptLines, FramePlanReview,
 	FramePlugins, FramePluginEvent, FrameAcpTranscript,
 	FrameSubmitResultOK, FrameSent, FrameArchived, FrameWaited,
+	FrameAck, FrameAcpAgents, FramePreparedWorktree,
+	FrameDictation,
+	FrameAddPinOK, FramePins, FramePinBody, FramePinsChanged,
 }
 
 // NonControlFrames are the frames that never travel on a control
@@ -458,6 +518,46 @@ func (t FrameType) String() string {
 		return "WAIT_SESSION"
 	case FrameWaited:
 		return "WAITED"
+	case FrameAck:
+		return "ACK"
+	case FrameCancelAcp:
+		return "CANCEL_ACP"
+	case FrameListAcpAgents:
+		return "LIST_ACP_AGENTS"
+	case FrameAcpAgents:
+		return "ACP_AGENTS"
+	case FramePluginMessage:
+		return "PLUGIN_MESSAGE"
+	case FramePrepareWorktree:
+		return "PREPARE_WORKTREE"
+	case FramePreparedWorktree:
+		return "PREPARED_WORKTREE"
+	case FrameCommitWorktree:
+		return "COMMIT_WORKTREE"
+	case FrameSetFocusedSession:
+		return "SET_FOCUSED_SESSION"
+	case FrameSetDictation:
+		return "SET_DICTATION"
+	case FrameDictation:
+		return "DICTATION"
+	case FrameAddPin:
+		return "ADD_PIN"
+	case FrameAddPinOK:
+		return "ADD_PIN_OK"
+	case FrameGetPins:
+		return "GET_PINS"
+	case FramePins:
+		return "PINS"
+	case FrameGetPinBody:
+		return "GET_PIN_BODY"
+	case FramePinBody:
+		return "PIN_BODY"
+	case FrameUnpin:
+		return "UNPIN"
+	case FrameUnpinAll:
+		return "UNPIN_ALL"
+	case FramePinsChanged:
+		return "PINS_CHANGED"
 	case FrameArchiveSession:
 		return "ARCHIVE_SESSION"
 	case FrameListArchived:

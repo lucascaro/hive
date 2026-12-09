@@ -116,6 +116,9 @@ const DECLINES_IN_SINGLE_VIEW = new Set([
   // in the focused terminal.
   'grid-left',
   'grid-right',
+  // commands.ts: the dictation HUD's chord is the OS's (spec 553); one
+  // that reaches the webview is left to the terminal.
+  'dictate-hud',
 ]);
 
 function expectedRan(command: string): boolean {
@@ -133,6 +136,7 @@ const OPENS: Record<string, string> = {
   'archived-sessions': 'archived-sessions',
   'idea-inbox': 'idea-inbox',
   'command-palette': 'command-palette',
+  'session-finder': 'command-palette',
   'keyboard-shortcuts': 'help-overlay',
   'help-modal.shortcuts': 'help-overlay',
   'session.answer-worktree-question': 'choice-dialog',
@@ -150,7 +154,9 @@ async function expectEffect(page: Page, scopeId: string, command: string) {
       .toBe(false);
   }
   const opens = OPENS[command];
-  if (opens) {
+  // A mirrored opener inside its own scope toggles or swaps the list (one
+  // box, two lists); that is held by session-finder.spec.ts.
+  if (opens && opens !== scopeId) {
     await expect
       .poll(() => scopeActive(page, opens), {
         message: `${command} should open ${opens}`,
@@ -412,7 +418,7 @@ for (const platform of PLATFORMS) {
           JSON.stringify({ kind: 'updated', project: p }),
         );
       });
-      await page.keyboard.press(`${M}+Shift+KeyP`);
+      await page.keyboard.press(`${M}+Shift+KeyK`);
       await expect.poll(() => scopeActive(page, 'launcher')).toBe(true);
     });
 

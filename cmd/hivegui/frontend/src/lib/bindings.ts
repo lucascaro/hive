@@ -27,6 +27,7 @@ import {
   type Keys,
 } from './chord.js';
 import { chordLabel } from './chord-label.js';
+import { isWindows } from './platform.js';
 
 /** keymap.json (spec 477). One half per platform family: a macOS
  * rebind never changes the Windows/Linux keys, and the reverse. Each
@@ -111,7 +112,7 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
   { keys: ['Mod+Shift?+=', 'Mod+Shift?++'], command: 'zoom-in' },
   { keys: ['Mod+Shift?+-', 'Mod+Shift?+_'], command: 'zoom-out' },
   { keys: 'Mod+Shift?+0', command: 'zoom-reset' },
-  { keys: 'Mod+Shift+K', command: 'command-palette' },
+  { keys: 'Mod+Shift+P', command: 'command-palette' },
   // ⌘⏎ zooms into the tile you navigated to, from a grid only (the
   // command declines in single view). ONE-WAY on purpose: Claude and
   // Codex bind Cmd+Enter themselves (spec #217), so in single view the
@@ -123,8 +124,9 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
   // same accelerator; Windows/Linux have no native menu, so this is the
   // only path there.
   { keys: 'Mod+Shift?+,', command: 'settings' },
-  { keys: 'Mod+P', command: 'duplicate-session' },
-  { keys: 'Mod+Shift+P', command: 'duplicate-session-choose-tool' },
+  { keys: 'Mod+P', command: 'session-finder' },
+  { keys: 'Mod+K', command: 'duplicate-session' },
+  { keys: 'Mod+Shift+K', command: 'duplicate-session-choose-tool' },
   { keys: 'Mod+T', command: 'new-session' },
   { keys: 'Mod+Shift+T', command: 'new-session-worktree' },
   { keys: 'Mod+Shift+Backspace', command: 'delete-project' },
@@ -133,6 +135,25 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
   { keys: 'Mod+Shift+I', command: 'idea-inbox' },
   // Session messaging (spec 338).
   { keys: 'Mod+Shift+M', command: 'message-session' },
+  // The dictation box (spec 553 on macOS, 575 on Windows). A
+  // SYSTEM-WIDE chord: the menu bar (or, on Windows, one Hive window)
+  // registers it with the OS, which
+  // takes it before any app, Hive included, so it never reaches this
+  // dispatcher in a real build. It lives here anyway so Settings ›
+  // Shortcuts, the help overlay, keymap import and the overlap rules
+  // treat it like every other binding; the GUI converts the effective
+  // chord for the box (app/global-hotkey.ts). [Space], not Space:
+  // ⌥Space types a non-breaking space, so e.key cannot name it.
+  // On Windows, Ctrl+Shift: Ctrl+Alt is AltGr on many layouts (spec 575).
+  // Linux has no dictation box, so no default: a chord nothing registers
+  // would still count as taken and refuse a plugin the same key.
+  {
+    keys: {
+      mac: 'Ctrl+Alt+[Space]',
+      other: isWindows ? 'Ctrl+Shift+[Space]' : [],
+    },
+    command: 'dictate-hud',
+  },
   // ⌥⌘B on macOS, where the ⌥ spelling needs [KeyB] (⌥B types '∫'). Off
   // macOS Ctrl+Alt+Shift, like activity-grid above: AltGr reports as
   // Ctrl+Alt, so a bare Ctrl+Alt chord would lose a layout's character.

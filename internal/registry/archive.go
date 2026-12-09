@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/lucascaro/hive/internal/agent"
@@ -32,6 +33,11 @@ func ArchivedDir(stateDir string) string {
 var (
 	syncFile = func(f *os.File) error { return f.Sync() }
 	syncDir  = func(dir string) error {
+		// Windows cannot open a directory for Sync (Access is denied);
+		// NTFS journals the rename itself, so there is nothing to flush.
+		if runtime.GOOS == "windows" {
+			return nil
+		}
 		d, err := os.Open(dir)
 		if err != nil {
 			return err
@@ -46,34 +52,7 @@ var (
 // directory. writeAtomic does not fsync, which is fine for an undo
 // record but not for the only copy of a session the user put away.
 func writeDurable(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := syncFile(f); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return syncDir(dir)
+	return writeFile(path, data, true)
 }
 
 // writeArchiveLocked records the entry as archived. Called under r.mu
@@ -233,13 +212,18 @@ func (r *Registry) removeArchivedWorktree(t Tombstone, force bool) (removed bool
 
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()
-	root, rerr := worktree.Root(cwd)
+	root, rerr := rootOfProject(cwd)
 	if rerr != nil || !worktree.IsManaged(root, wt) {
 		log.Printf("registry: delete archived %s: cannot establish a managed worktree for %s; keeping it", t.Meta.ID, wt)
 		return false, nil
 	}
 	if !force {
-		if dirty, _ := worktree.HasUncommitted(wt); dirty {
+		// Fail closed: an unanswerable status is not a clean one.
+		dirty, derr := worktree.HasUncommitted(wt)
+		if derr != nil {
+			return false, fmt.Errorf("%w: cannot check worktree: %v", ErrWorktreeDirty, derr)
+		}
+		if dirty {
 			return false, ErrWorktreeDirty
 		}
 	}

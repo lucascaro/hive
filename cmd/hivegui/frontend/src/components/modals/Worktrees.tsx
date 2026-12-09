@@ -28,7 +28,9 @@ import {
   renameWorktreeTo,
   worktreesProjectId,
 } from '../../app/modals/worktrees.js';
+import { relativeAge } from '../../lib/ideas.js';
 import {
+  ageParts,
   branchStatusLabel,
   canDelete,
   canRename,
@@ -238,6 +240,25 @@ function Subject({ subject }: { subject?: string }): ReactNode {
   );
 }
 
+// How old the row's work is: "committed 3w ago · edited 2h ago". The
+// whole point is spotting abandoned worktrees at a glance, so it sits
+// on its own line; the exact time is one hover away. Renders nothing
+// when the daemon sent no times (an older daemon).
+function RowAge({ row }: { row: WorktreeInfo | BranchInfo }): ReactNode {
+  const parts = ageParts(row);
+  if (parts.length === 0) return null;
+  return (
+    <span className="worktree-age">
+      {parts.map((p, i) => (
+        <span key={p.verb} title={new Date(p.iso).toLocaleString()}>
+          {i > 0 ? ' · ' : ''}
+          {p.verb} {relativeAge(p.iso)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function WorktreeRow({
   w,
   renaming,
@@ -340,6 +361,7 @@ function WorktreeRow({
             {occupants.length > 0 ? (
               <span className="worktree-sessions">{occupants.join(', ')}</span>
             ) : null}
+            <RowAge row={w} />
             <Subject subject={w.subject} />
           </>
         )}
@@ -404,6 +426,7 @@ function BranchRow({ b }: { b: BranchInfo }): ReactNode {
       <div className="worktree-main">
         <span className="worktree-name">{b.name}</span>
         <span className="worktree-status">{branchStatusLabel(b)}</span>
+        <RowAge row={b} />
         <Subject subject={b.subject} />
       </div>
       {b.merged ? <span className="worktree-badge merged">merged</span> : null}
