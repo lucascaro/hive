@@ -416,8 +416,15 @@ export async function CreateSession(o: Partial<MockCreateSessionOpts> = {}) {
   // (wire.PhaseStarting) and only later reports it ready. Mirror that
   // ordering: the GUI gates its attach on it.
   emit('session:event', JSON.stringify({ kind: 'added', session: s }));
+  // Killed mid-create: gone, or inside KillSession's closing hold. The
+  // daemon never takes a closing entry back to ready (Kill deletes it
+  // right after announcing closing, and the create tail discards a
+  // deleted entry), so a create step landing in the hold stands down.
+  // Without this, a kill between the two steps had `closing` repainted
+  // as ready — timing-dependent, so only a slow runner tripped on it.
+  const killed = () => !state.sessions.includes(s) || s.phase === 'closing';
   afterPhaseHold(() => {
-    if (!state.sessions.includes(s)) return; // killed mid-create
+    if (killed()) return;
     if (worktreePath) {
       // Resuming an existing worktree: the daemon ADOPTS it rather
       // than creating one, and the entry must carry the path — an
@@ -450,7 +457,7 @@ export async function CreateSession(o: Partial<MockCreateSessionOpts> = {}) {
       emit('session:event', JSON.stringify({ kind: 'updated', session: s }));
     }
     afterPhaseHold(() => {
-      if (!state.sessions.includes(s)) return;
+      if (killed()) return;
       s.phase = '';
       s.alive = true;
       emit('session:event', JSON.stringify({ kind: 'updated', session: s }));
