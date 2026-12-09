@@ -38,7 +38,9 @@ func TestE2E_CustomAgentLaunches(t *testing.T) {
 		t.Fatalf("mkdir state: %v", err)
 	}
 	cfg := filepath.Join(d.stateDir, agent.CustomFileName)
-	body := `[{"id":"e2e-tool","name":"E2E Tool","cmd":["echo","HIVE_CUSTOM_AGENT_OK"],"color":"#8b5cf6"}]`
+	// The command stays alive after printing: attach is refused once the
+	// PTY has exited, and a bare echo can finish before the test attaches.
+	body := `[{"id":"e2e-tool","name":"E2E Tool","cmd":["sh","-c","echo HIVE_CUSTOM_AGENT_OK; exec cat"],"color":"#8b5cf6"}]`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatalf("write %s: %v", agent.CustomFileName, err)
 	}
@@ -59,8 +61,9 @@ func TestE2E_CustomAgentLaunches(t *testing.T) {
 		t.Errorf("session agent = %q, want %q", ev.Session.Agent, "e2e-tool")
 	}
 
-	// The configured command actually ran in the PTY.
-	a := dialAttach(t, d, ev.Session.ID)
+	// The configured command actually ran in the PTY. Its output may
+	// land before the attach, so read it from the replay too.
+	a := dialAttachNoReplayDrain(t, d, ev.Session.ID)
 	defer a.Close()
 	if _, err := a.WaitForData([]byte("HIVE_CUSTOM_AGENT_OK"), 5*time.Second); err != nil {
 		t.Fatalf("custom agent command did not run: %v", err)
