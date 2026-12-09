@@ -39,3 +39,6 @@ The user wants the engine reviewed and finished. The review comes first, because
 
 ## Open questions
 Which of the remaining B3a, B3d, B4 and B5 items survive the review. How phase C's GUI fits the context sidebar redesign; probably a tab there.
+
+## Decision log
+- **2026-12-09:** The review pass (Desired behavior, step 1) is done. The report is [workflow-engine-review-2026-12](../design-docs/workflow-engine-review-2026-12.md). It finds that "bundled workflow" is not in the design: every workflow is a user `.ts` file, which needs all of B4. It proposes shipping pre-emitted IR instead, which takes B4 off the critical path. It also lists seven verified findings, among them an unstripped `HIVE_WF_TEST_SEAM`, which blocks B5, and a default agent mode that cannot write files. It ends with ten decisions. **All ten decisions are pending the user.** No phase starts until they are made.
