@@ -993,3 +993,33 @@ func TestListWorktrees_Ages(t *testing.T) {
 		t.Errorf("orphan row: %+v", o)
 	}
 }
+
+// A trash dir worktree.Cleanup left half-deleted when the daemon
+// stopped is swept at boot. Nothing else in .worktrees is touched by
+// that rule: a dirty worktree and a near-miss name are kept.
+func TestReclaimOrphanWorktrees_SweepsOnlyTrash(t *testing.T) {
+	skipNonPosix(t)
+	r, p := freshRegistryWithProject(t)
+	dirty := newWorktree(t, p.Cwd, "kept")
+	mustWriteFile(t, filepath.Join(dirty, "unsaved.txt"), "work")
+	trash := filepath.Join(filepath.Dir(dirty), worktree.TrashPrefix+"old-0000abcd")
+	nearMiss := filepath.Join(filepath.Dir(dirty), "hive-trash-not")
+	for _, d := range []string{filepath.Join(trash, "deep"), nearMiss} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, filepath.Join(d, "f"), "x")
+	}
+
+	r.ReclaimOrphanWorktrees(context.Background(), r.ScanOrphanWorktrees())
+
+	if _, err := os.Stat(trash); !os.IsNotExist(err) {
+		t.Errorf("trash dir survived the boot sweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirty, "unsaved.txt")); err != nil {
+		t.Errorf("dirty worktree was swept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nearMiss, "f")); err != nil {
+		t.Errorf("non-trash dir was swept: %v", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +31,10 @@ const (
 	probeConcurrency = 8
 )
 
+// slowGit is how long a git call may take before it is logged. A stall
+// holds the registry's git lock, so the log must show which step ate it.
+const slowGit = 3 * time.Second
+
 // git runs `git -C dir <args…>` through gitCmd with a bounded timeout,
 // returning stdout and stderr combined.
 func git(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
@@ -39,7 +44,11 @@ func git(ctx context.Context, timeout time.Duration, dir string, args ...string)
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.CombinedOutput()
+	start := time.Now()
+	out, err := combinedOutput(cmd)
+	if d := time.Since(start); d > slowGit {
+		log.Printf("worktree: git %s in %s took %s", args[0], dir, d.Round(time.Millisecond))
+	}
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git %s: timed out after %s", args[0], timeout)
 	}
@@ -213,6 +222,25 @@ func MainRoot(dir string) (string, error) {
 		return Root(dir)
 	}
 	return ResolvePath(filepath.Dir(common)), nil
+}
+
+// CommonDir returns the git directory shared by every worktree of the
+// repository dir belongs to. Unlike MainRoot it never guesses where the
+// checkout is: a checkout made with --separate-git-dir keeps its git dir
+// elsewhere, and git records no path back to the checkout. Git runs
+// correctly with -C pointed at this directory, which is all a caller
+// that only needs to prune or delete branches wants.
+func CommonDir(dir string) (string, error) {
+	out, err := git(context.Background(), readTimeout, dir,
+		"rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimSpace(string(out))
+	if common == "" {
+		return "", fmt.Errorf("git rev-parse --git-common-dir in %s: empty", dir)
+	}
+	return common, nil
 }
 
 // BranchInfo describes one local branch. Ahead counts commits not

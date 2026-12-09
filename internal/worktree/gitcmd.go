@@ -6,10 +6,12 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/lucascaro/hive/internal/proc"
 )
@@ -69,7 +71,34 @@ func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) 
 	}
 	cmd := proc.CommandContext(ctx, "git", full...)
 	cmd.Env = gitEnv()
+	// Die with the whole process tree on ctx expiry. `git fetch` forks
+	// ssh and credential helpers that inherit its stdout/stderr; killing
+	// only git leaves them holding the pipe, and Wait would block until
+	// they exit — forever, if one is hung. Callers hold the registry's
+	// git lock across these calls, so one stuck child used to freeze
+	// every close and create behind it.
+	proc.OwnGroup(cmd)
+	cmd.Cancel = func() error { return proc.KillTree(cmd.Process) }
+	cmd.WaitDelay = pipeGrace
 	return cmd, nil
+}
+
+// pipeGrace is how long a git is given to release its output pipes,
+// after a kill or after exiting, before Wait gives up on them.
+const pipeGrace = 2 * time.Second
+
+// combinedOutput is cmd.CombinedOutput that does not mistake a clean
+// exit for a failure. When git exits 0 but a descendant (a background
+// helper such as `git maintenance`, or ssh) still holds the pipe, Go
+// reports exec.ErrWaitDelay once WaitDelay lapses; the command itself
+// succeeded, and treating it as failed would make a good fetch look
+// stale or a created worktree look absent.
+func combinedOutput(cmd *exec.Cmd) ([]byte, error) {
+	out, err := cmd.CombinedOutput()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
+	return out, err
 }
 
 type hooksKey struct{}

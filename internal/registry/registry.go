@@ -2044,7 +2044,7 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 		ac.agent.Close()
 	}
 	// Order: PTY first (releases any FD/cwd handles into the
-	// worktree), worktree second (now safe to git worktree remove),
+	// worktree, and lets Windows rename it aside), worktree second,
 	// metadata last (so a crash mid-cleanup leaves a recoverable
 	// orphan that the next daemon-startup scan reclaims).
 	if sess != nil {

@@ -375,8 +375,8 @@ func (r *Registry) linkIdeaToSession(ideaID, sessionID string) {
 // an entry that no longer exists. Never runs for an adopted worktree —
 // that directory belongs to a sibling session.
 //
-// Two ownership checks, because this is `git worktree remove --force`
-// plus os.RemoveAll and a wrong call destroys uncommitted work:
+// Two ownership checks, because this is worktree.Cleanup (the directory
+// is deleted) and a wrong call destroys uncommitted work:
 //
 //   - wtCreated: nothing may have occupied the path before this plan's
 //     add. Parking made that distinction matter — a parked create
@@ -394,7 +394,7 @@ func (r *Registry) discardWorktree(p createPlan) {
 	if !p.wtCreated {
 		// No directory of ours to remove — but the add may still have
 		// created the branch before failing, and that branch is ours.
-		if p.wtBranchCreated {
+		if p.wtBranchCreated && p.projectCwd != "" {
 			if root, err := worktree.Root(p.projectCwd); err == nil {
 				r.gitMu.Lock()
 				r.discardBranchLocked(root, p)
@@ -412,9 +412,22 @@ func (r *Registry) discardWorktree(p createPlan) {
 		}
 	}
 	r.mu.Unlock()
-	root, err := worktree.Root(p.wtPath)
+	// The repo, resolved BEFORE Cleanup deletes the worktree: Root(wtPath)
+	// is the worktree itself, so the prune and branch delete that follow
+	// would run from a directory that is gone. The shared git dir is
+	// derived from the worktree rather than projectCwd, which is empty
+	// when the project was removed mid-create (and `git -C ""` would act
+	// on whatever repo the daemon runs in), and it stays correct for a
+	// checkout made with --separate-git-dir. projectCwd is the fallback
+	// for a worktree git can no longer read.
+	root, err := worktree.CommonDir(p.wtPath)
 	if err != nil {
-		return
+		if p.projectCwd == "" {
+			return
+		}
+		if root, err = worktree.Root(p.projectCwd); err != nil {
+			return
+		}
 	}
 	r.gitMu.Lock()
 	defer r.gitMu.Unlock()

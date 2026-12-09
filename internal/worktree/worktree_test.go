@@ -575,6 +575,7 @@ func TestCleanupDoesNotFollowAgentConfigLinks(t *testing.T) {
 	if err := Cleanup(repo, wt); err != nil {
 		t.Fatalf("Cleanup: %v", err)
 	}
+	waitNoTrash(t, filepath.Dir(wt)) // the delete runs in the background
 	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "skill" {
 		t.Fatalf("Cleanup destroyed the real config: %q, %v", got, err)
 	}
