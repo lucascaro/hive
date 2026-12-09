@@ -983,6 +983,16 @@ describe('keyboard', () => {
   // Ages are what a cleanup pass reads: commit always, edit only on a
   // dirty worktree, exact time on hover.
   it('shows commit and edit ages with the exact time on hover', async () => {
+    // PROBE (temporary): where does this test's Windows time go?
+    const tp = (label: string, f: () => unknown) => {
+      const t0 = performance.now();
+      f();
+      console.log(`PROBE ${label} ${(performance.now() - t0).toFixed(1)}ms`);
+    };
+    tp('toLocaleString#1', () => new Date().toLocaleString());
+    tp('toLocaleString#2', () => new Date(0).toLocaleString());
+    tp('Intl.DateTimeFormat#1', () => new Intl.DateTimeFormat().format(0));
+    const tStart = performance.now();
     const commit = new Date(Date.now() - 21 * 86_400_000).toISOString();
     const edit = new Date(Date.now() - 2 * 3600_000).toISOString();
     await openWith(
@@ -1014,6 +1024,7 @@ describe('keyboard', () => {
     expect(branchRows()[0].querySelector('.worktree-age')?.textContent).toBe(
       'committed 3w ago',
     );
+    console.log(`PROBE body ${(performance.now() - tStart).toFixed(1)}ms`);
   });
 
   // An older daemon sends no times: no age line, not an empty one.
