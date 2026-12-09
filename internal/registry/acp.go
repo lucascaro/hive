@@ -521,13 +521,7 @@ func (r *Registry) watchACPExit(id string, as *acpSession) {
 	if msg := as.agent.LastError(); msg != "" && e.LastError == "" {
 		e.LastError = "ACP adapter exited: " + msg
 	}
-	prev := e.stateSnapshot()
-	e.machine().Exit()
-	logStateLocked(e, prev, e.stateSnapshot(), "exit")
-	if now := e.stateSnapshot(); now.State != prev.State {
-		e.recordStateLocked(now.State)
-	}
-	r.settleSendStateLocked(e, prev, e.stateSnapshot())
+	r.recordExitLocked(e)
 	r.broadcastACPLocked(e, nil, false)
 	info := e.Info()
 	r.mu.Unlock()
@@ -535,7 +529,9 @@ func (r *Registry) watchACPExit(id string, as *acpSession) {
 }
 
 // stopACP closes the entry's adapter, if any, and waits for it to go,
-// clearing e.acp itself so watchACPExit records no error.
+// clearing e.acp itself so watchACPExit records no error. The exit is
+// recorded here instead, so a restart's history always shows the old
+// adapter exiting before the new one's state.
 func (r *Registry) stopACP(id string, as *acpSession) {
 	if as == nil {
 		return
@@ -543,6 +539,7 @@ func (r *Registry) stopACP(id string, as *acpSession) {
 	r.mu.Lock()
 	if e, ok := r.entries[id]; ok && e.acp == as {
 		e.acp = nil
+		r.recordExitLocked(e)
 	}
 	r.mu.Unlock()
 	as.agent.Close()

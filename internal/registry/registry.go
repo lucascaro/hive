@@ -1689,22 +1689,19 @@ func (r *Registry) Restart(id string) error {
 	// Tear down the current PTY. watchSessionExit also observes the
 	// close, but it races with our Revive call below — Revive's
 	// "already alive" guard short-circuits if e.sess hasn't been
-	// cleared yet. Wait for the readLoop to drain, then clear e.sess
-	// ourselves under the lock so Revive sees a vacant slot.
-	// watchSessionExit will then no-op (it checks e.sess == sess).
+	// cleared yet. Wait for the readLoop to drain, then unbind the
+	// session ourselves under the lock so Revive sees a vacant slot.
+	// Whichever of us and watchSessionExit takes r.mu first while
+	// e.sess is still this session runs sessionGoneLocked, so the exit
+	// is recorded exactly once whoever wins; the loser sees e.sess
+	// moved on and no-ops. No broadcast here: the phase still reads
+	// restarting, and Revive's broadcast follows.
 	if sess != nil {
 		_ = sess.Close()
 		<-sess.Done()
 		r.mu.Lock()
 		if e2, ok := r.entries[id]; ok && e2.sess == sess {
-			e2.sess = nil
-			e2.dropSendStateLocked()
-			// watchSessionExit will no-op, so cancel the old agent's
-			// review here; Revive's broadcast withdraws it in every GUI.
-			if e2.planReview != nil {
-				e2.planReview.finish(wire.PlanReviewDecision{Status: wire.PlanReviewCancelled})
-				e2.planReview = nil
-			}
+			r.sessionGoneLocked(e2)
 		}
 		r.mu.Unlock()
 	}
@@ -1771,28 +1768,57 @@ func (r *Registry) Restart(id string) error {
 // by readLoop's defer.
 func (r *Registry) watchSessionExit(id string, sess *session.Session) {
 	<-sess.Done()
+	if h := watchExitHookForTest.Load(); h != nil {
+		after := (*h)(sess)
+		defer after()
+	}
 	r.mu.Lock()
 	e, ok := r.entries[id]
 	if !ok || e.sess != sess {
 		r.mu.Unlock()
 		return
 	}
-	e.sess = nil
-	// The process is gone: record it before Info() is rendered below,
-	// so the same broadcast carries both Alive:false and the exited
-	// state. Done inline rather than through a session hook because
-	// this is the one place that already owns the exit path.
+	r.sessionGoneLocked(e)
+	info := e.Info()
+	r.mu.Unlock()
+	r.broadcast(wire.SessionEventUpdated, info)
+}
+
+// recordExitLocked moves the entry's state machine to exited and records
+// the step in the state history (once: an entry already exited records
+// nothing). This path does not go through announceStateLocked, so the
+// messaging half of the change is settled here: an armed session that
+// was working pings, and the queue and its timer die with the process.
+// r.mu must be held.
+func (r *Registry) recordExitLocked(e *Entry) {
 	prev := e.stateSnapshot()
 	e.machine().Exit()
 	logStateLocked(e, prev, e.stateSnapshot(), "exit")
 	if now := e.stateSnapshot(); now.State != prev.State {
 		e.recordStateLocked(now.State)
 	}
-	// This path does not go through announceStateLocked, so the
-	// messaging half of the change is settled here: an armed session
-	// that was working pings, and the queue and its timer die with the
-	// process.
 	r.settleSendStateLocked(e, prev, e.stateSnapshot())
+}
+
+// watchExitHookForTest, when set, runs in watchSessionExit after the
+// session is done and before it takes r.mu, so a test can make Restart's
+// teardown win the race for the lock; the func it returns runs when the
+// watcher returns.
+var watchExitHookForTest atomic.Pointer[func(*session.Session) func()]
+
+// sessionGoneLocked unbinds the entry's exited PTY session and settles
+// everything that dies with the process, recording the exit in the state
+// history. r.mu must be held, and e.sess must still be the session that
+// exited: watchSessionExit and Restart's teardown each check that, so
+// one exit is recorded once.
+func (r *Registry) sessionGoneLocked(e *Entry) {
+	id := e.ID
+	e.sess = nil
+	// The process is gone: record it before the caller renders Info(),
+	// so the same broadcast carries both Alive:false and the exited
+	// state. Done inline rather than through a session hook because
+	// this is the one place that already owns the exit path.
+	r.recordExitLocked(e)
 	// Stop any post-spawn AgentSessionID capture that's still
 	// polling — the session is gone, no point waiting for codex's
 	// rollout file. The capture goroutine will return ctx.Canceled
@@ -1817,9 +1843,6 @@ func (r *Registry) watchSessionExit(id string, sess *session.Session) {
 		e.planReview.finish(wire.PlanReviewDecision{Status: wire.PlanReviewCancelled})
 		e.planReview = nil
 	}
-	info := e.Info()
-	r.mu.Unlock()
-	r.broadcast(wire.SessionEventUpdated, info)
 }
 
 // Kill terminates the session and removes its entry from the registry.

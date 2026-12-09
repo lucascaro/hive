@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -681,39 +679,20 @@ func TestWaitSessionReportsTheFirstWantedStateInOrder(t *testing.T) {
 	}
 }
 
-// An exit followed by a revive leaves the session alive and idle again, so
-// only the history shows it exited.
+// A restart's exit followed by its revive leaves the session alive and
+// idle again, so only the history shows it exited. Restart records the old
+// process's exit itself, whichever of its teardown and the exit watcher
+// takes the registry lock first, so the wait always sees it.
 func TestWaitSessionSeesAnExitThatWasRevivedBeforeItLooked(t *testing.T) {
 	f := newOrchFixture(t, false)
-	// A target that exits on cue. Restart's own teardown is not used for
-	// the exit: it races watchSessionExit for the registry lock, and only
-	// the watcher records the exit in the history.
-	flag := filepath.Join(t.TempDir(), "exit")
-	e, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "short", Agent: "claude", Shell: testShell, Cols: 80, Rows: 24,
-		Cmd: []string{"/bin/sh", "-c", "while [ ! -e " + flag + " ]; do sleep 0.05; done"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.target = f.d.mustInfo(t, e.ID)
 	taken, release := f.parkConsumer(t)
 	c := f.startWait(t, wire.WaitSessionReq{SessionID: f.target.ID, States: []string{wire.StateExited}})
 	f.provoke(t, taken)
-	if err := os.WriteFile(flag, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(5 * time.Second); f.d.mustInfo(t, e.ID).State != wire.StateExited; {
-		if time.Now().After(deadline) {
-			t.Fatal("target never exited")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 	respawnAsCat(t)
-	if err := f.d.reg.Restart(f.target.ID); err != nil { // revives the exited session
+	if err := f.d.reg.Restart(f.target.ID); err != nil {
 		t.Fatal(err)
 	}
-	if info, ok := f.d.sessionInfo(f.target.ID); !ok || info.State == wire.StateExited {
+	if info, ok := f.d.sessionInfo(f.target.ID); !ok || !info.Alive || info.State == wire.StateExited {
 		t.Fatalf("restart left the session %+v (found %v); the test needs it revived", info, ok)
 	}
 	release()
