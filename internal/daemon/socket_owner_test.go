@@ -5,7 +5,12 @@
 package daemon
 
 import (
+	"context"
+	"errors"
+	"net"
 	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -54,5 +59,50 @@ func TestRemoveOwnSocketRemovesADeadSocket(t *testing.T) {
 
 	if _, err := os.Stat(sock); !os.IsNotExist(err) {
 		t.Fatalf("stat after removeOwnSocket = %v, want not-exist", err)
+	}
+}
+
+// probeListener records, at the moment the control listener closes,
+// whether the events socket file is already gone.
+type probeListener struct {
+	net.Listener
+	evsock     string
+	evsockGone bool
+	once       sync.Once
+}
+
+func (p *probeListener) Close() error {
+	p.once.Do(func() {
+		_, err := os.Stat(p.evsock)
+		p.evsockGone = errors.Is(err, os.ErrNotExist)
+	})
+	return p.Listener.Close()
+}
+
+// The events listener must be closed (and so unlinked: Go's
+// UnixListener.Close removes its path) BEFORE the control listener.
+// The control socket going quiet is what lets a replacement daemon
+// bind, and an events-listener close landing after that unlinks the
+// replacement's .events by path, so its children cannot report.
+func TestEventsSocketUnlinkedBeforeControlSocketCloses(t *testing.T) {
+	skipOnWindows(t)
+	for _, viaRun := range []bool{true, false} {
+		tmp := shortTempDir(t)
+		d, err := New(Config{SocketPath: filepath.Join(tmp, "s"), StateDir: filepath.Join(tmp, "state")})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		probe := &probeListener{Listener: d.ln, evsock: d.evsock}
+		d.ln = probe
+		if viaRun {
+			done := make(chan struct{})
+			go func() { defer close(done); _ = d.Run(context.Background()) }()
+			d.Shutdown()
+			<-done
+		}
+		_ = d.Close()
+		if !probe.evsockGone {
+			t.Errorf("viaRun=%v: events socket still on disk when the control listener closed", viaRun)
+		}
 	}
 }

@@ -491,8 +491,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-d.shutdown:
 		}
-		_ = d.ln.Close()
-		_ = d.lnEvents.Close()
+		d.closeListeners()
 	}()
 	go func() {
 		for {
@@ -667,12 +666,7 @@ func (d *Daemon) Close() error {
 	if d.pluginMsgs != nil {
 		d.pluginMsgs.Close()
 	}
-	if d.ln != nil {
-		_ = d.ln.Close()
-	}
-	if d.lnEvents != nil {
-		_ = d.lnEvents.Close()
-	}
+	d.closeListeners()
 	if d.reg != nil {
 		_ = d.reg.Close()
 	}
@@ -693,6 +687,21 @@ func (d *Daemon) Close() error {
 func closeStateLock(f *os.File) {
 	if f != nil {
 		_ = f.Close()
+	}
+}
+
+// closeListeners closes the events listener BEFORE the control one.
+// Go's UnixListener.Close unlinks its path unconditionally, and the
+// control socket going quiet is what lets a replacement daemon bind
+// both paths; an events close landing after that would unlink the
+// replacement's .events. Idempotent: Run's teardown and Close both
+// call it, and a listener unlinks only on its first Close.
+func (d *Daemon) closeListeners() {
+	if d.lnEvents != nil {
+		_ = d.lnEvents.Close()
+	}
+	if d.ln != nil {
+		_ = d.ln.Close()
 	}
 }
 
