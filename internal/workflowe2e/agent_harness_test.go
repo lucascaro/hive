@@ -6,6 +6,7 @@ package workflowe2e
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,6 +32,10 @@ func TestMain(m *testing.M) {
 		acptest.Main()
 		return
 	}
+	// Never run the developer's real `claude --version`.
+	agent.SetClaudeVersionProbeForTest(func() ([]byte, error) {
+		return nil, errors.New("claude --version is not run under test")
+	})
 	var cleanup func()
 	if runtime.GOOS != "windows" {
 		cleanup = fakeLoginShell()

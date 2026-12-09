@@ -6,6 +6,7 @@ package registry
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/lucascaro/hive/internal/acp/acptest"
+	"github.com/lucascaro/hive/internal/agent"
+	"github.com/lucascaro/hive/internal/session"
 )
 
 // No registry test may reach the network: gh is stubbed out for the
@@ -24,7 +27,39 @@ func TestMain(m *testing.M) {
 		return
 	}
 	ghMergedLookup = func(string) ghMerged { return nil }
+	refuseRealAgents()
 	os.Exit(m.Run())
+}
+
+// refuseRealAgents makes any spawn whose argv starts with a built-in
+// agent's binary (claude, codex, …) fail instead of exec'ing it, as
+// does any ACP adapter launch, and stubs the `claude --version` probe:
+// a unit test must never start the developer's real agent CLI. A test
+// that needs an agent argv stubs the spawn (captureStartSession, or
+// acpCommand for ACP), which replaces this guard. The daemon package's
+// TestMain installs the same guard.
+func refuseRealAgents() {
+	bins := map[string]bool{}
+	for _, d := range agent.All() {
+		for _, argv := range [][]string{d.Cmd, d.ResumeCmd} {
+			if len(argv) > 0 {
+				bins[argv[0]] = true
+			}
+		}
+	}
+	// ACP adapters (npx -y <adapter>) launch outside the PTY seam.
+	acpCommand = func(agent.Def) ([]string, []string) {
+		return []string{"/hive-test-refuses-real-acp-adapter"}, nil
+	}
+	agent.SetClaudeVersionProbeForTest(func() ([]byte, error) {
+		return nil, errors.New("claude --version is not run under test")
+	})
+	SetStartSessionForTest(func(opts session.Options) (*session.Session, error) {
+		if len(opts.Cmd) > 0 && bins[filepath.Base(opts.Cmd[0])] {
+			return nil, fmt.Errorf("test tried to spawn the real agent CLI %q; stub the spawn with SetStartSessionForTest", opts.Cmd)
+		}
+		return session.Start(opts)
+	})
 }
 
 // stubGHMerged makes the GitHub lookup report each branch as merged at

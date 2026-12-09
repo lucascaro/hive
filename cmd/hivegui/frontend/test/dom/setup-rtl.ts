@@ -7,6 +7,14 @@ import { cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { cancelInlineRename } from '../../src/app/inline-rename.js';
 
+// The first locale-aware date format in a process loads ICU's locale and
+// time-zone data. On the Windows runner that one call measured 608ms
+// (vs 0.0ms for the second, ~7ms on macOS) and spikes past the 5s test
+// timeout under load — billed to whichever test formats a date first
+// (worktrees.test.tsx's age tooltip). Pay it here, outside any test's
+// timeout; it is per-process, so later files in a worker pay nothing.
+new Date(0).toLocaleString();
+
 // RTL registers its own afterEach(cleanup) ONLY when a global `afterEach`
 // exists — and vitest.config.js sets `globals: false`, so it never does.
 // Without this, every render() leaves a mounted root behind: React trees

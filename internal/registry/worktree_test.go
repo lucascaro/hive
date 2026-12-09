@@ -107,6 +107,7 @@ func TestCreate_WorktreeNonGitCwd(t *testing.T) {
 func TestCreate_WorktreeHappyPath(t *testing.T) {
 	skipNonPosix(t)
 	r, p := freshRegistryWithProject(t)
+	captureStartSession(t) // Agent "claude": never exec the real CLI
 
 	e, err := r.Create(context.Background(), wire.CreateSpec{
 		ProjectID:   p.ID,
@@ -306,6 +307,7 @@ func TestKill_UnpushedCommits_KeepsWorktree(t *testing.T) {
 func TestCreate_ExplicitCwdInsideWorktree_NoNestedWorktree(t *testing.T) {
 	skipNonPosix(t)
 	r, p := freshRegistryWithProject(t)
+	captureStartSession(t) // Agent "claude": never exec the real CLI
 
 	// Source session: spawns a worktree under p.Cwd/.worktrees/<branch>.
 	src, err := r.Create(context.Background(), wire.CreateSpec{
@@ -596,6 +598,7 @@ func TestDisposeWorktree_RemovesManagedWorktree(t *testing.T) {
 func TestCreate_AdoptedWorktree_InheritsSiblingColor(t *testing.T) {
 	skipNonPosix(t)
 	r, p := freshRegistryWithProject(t)
+	captureStartSession(t) // Agent "claude": never exec the real CLI
 
 	src, err := r.Create(context.Background(), wire.CreateSpec{
 		ProjectID: p.ID, Shell: "/bin/bash", Agent: "claude", UseWorktree: true,
@@ -668,6 +671,7 @@ func TestCreate_AdoptedWorktree_InheritsSiblingColor(t *testing.T) {
 func TestAdoptWorktreeColor_LowestOrderWins(t *testing.T) {
 	skipNonPosix(t)
 	r, p := freshRegistryWithProject(t)
+	captureStartSession(t) // Agent "claude": never exec the real CLI
 
 	src, err := r.Create(context.Background(), wire.CreateSpec{
 		ProjectID: p.ID, Shell: "/bin/bash", Agent: "claude", UseWorktree: true,
