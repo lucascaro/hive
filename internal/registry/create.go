@@ -375,8 +375,8 @@ func (r *Registry) linkIdeaToSession(ideaID, sessionID string) {
 // an entry that no longer exists. Never runs for an adopted worktree —
 // that directory belongs to a sibling session.
 //
-// Two ownership checks, because this is `git worktree remove --force`
-// plus os.RemoveAll and a wrong call destroys uncommitted work:
+// Two ownership checks, because this is worktree.Cleanup (the directory
+// is deleted) and a wrong call destroys uncommitted work:
 //
 //   - wtCreated: nothing may have occupied the path before this plan's
 //     add. Parking made that distinction matter — a parked create

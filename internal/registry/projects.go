@@ -126,7 +126,9 @@ func (r *Registry) ScanOrphanWorktrees() []OrphanWorktreeCandidate {
 
 // ReclaimOrphanWorktrees runs worktree.Cleanup on any candidate that
 // is both unclaimed by a live registry entry AND pristine (no
-// uncommitted changes, no unpushed commits). Idempotent. Run once per
+// uncommitted changes, no unpushed commits), and deletes the trash
+// candidates (worktree.TrashPrefix) a previous daemon moved aside but
+// did not finish deleting. Idempotent. Run once per
 // daemon run, off the accept path, so a SIGKILL'd previous process
 // doesn't leak without holding up boot — the git status calls here
 // are several subprocesses per candidate.

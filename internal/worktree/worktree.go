@@ -360,11 +360,17 @@ var (
 )
 
 // trashAndDelete renames path to a trash sibling and deletes that in the
-// background. It reports whether it did: false when path is missing
-// (so `git worktree remove` still runs and reports a path git does not
-// know) or the rename failed, and the caller must remove path itself.
+// background. It reports whether it did. It only moves what looks like
+// a linked worktree — a real directory (not a symlink) whose .git is a
+// file — so a missing path, a stray directory or a link still goes
+// through `git worktree remove`, which reports a path git does not know
+// as an error. Otherwise, and when the rename fails, it returns false
+// and the caller must remove path itself.
 func trashAndDelete(path string) bool {
-	if _, err := os.Lstat(path); err != nil {
+	if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+		return false
+	}
+	if fi, err := os.Lstat(filepath.Join(path, ".git")); err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
 	trash := filepath.Join(filepath.Dir(path),
@@ -373,8 +379,9 @@ func trashAndDelete(path string) bool {
 		log.Printf("worktree: cannot move %s aside (%v); deleting in place", path, err)
 		return false
 	}
+	del := removeAll // read now: a test may swap it while this runs
 	go func() {
-		if err := removeAll(trash); err != nil {
+		if err := del(trash); err != nil {
 			log.Printf("worktree: deleting %s: %v", trash, err)
 		}
 	}()

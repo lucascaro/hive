@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,78 @@ func TestRemoveTrashRefusesOtherNames(t *testing.T) {
 	}
 	if _, err := os.Stat(trash); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("trash dir survived: %v", err)
+	}
+}
+
+// waitNoTrash waits for every background delete under dir to finish.
+func waitNoTrash(t *testing.T, dir string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		ents, _ := os.ReadDir(dir)
+		busy := false
+		for _, e := range ents {
+			busy = busy || IsTrash(e.Name())
+		}
+		if !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("trash under %s never deleted", dir)
+		}
+	}
+}
+
+// A fallback that cannot delete the directory must say so, not report
+// success with the path still there.
+func TestCleanupFallbackReportsASurvivingDir(t *testing.T) {
+	skipNoGit(t)
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions and a non-root user")
+	}
+	repo := initRepo(t)
+	wt := filepath.Join(repo, ".worktrees", "wt")
+	if err := CreateWorktree(context.Background(), repo, "wt", wt); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	locked := filepath.Join(wt, "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	old := rename
+	rename = func(string, string) error { return errors.New("EBUSY") }
+	t.Cleanup(func() { rename = old })
+
+	if err := Cleanup(repo, wt); err == nil {
+		t.Fatal("Cleanup reported success with the directory still on disk")
+	}
+	if _, err := os.Stat(locked); err != nil {
+		t.Fatalf("precondition: the locked dir should have survived: %v", err)
+	}
+}
+
+// Only a linked worktree is moved aside. A directory git does not know
+// as one keeps the old flow, whose `git worktree remove` reports it.
+func TestCleanupDoesNotTrashAStrayDir(t *testing.T) {
+	skipNoGit(t)
+	repo := initRepo(t)
+	stray := filepath.Join(repo, ".worktrees", "stray")
+	if err := os.MkdirAll(stray, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, asked := stubRemoveAll(t)
+	if err := Cleanup(repo, stray); err == nil {
+		t.Error("Cleanup of a path git does not know as a worktree returned nil")
+	}
+	select {
+	case p := <-asked:
+		t.Fatalf("stray dir was moved aside to %s", p)
+	default:
 	}
 }
