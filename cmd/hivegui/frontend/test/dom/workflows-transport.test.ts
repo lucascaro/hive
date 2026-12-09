@@ -372,6 +372,9 @@ describe('loadRunState', () => {
     }));
     engine.seed({
       pageRows: 2,
+      // Several pages: paging must follow the last event's seq, not the
+      // reply's last_seq (the run's, which would skip the rest).
+      eventPageRows: 2,
       runs: [
         run({
           events: [
@@ -390,7 +393,11 @@ describe('loadRunState', () => {
     await loadRunState('r1');
     expect(requests('run.events')).toHaveLength(0);
     await fetchHistory('r1', 'work/each[0]/do');
-    expect(requests('run.events').length).toBeGreaterThan(0);
+    expect(requests('run.events').length).toBeGreaterThan(1);
+    // The engine filters by key, so only this node's events cross the wire.
+    expect(
+      requests('run.events').every((r) => r.data.key === 'work/each[0]/do'),
+    ).toBe(true);
     const hist = workflowsStore.getState().history;
     expect(hist?.status).toBe('ready');
     expect(hist?.events.map((e) => (e.data as { text: string }).text)).toEqual([

@@ -73,6 +73,10 @@ export interface MockWorkflowsSpec {
   runs?: MockRunSpec[];
   /** Rows per run.nodes page (the real cap is bytes). Default 100. */
   pageRows?: number;
+  /** run.retry is refused with this code (e.g. the engine's `recovering`). */
+  retryError?: string;
+  /** Events per run.events page (the real cap is 500 or 48 KiB). */
+  eventPageRows?: number;
   /** node.get output slice length in characters. Default 16384. */
   sliceChars?: number;
   /** Starting a run uses this run (cloned with a fresh id). */
@@ -338,12 +342,12 @@ export class WorkflowsEngine {
       }
       case 'run.get': {
         const r = runOf();
-        if (!r) return this.fail(topic, n, 'not_found', 'no such run');
+        if (!r) return this.fail(topic, n, 'no_such_run', 'no such run');
         return this.reply(topic, n, { run: this.detail(r), ir: r.ir });
       }
       case 'run.nodes': {
         const r = runOf();
-        if (!r) return this.fail(topic, n, 'not_found', 'no such run');
+        if (!r) return this.fail(topic, n, 'no_such_run', 'no such run');
         const rows = [...r.nodes.values()]
           .sort(byKey)
           .filter(
@@ -366,7 +370,8 @@ export class WorkflowsEngine {
         const r = runOf();
         const key = String(data.key);
         const row = r?.nodes.get(key);
-        if (!r || !row) return this.fail(topic, n, 'not_found', 'no such node');
+        if (!r || !row)
+          return this.fail(topic, n, 'no_such_node', 'no such node');
         const facts = this.facts(r, key);
         const full = r.spec.outputs?.[key] ?? '';
         const off = Number(data.offset ?? 0);
@@ -391,14 +396,23 @@ export class WorkflowsEngine {
       }
       case 'run.events': {
         const r = runOf();
-        if (!r) return this.fail(topic, n, 'not_found', 'no such run');
+        if (!r) return this.fail(topic, n, 'no_such_run', 'no such run');
+        // As the engine (topics.ts #runEvents): an optional `key` filter,
+        // and `last_seq` is the RUN's last seq, not the page's, so a
+        // caller pages on its last event's seq.
         const after = Number(data.after_seq ?? 0);
-        const limit = Number(data.limit ?? 500);
-        const evs = r.log.filter((e) => e.seq > after);
+        const limit = Math.min(
+          Number(data.limit ?? 500),
+          this.spec.eventPageRows ?? 500,
+        );
+        const key = data.key === undefined ? undefined : String(data.key);
+        const evs = r.log.filter(
+          (e) => e.seq > after && (key === undefined || e.key === key),
+        );
         const page = evs.slice(0, limit);
         return this.reply(topic, n, {
           events: page,
-          last_seq: page.length ? page[page.length - 1].seq : after,
+          last_seq: r.seq,
           more: evs.length > limit,
         });
       }
@@ -436,7 +450,7 @@ export class WorkflowsEngine {
       }
       case 'run.cancel': {
         const r = runOf();
-        if (!r) return this.fail(topic, n, 'not_found', 'no such run');
+        if (!r) return this.fail(topic, n, 'no_such_run', 'no such run');
         this.reply(topic, n, {});
         this.push(r.run_id, [
           { type: 'run.finished', data: { state: 'cancelled' } },
@@ -445,7 +459,9 @@ export class WorkflowsEngine {
       }
       case 'run.retry': {
         const r = runOf();
-        if (!r) return this.fail(topic, n, 'not_found', 'no such run');
+        if (!r) return this.fail(topic, n, 'no_such_run', 'no such run');
+        if (this.spec.retryError)
+          return this.fail(topic, n, this.spec.retryError, 'try again later');
         this.reply(topic, n, {});
         const failed = [...r.nodes.values()].filter(
           (x) => x.state === 'failed' || x.state === 'interrupted',

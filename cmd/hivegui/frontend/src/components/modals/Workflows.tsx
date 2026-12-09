@@ -727,9 +727,13 @@ function RunView(): ReactNode {
   const runId = useWorkflows((s) => s.runId);
   const run = useWorkflows((s) => s.run);
   const selectedKey = useWorkflows((s) => s.selectedKey);
+  // A refused cancel or retry (`recovering`, a catalog refusal) would
+  // otherwise do nothing visible.
+  const [actionError, setActionError] = useState<unknown>(null);
 
   useEffect(() => {
     if (runId && run?.runId !== runId) void loadRunState(runId);
+    setActionError(null);
   }, [runId, run?.runId]);
 
   // A run that opens on a wait shows the node that is waiting.
@@ -768,11 +772,13 @@ function RunView(): ReactNode {
         { label: 'Keep running', value: 'keep' },
         { label: 'Cancel run', value: 'cancel', danger: true },
       ],
+      // The user asked for this, so Enter answers it (AGENTS.md, Feedback
+      // on Action); Retry undoes it.
+      defaultValue: 'cancel',
     });
     if (choice === 'cancel') {
-      request('run.cancel', { run_id: runId }).catch(() => {
-        /* the run's own events report how it ended */
-      });
+      setActionError(null);
+      request('run.cancel', { run_id: runId }).catch(setActionError);
     }
   };
 
@@ -793,7 +799,8 @@ function RunView(): ReactNode {
           <Button
             label="Retry"
             onClick={() => {
-              request('run.retry', { run_id: runId }).catch(() => {});
+              setActionError(null);
+              request('run.retry', { run_id: runId }).catch(setActionError);
             }}
           />
         ) : null}
@@ -803,6 +810,7 @@ function RunView(): ReactNode {
           {plainText(detail.error)}
         </p>
       ) : null}
+      {actionError ? <ErrorLine error={actionError} /> : null}
       {detail.kept_worktrees?.length ? (
         <p className="hv-wf-muted">
           Kept worktrees with changes:{' '}

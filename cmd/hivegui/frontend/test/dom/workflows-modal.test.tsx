@@ -600,6 +600,15 @@ describe('run view', () => {
     }
   });
 
+  it('a refused retry says why instead of doing nothing', async () => {
+    await toRun({
+      retryError: 'recovering',
+      runs: [{ ...RUN, state: 'failed' }],
+    });
+    fireEvent.click(await dialog().findByRole('button', { name: 'Retry' }));
+    await dialog().findByText('try again later');
+  });
+
   it('cancel run asks through the choice dialog and keeps running on Escape', async () => {
     await toRun({ runs: [RUN] });
     fireEvent.click(
@@ -607,8 +616,9 @@ describe('run view', () => {
     );
     const choices = within(el('choice-dialog'));
     await choices.findByText('Cancel this run?');
+    // Enter answers the action the user asked for.
     expect(document.activeElement).toBe(
-      choices.getByRole('button', { name: 'Keep running' }),
+      choices.getByRole('button', { name: 'Cancel run' }),
     );
     key({ key: 'Escape', code: 'Escape' });
     await waitFor(() =>

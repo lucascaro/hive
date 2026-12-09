@@ -210,7 +210,7 @@ The modal body reads `plugins.find(p => p.id === 'workflows')` from the store.
 4. **Run.** `loadRunState(runId)` (Transport): `run.get` provides `run` and `ir`; node, loop and map state come from the `run.nodes` pages with buffered live events applied on top, then the live stream continues.
    - **What "replayed" means now (spec criterion 4).** A finished run is shown from its stored `run.nodes` rows, which *are* its final state; nothing is re-folded from seq 0. A live run and a finished run go through the same path (rows + events with `seq > last_seq`); for a finished run there are simply no later events. C has no timeline or scrubber (spec non-goal), so no view needs the event history beyond one node's detail pane.
 
-   Header: run state icon + word, workflow name, start time, **source changed since this run started** chip when `source_changed`, **Cancel run** (choice dialog, safe first choice "Keep running"), **Retry** only for `failed`/`cancelled`. Body: the overlaid graph and `NodeDetail` for the selected key.
+   Header: run state icon + word, workflow name, start time, **source changed since this run started** chip when `source_changed`, **Cancel run** (choice dialog; Enter answers "Cancel run" per the post-#578 AGENTS.md rule, Esc keeps running), **Retry** only for `failed`/`cancelled`. Body: the overlaid graph and `NodeDetail` for the selected key.
 
 ### Mockups (ASCII; the real layout is validated in Chromium, see Tests)
 

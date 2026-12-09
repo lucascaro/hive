@@ -475,9 +475,8 @@ export function getNode(
 }
 
 const HISTORY_KEEP = 200;
-// ponytail: run.events has no key filter, so a chatty run costs several
-// pages the first time a pane opens. Capped; add a server-side key filter
-// if panes feel slow.
+// The engine filters run.events by key; the cap only bounds a node with a
+// very long history.
 const HISTORY_MAX_PAGES = 50;
 const isHistory = (t: string): boolean =>
   t.startsWith('agent.') || t === 'check.output';
@@ -500,15 +499,18 @@ export async function fetchHistory(runId: string, key: string): Promise<void> {
         events: RunEvent[];
         last_seq: number;
         more: boolean;
-      }>('run.events', { run_id: runId, after_seq: after, limit: 500 });
+      }>('run.events', { run_id: runId, key, after_seq: after, limit: 500 });
       const h = workflowsStore.getState().history;
       if (!h || h.runId !== runId || h.key !== key) return; // pane moved on
       mine = keep([
         ...mine,
         ...page.events.filter((e) => e.key === key && isHistory(e.type)),
       ]);
-      if (!page.more) break;
-      after = page.last_seq;
+      // The reply's last_seq is the run's, not this page's: paging on it
+      // would skip every event between the two.
+      const last = page.events.at(-1);
+      if (!page.more || !last) break;
+      after = last.seq;
     }
     const h = workflowsStore.getState().history;
     if (!h || h.runId !== runId || h.key !== key) return;
