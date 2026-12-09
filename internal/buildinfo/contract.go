@@ -28,6 +28,15 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	44 — A restart always records the old process's exit in the state
+//	    history before the respawn's reset to idle (it was recorded only
+//	    when the exit watcher beat Restart's teardown to the registry
+//	    lock, and never for an ACP adapter). `hived wait --state exited`
+//	    spanning a restart answers exited instead of hanging, so a client
+//	    driving an older daemon cannot rely on seeing that exit. A
+//	    restart also keeps an unplaced opening prompt (pending_prompt)
+//	    for the respawned process, and a revived Codex/Copilot session
+//	    with no agent session id captures one from the new process.
 //	43 — Per-project opt-in to the repo's git hooks on worktree
 //	    creation. ProjectInfo, CreateProjectReq and UpdateProjectReq
 //	    gained run_worktree_hooks. An older daemon drops the unknown
@@ -360,7 +369,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 43
+const DaemonContract = 44
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a
