@@ -433,37 +433,8 @@ func (r *Registry) discardWorktree(p createPlan) {
 	defer r.gitMu.Unlock()
 	if err := worktree.Cleanup(root, p.wtPath); err != nil {
 		log.Printf("registry: discarding worktree %s after mid-create kill: %v", p.wtPath, err)
-		// Directory still being deleted: git still lists the worktree
-		// and holds its branch checked out, so the branch delete would
-		// fail. Finish both once the deletion is done.
-		if r.finishAfterRemoval(err, root, p.wtPath, func() { r.discardBranchLocked(root, p) }) {
-			return
-		}
 	}
 	r.discardBranchLocked(root, p)
-}
-
-// finishAfterRemoval handles a worktree.Cleanup that timed out waiting
-// for the directory to be deleted (*worktree.RemovalPendingError). It
-// reports whether err was that case. If so it waits, off the caller's
-// goroutine and without holding gitMu, for the deletion to finish, then
-// takes gitMu, re-runs Cleanup (idempotent: it now prunes the entry)
-// and runs then. For any other err it does nothing and returns false.
-func (r *Registry) finishAfterRemoval(err error, root, wtPath string, then func()) bool {
-	var pending *worktree.RemovalPendingError
-	if !errors.As(err, &pending) {
-		return false
-	}
-	go func() {
-		<-pending.Done
-		r.gitMu.Lock()
-		defer r.gitMu.Unlock()
-		if cerr := worktree.Cleanup(root, wtPath); cerr != nil {
-			log.Printf("registry: finishing removal of %s: %v", wtPath, cerr)
-		}
-		then()
-	}()
-	return true
 }
 
 // discardBranchLocked deletes the branch this plan's own add created.

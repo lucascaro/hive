@@ -69,6 +69,10 @@ type OrphanWorktreeCandidate struct {
 	// what happens for a candidate discovered under a project that has
 	// since been deleted.
 	ProjectID string
+	// Trash marks a directory worktree.Cleanup moved aside and did not
+	// finish deleting before the daemon stopped. It holds no work and is
+	// removed outright.
+	Trash bool
 }
 
 // ScanOrphanWorktrees lists the worktree directories that exist right
@@ -105,7 +109,8 @@ func (r *Registry) ScanOrphanWorktrees() []OrphanWorktreeCandidate {
 			continue
 		}
 		for _, d := range entries {
-			if !d.IsDir() {
+			trash := worktree.IsTrash(d.Name())
+			if !d.IsDir() && !trash {
 				continue
 			}
 			path := filepath.Join(wtDir, d.Name())
@@ -113,7 +118,7 @@ func (r *Registry) ScanOrphanWorktrees() []OrphanWorktreeCandidate {
 				continue // two projects under one repo root
 			}
 			seen[path] = true
-			out = append(out, OrphanWorktreeCandidate{Root: root, Path: path, ProjectID: p.ID})
+			out = append(out, OrphanWorktreeCandidate{Root: root, Path: path, ProjectID: p.ID, Trash: trash})
 		}
 	}
 	return out
@@ -158,6 +163,10 @@ func (r *Registry) ReclaimOrphanWorktrees(ctx context.Context, candidates []Orph
 	for _, c := range candidates {
 		if ctx.Err() != nil {
 			return
+		}
+		if c.Trash {
+			worktree.RemoveTrash(c.Path)
+			continue
 		}
 		if r.worktreeClaimed(c.Path) {
 			continue

@@ -301,31 +301,43 @@ func branchExists(ctx context.Context, repoDir, branch string) bool {
 }
 
 // Cleanup is the v2 idempotent removal helper used by registry.Kill
-// and the daemon-startup orphan reclaim. Runs `git worktree remove
-// --force`, then `os.RemoveAll`, then `git worktree prune` to clean
-// stale admin entries even when the dir was deleted out-from-under us.
-// Tolerates a missing dir / missing repo.
+// and the daemon-startup orphan reclaim. Tolerates a missing dir / missing repo.
+//
+// The directory is first renamed to a hidden trash sibling (TrashPrefix)
+// and deleted in the background. Deleting a large tree (node_modules)
+// can take minutes, and callers hold the registry's git lock: the rename
+// frees the path at once, so the prune and branch delete that follow see
+// the worktree as gone, and a create that reuses the path (Retry) cannot
+// race a deletion still running under it. A trash dir the daemon did not
+// finish deleting is removed by SweepTrash at the next boot.
+//
+// When the rename fails (Windows with a file held open, a mount point)
+// it falls back to `git worktree remove --force` plus a synchronous
+// os.RemoveAll, and reports an error if the directory survived.
 func Cleanup(repoDir, worktreePath string) error {
 	if worktreePath == "" {
 		return errors.New("worktree.Cleanup: empty path")
 	}
-	// Best-effort `worktree remove --force`. If the dir is missing,
-	// git may exit non-zero — that's fine; we just want to make sure
-	// the registered worktree (if any) is gone.
-	removeOut, removeErr := git(context.Background(), mutateTimeout, repoDir,
-		"worktree", "remove", "--force", worktreePath)
-	// Always try the FS removal too — `git worktree remove` may have
-	// succeeded but left a stray dir, or it may have skipped it.
-	if err := removeAllBounded(worktreePath, mutateTimeout); err != nil {
-		// Still deleting in the background. Pruning now would keep the
-		// entry (its directory still exists) and the caller could not
-		// delete the branch (still checked out there), so hand the
-		// decision back: it finishes once Done closes.
-		return err
+	var removeOut []byte
+	var removeErr, fsErr error
+	if !trashAndDelete(worktreePath) {
+		// Best-effort `worktree remove --force`. If the dir is missing,
+		// git may exit non-zero — that's fine; we just want to make sure
+		// the registered worktree (if any) is gone.
+		removeOut, removeErr = git(context.Background(), mutateTimeout, repoDir,
+			"worktree", "remove", "--force", worktreePath)
+		// Always try the FS removal too — `git worktree remove` may have
+		// succeeded but left a stray dir, or it may have skipped it.
+		if err := os.RemoveAll(worktreePath); err != nil {
+			fsErr = fmt.Errorf("removing %s: %w", worktreePath, err)
+		}
 	}
 	// Prune git's admin state regardless of how the above went.
 	if out, err := git(context.Background(), mutateTimeout, repoDir, "worktree", "prune"); err != nil {
 		return fmt.Errorf("git worktree prune: %s", strings.TrimSpace(string(out)))
+	}
+	if fsErr != nil {
+		return fsErr
 	}
 	if removeErr != nil {
 		// Surface the remove error but don't escalate — pruning
@@ -335,38 +347,51 @@ func Cleanup(repoDir, worktreePath string) error {
 	return nil
 }
 
-// RemovalPendingError reports that Cleanup gave up waiting for the
-// directory to be deleted. The deletion continues in the background;
-// Done closes once it has finished, and only then can git's admin entry
-// be pruned and the worktree's branch deleted. Callers that care run
-// Cleanup again after <-Done, which is idempotent.
-type RemovalPendingError struct {
-	Path string
-	Done <-chan struct{}
-}
+// TrashPrefix starts the name of a worktree directory Cleanup has moved
+// aside for deletion. Git refuses a ref component that starts with ".",
+// so no branch-named worktree can carry it.
+const TrashPrefix = ".hive-trash-"
 
-func (e *RemovalPendingError) Error() string {
-	return fmt.Sprintf("removing %s: still running; continuing in background", e.Path)
-}
+// removeAll (the background delete) and rename are swappable so a test
+// can make the delete slow or the rename fail.
+var (
+	removeAll = os.RemoveAll
+	rename    = os.Rename
+)
 
-// removeAll is os.RemoveAll, swappable so a test can make it slow.
-var removeAll = os.RemoveAll
-
-// removeAllBounded is removeAll that gives up after d with a
-// *RemovalPendingError. Callers hold the registry's git lock, and a
-// wedged mount or a huge node_modules tree must not pin it.
-func removeAllBounded(path string, d time.Duration) error {
-	done := make(chan struct{})
-	res := make(chan error, 1)
+// trashAndDelete renames path to a trash sibling and deletes that in the
+// background. It reports whether it did: false when path is missing
+// (so `git worktree remove` still runs and reports a path git does not
+// know) or the rename failed, and the caller must remove path itself.
+func trashAndDelete(path string) bool {
+	if _, err := os.Lstat(path); err != nil {
+		return false
+	}
+	trash := filepath.Join(filepath.Dir(path),
+		fmt.Sprintf("%s%s-%08x", TrashPrefix, filepath.Base(path), rand.Uint32()))
+	if err := rename(path, trash); err != nil {
+		log.Printf("worktree: cannot move %s aside (%v); deleting in place", path, err)
+		return false
+	}
 	go func() {
-		res <- removeAll(path)
-		close(done)
+		if err := removeAll(trash); err != nil {
+			log.Printf("worktree: deleting %s: %v", trash, err)
+		}
 	}()
-	select {
-	case err := <-res:
-		return err
-	case <-time.After(d):
-		return &RemovalPendingError{Path: path, Done: done}
+	return true
+}
+
+// IsTrash reports whether name (a base name) is a trash dir Cleanup made.
+func IsTrash(name string) bool { return strings.HasPrefix(name, TrashPrefix) }
+
+// RemoveTrash deletes a trash dir a stopped daemon left half-deleted.
+// It refuses any path whose base name is not a trash name.
+func RemoveTrash(path string) {
+	if !IsTrash(filepath.Base(path)) {
+		return
+	}
+	if err := removeAll(path); err != nil {
+		log.Printf("worktree: sweeping %s: %v", path, err)
 	}
 }
 

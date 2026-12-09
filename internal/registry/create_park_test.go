@@ -16,7 +16,6 @@ import (
 
 	"github.com/lucascaro/hive/internal/session"
 	"github.com/lucascaro/hive/internal/wire"
-	"github.com/lucascaro/hive/internal/worktree"
 )
 
 // #451: worktree setup failures are put to the user instead of
@@ -1064,62 +1063,6 @@ func TestDiscardWithoutProjectCwdStillCleansTheRepo(t *testing.T) {
 	}
 	if out := gitOutput(t, repo, "branch", "--list", "orphaned"); out != "" {
 		t.Errorf("branch survived discard: %q", out)
-	}
-}
-
-// When the directory takes longer than the bound to delete, Cleanup
-// hands back a *RemovalPendingError. finishAfterRemoval must wait for
-// the deletion, then prune the entry and run the follow-up (the branch
-// delete, which git refuses while the worktree still lists it).
-func TestFinishAfterRemovalPrunesOnceDeletionCompletes(t *testing.T) {
-	skipNonPosix(t)
-	r, p := freshRegistryWithProject(t)
-	repo := p.Cwd
-
-	wt := filepath.Join(repo, ".worktrees", "slowpoke")
-	runGit(t, repo, "worktree", "add", "-q", "-b", "slowpoke", wt)
-
-	done := make(chan struct{})
-	pending := &worktree.RemovalPendingError{Path: wt, Done: done}
-	ran := make(chan struct{})
-	if !r.finishAfterRemoval(pending, repo, wt, func() {
-		if err := worktree.DeleteBranch(repo, "slowpoke", true); err != nil {
-			t.Errorf("DeleteBranch: %v", err)
-		}
-		close(ran)
-	}) {
-		t.Fatal("finishAfterRemoval did not recognise a pending removal")
-	}
-
-	// Nothing may happen while the directory is still being deleted.
-	select {
-	case <-ran:
-		t.Fatal("follow-up ran before the deletion finished")
-	case <-time.After(200 * time.Millisecond):
-	}
-
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
-	close(done)
-	select {
-	case <-ran:
-	case <-time.After(10 * time.Second):
-		t.Fatal("follow-up never ran after the deletion finished")
-	}
-	if out := gitOutput(t, repo, "worktree", "list", "--porcelain"); strings.Contains(out, "slowpoke") {
-		t.Errorf("stale worktree entry survived:\n%s", out)
-	}
-	if out := gitOutput(t, repo, "branch", "--list", "slowpoke"); out != "" {
-		t.Errorf("branch survived: %q", out)
-	}
-}
-
-// Any other error is not this function's business.
-func TestFinishAfterRemovalIgnoresOtherErrors(t *testing.T) {
-	r := freshRegistry(t)
-	if r.finishAfterRemoval(errors.New("boom"), "/r", "/w", func() { t.Error("ran") }) {
-		t.Error("handled a non-pending error")
 	}
 }
 
