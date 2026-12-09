@@ -14,7 +14,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/menubar"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 const (
@@ -50,7 +50,7 @@ const (
 // quitting on purpose and is about to let go, so failing at once would
 // leave no menu bar at all.
 func claimSingleton(wait time.Duration) (release func(), ok bool) {
-	path := filepath.Join(registry.StateDir(), menubar.LockFile)
+	path := filepath.Join(statedir.Path(), menubar.LockFile)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		// No state dir means no daemon either. Refuse rather than
 		// running unlocked: an unlocked hivebar is how you get two.

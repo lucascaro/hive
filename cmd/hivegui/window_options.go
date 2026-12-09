@@ -9,7 +9,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/plugin/pluginassets"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
@@ -31,7 +31,7 @@ func appOptions(a *App, width, height int) *options.App {
 		// the frontend can import() a plugin's module (docs/plugins.md).
 		AssetServer: &assetserver.Options{
 			Assets:  assets,
-			Handler: pluginassets.Handler(registry.StateDir()),
+			Handler: pluginassets.Handler(statedir.Path()),
 		},
 		Menu: buildAppMenu(a),
 		// macOS's native About panel (the app menu's first item) is the

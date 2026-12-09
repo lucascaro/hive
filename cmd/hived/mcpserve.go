@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
-	"github.com/lucascaro/hive/internal/daemon"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -112,7 +112,7 @@ func sessionRoundTrip(env func(string) string, client string, ft wire.FrameType,
 	if sessionID == "" || sock == "" {
 		return nil, errors.New("not started by Hive (no HIVE_SESSION_ID or HIVE_SOCKET)")
 	}
-	if err := daemon.CheckSocketDir(sock); err != nil {
+	if err := statedir.CheckSocketDir(sock); err != nil {
 		return nil, err
 	}
 	conn, err := net.DialTimeout("unix", sock, mcpDialTimeout)

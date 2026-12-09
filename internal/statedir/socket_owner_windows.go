@@ -4,7 +4,7 @@
 
 //go:build windows
 
-package daemon
+package statedir
 
 import "os"
 

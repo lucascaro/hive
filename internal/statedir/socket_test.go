@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Lucas Caro
 // See LICENSE and ADDITIONAL-TERMS.md.
 
-package daemon
+package statedir
 
 import "testing"
 

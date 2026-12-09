@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// LockFile is hivebar's singleton lock, under registry.StateDir().
+// LockFile is hivebar's singleton lock, under statedir.Path().
 //
 // Its contents identify the holder: "<pid> <build id>\n". hivebar writes
 // it (cmd/hivebar/singleton.go) and Spawn reads it to tell whether the

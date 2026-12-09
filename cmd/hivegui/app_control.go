@@ -17,10 +17,10 @@ import (
 	"log"
 	"time"
 
-	hdaemon "github.com/lucascaro/hive/internal/daemon"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/lucascaro/hive/internal/buildinfo"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -34,7 +34,7 @@ import (
 // wait out a cold daemon, while OpenSession runs behind openMu and
 // pays its budget once per session on a grid launch.
 func (a *App) dialHandshake(hello wire.Hello, budget time.Duration) (*wire.Client, error) {
-	conn, err := dialOrSpawn(a.socketPath(), hdaemon.SocketPath(), a.launchDir, budget)
+	conn, err := dialOrSpawn(a.socketPath(), statedir.SocketPath(), a.launchDir, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -192,8 +192,8 @@ func (a *App) socketPath() string {
 	if a.activeSocket != "" {
 		return a.activeSocket
 	}
-	a.activeSocket = hdaemon.ActiveSocketPath()
-	if a.activeSocket != hdaemon.SocketPath() {
+	a.activeSocket = statedir.ActiveSocketPath()
+	if a.activeSocket != statedir.SocketPath() {
 		log.Printf("hivegui: an older hived is serving %s; connecting to it so the stale-daemon banner can offer a restart", a.activeSocket)
 	}
 	return a.activeSocket
