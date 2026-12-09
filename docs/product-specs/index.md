@@ -20,6 +20,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 | P1 | — | Workflow engine: review the design against reality, then finish it | PLAN | [workflow-engine-review-and-completion](workflow-engine-review-and-completion.md) |
 | P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
+| P2 | — | Enforce layer rules in tests; race detector in CI; runtime log rotation | IMPLEMENT | [architecture-guardrails](architecture-guardrails.md) |
 | P2 | — | Orchestration that works the same across agents | PLAN | [cross-agent-orchestration-parity](cross-agent-orchestration-parity.md) |
 | P2 | — | In-house VT emulator (replace hinshun/vt10x) | IMPLEMENT | [in-house-vt-emulator](in-house-vt-emulator.md) |
 | P2 | — | Stop repo-local git config from running code through the daemon | TRIAGE | [repo-local-git-exec-keys](repo-local-git-exec-keys.md) |
