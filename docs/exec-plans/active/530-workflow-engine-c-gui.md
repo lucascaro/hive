@@ -210,7 +210,7 @@ The modal body reads `plugins.find(p => p.id === 'workflows')` from the store.
 4. **Run.** `loadRunState(runId)` (Transport): `run.get` provides `run` and `ir`; node, loop and map state come from the `run.nodes` pages with buffered live events applied on top, then the live stream continues.
    - **What "replayed" means now (spec criterion 4).** A finished run is shown from its stored `run.nodes` rows, which *are* its final state; nothing is re-folded from seq 0. A live run and a finished run go through the same path (rows + events with `seq > last_seq`); for a finished run there are simply no later events. C has no timeline or scrubber (spec non-goal), so no view needs the event history beyond one node's detail pane.
 
-   Header: run state icon + word, workflow name, start time, **source changed since this run started** chip when `source_changed`, **Cancel run** (choice dialog; Enter answers "Cancel run" per the post-#578 AGENTS.md rule, Esc keeps running), **Retry** only for `failed`/`cancelled`. Body: the overlaid graph and `NodeDetail` for the selected key.
+   Header: run state icon + word, workflow name, start time, **source changed since this run started** chip when `source_changed`, **Cancel run** (choice dialog, safe first choice "Keep running"), **Retry** only for `failed`/`cancelled`. Body: the overlaid graph and `NodeDetail` for the selected key.
 
 ### Mockups (ASCII; the real layout is validated in Chromium, see Tests)
 
@@ -589,6 +589,8 @@ Deviations from the plan as written, and why:
 - **e2e-real is deferred.** It needs the embedded `workflows` plugin (B5), the seeded tsgo tarball (B4) and Node 26 on the CI frontend job (A PR3's leg); none is on `main`. The spec, fixture, `globalSetup` change and `ci.yml` bump land with the first PR that can run them. The mock-layer specs cover every surface except the real transport.
 - **`docs/plugins.md` line** (the Workflows panel is the client of these topics) waits for B5's Workflows section, which does not exist yet.
 - **Real-binary `Ctrl+Shift+R` check (Linux WebKitGTK, Windows VM)** not run here; the macOS menu path and the keyboard path are covered by the sweep and dom tests.
+- **2026-12-09 (rebase onto main):** the Cancel-run choice dialog now sets `defaultValue: 'cancel'`, so focus and Enter take **Cancel run** and Esc keeps running. #578 changed the rule after this plan was written: a dialog the user opened defaults to its affirmative action (AGENTS.md, Feedback on Action; same as main's Unpin all). Retry undoes a cancel. The user can veto this.
+- **2026-12-09:** `fetchHistory` now sends `key` (the merged engine filters `run.events` by key) and pages on the last event's `seq`. The engine's `last_seq` is the run's, so paging on it skipped events. The mock engine was aligned with `topics.ts`.
 
 ## Review log
 
