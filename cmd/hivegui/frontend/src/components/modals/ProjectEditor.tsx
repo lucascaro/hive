@@ -25,6 +25,7 @@ import {
   CreateProject,
   LaunchDir,
   PickDirectory,
+  SetProjectWorktreeHooks,
   UpdateProject,
 } from '../../bridge.js';
 import { reportFailure } from '../../app/dom.js';
@@ -68,6 +69,9 @@ function ProjectEditorDialog({
   const [name, setName] = useState(editing?.name ?? '');
   const [cwd, setCwd] = useState(editing?.cwd ?? '');
   const [color, setColor] = useState(editing?.color || DEFAULT_PROJECT_COLOR);
+  const hooksBefore =
+    (editing?.run_worktree_hooks ?? editing?.runWorktreeHooks) === true;
+  const [runHooks, setRunHooks] = useState(hooksBefore);
   const nameRef = useRef<HTMLInputElement>(null);
   const cwdRef = useRef<HTMLInputElement>(null);
 
@@ -130,8 +134,13 @@ function ProjectEditorDialog({
       UpdateProject(editing.id, trimmedName, color, trimmedCwd, -1).catch(
         reportFailure('save project'),
       );
+      if (runHooks !== hooksBefore) {
+        SetProjectWorktreeHooks(editing.id, runHooks).catch(
+          reportFailure('save project'),
+        );
+      }
     } else {
-      CreateProject(trimmedName, color, trimmedCwd).catch(
+      CreateProject(trimmedName, color, trimmedCwd, runHooks).catch(
         reportFailure('create project'),
       );
     }
@@ -160,6 +169,10 @@ function ProjectEditorDialog({
       size="sm"
       title={editing ? 'Edit project' : 'New project'}
       onClose={closeProjectEditor}
+      hints={[
+        { keys: '[enter]', label: 'save' },
+        { keys: '[esc]', label: 'cancel' },
+      ]}
       actions={
         <>
           <Button
@@ -222,6 +235,20 @@ function ProjectEditorDialog({
             />
           </span>
         </label>
+        <label className="settings-check">
+          <input
+            id="project-editor-worktree-hooks"
+            type="checkbox"
+            checked={runHooks}
+            aria-describedby="project-editor-worktree-hooks-hint"
+            onChange={(e) => setRunHooks(e.target.checked)}
+          />
+          <span>Run this repo's git hooks when creating worktrees</span>
+        </label>
+        <p id="project-editor-worktree-hooks-hint" className="settings-hint">
+          Runs post-checkout (for example husky or npm install) on each new
+          worktree. Hooks run outside any agent sandbox, with your permissions.
+        </p>
       </>
     </ModalShell>
   );

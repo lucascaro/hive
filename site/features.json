@@ -43,7 +43,7 @@
   },
   {
     "title": "Click a file path to open it",
-    "blurb": "⌘-click a file path in a session to open it in the OS default app, or ⇧⌘-click to open it in your editor at the clicked line. Paths are only underlined when the file really exists, and anything the OS would run is revealed in the file manager instead of launched.",
+    "blurb": "⌘-click a file path or a file:// link (a local HTML report, say) in a session to open it in the OS default app, or ⇧⌘-click to open it in your editor at the clicked line. Paths are only underlined when the file really exists, and anything the OS would run is revealed in the file manager instead of launched.",
     "status": "shipped",
     "since": "2.10.0"
   },
@@ -196,8 +196,8 @@
     "status": "planned"
   },
   {
-    "title": "Signed and notarized builds",
-    "blurb": "Release zips are SHA-256 verified but not yet signed.",
+    "title": "Signed Windows updates",
+    "blurb": "Windows updates are checked against a SHA-256 manifest today; publisher signatures are coming.",
     "status": "planned"
   },
   {
@@ -245,5 +245,53 @@
     "blurb": "Press ⌘P to search every session by name, window title, branch or project and jump straight to it — with nothing typed, the one you just left is first.",
     "status": "shipped",
     "since": "2.10.0"
+  },
+  {
+    "title": "See how old each worktree is",
+    "blurb": "The Worktrees panel (⌘E) shows when each worktree was last committed to and, if it has uncommitted changes, when they were last edited — newest first, so abandoned ones are easy to spot.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "Quit or restart the menu bar on its own",
+    "blurb": "The menu bar now has Quit Menu Bar, Restart Menu Bar and a Start at Login checkmark that leave your daemon and running agents alone.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "Dictate into a session from any app",
+    "blurb": "On macOS, press ⌃⌥Space anywhere to open a small box, dictate or type into it, check which session it goes to, and press Enter to send it.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "One key to dictate with Handy",
+    "blurb": "With Handy installed, an opt-in setting starts Handy recording as the dictation box opens, and Enter stops it and sends what you said.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "Dictate into a session on Windows",
+    "blurb": "On Windows, press Ctrl+Shift+Space anywhere while Hive is open to dictate or type into the same confirm-before-send box, with the optional Handy switch under Settings › Dictation.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "Waiting sessions first in Go to session",
+    "blurb": "With nothing typed, ⌘P now lists the sessions waiting on you right after the one you just left, so a session that needs you is never buried.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "The sidebar keeps your session in view",
+    "blurb": "Switch sessions any way you like and the sidebar scrolls to it, even inside a collapsed project or worktree group.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
+    "title": "Pinned responses",
+    "blurb": "Claude and Pi pin the answers worth keeping, and they collect, titled and newest first, in a Pinned section of the inspector that you can copy from, unpin, or collapse.",
+    "status": "shipped",
+    "since": "Unreleased"
   }
 ]

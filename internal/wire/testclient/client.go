@@ -204,6 +204,19 @@ func (c *Client) ArchiveSession(id string) error {
 	return c.cli.WriteJSON(wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id})
 }
 
+// ArchiveSessionAck sends ARCHIVE_SESSION as a Request and returns its
+// ACK{req_id, session_id}, which the daemon sends after the ARCHIVED
+// refresh; a refusal is a *RequestError.
+func (c *Client) ArchiveSessionAck(id string, timeout time.Duration) (wire.AckMsg, error) {
+	var out wire.AckMsg
+	_, payload, err := c.Request(wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id}, timeout)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(payload, &out)
+	return out, err
+}
+
 // ListArchivedSessions sends LIST_ARCHIVED. Use AwaitArchived to
 // consume the response.
 func (c *Client) ListArchivedSessions() error {
@@ -424,6 +437,46 @@ func (c *Client) AwaitSent(timeout time.Duration) (wire.SentResp, error) {
 	}
 }
 
+// SetFocusedSession reports a session as the one the user is looking
+// at (spec 553).
+func (c *Client) SetFocusedSession(sessionID string) error {
+	return c.cli.WriteJSON(wire.FrameSetFocusedSession, wire.SetFocusedSessionReq{SessionID: sessionID})
+}
+
+// SetDictation changes the capture-HUD settings req names (spec 573).
+// Every control client then receives DICTATION; use AwaitDictation.
+func (c *Client) SetDictation(req wire.SetDictationReq) error {
+	return c.cli.WriteJSON(wire.FrameSetDictation, req)
+}
+
+// AwaitDictation consumes frames until a DICTATION arrives.
+func (c *Client) AwaitDictation(timeout time.Duration) (wire.Dictation, error) {
+	var d wire.Dictation
+	err := c.awaitSnapshot(wire.FrameDictation, "DICTATION", timeout, &d)
+	return d, err
+}
+
+// GetPins asks for one session's pin headers (spec 566), answered as
+// one or more PINS pages.
+func (c *Client) GetPins(sessionID string) error {
+	return c.cli.WriteJSON(wire.FrameGetPins, wire.GetPinsReq{SessionID: sessionID})
+}
+
+// GetPinBody asks for one pin's body.
+func (c *Client) GetPinBody(sessionID, pinID string) error {
+	return c.cli.WriteJSON(wire.FrameGetPinBody, wire.GetPinBodyReq{SessionID: sessionID, ID: pinID})
+}
+
+// Unpin removes one pin.
+func (c *Client) Unpin(sessionID, pinID string) error {
+	return c.cli.WriteJSON(wire.FrameUnpin, wire.UnpinReq{SessionID: sessionID, ID: pinID})
+}
+
+// UnpinAll removes every pin in a session.
+func (c *Client) UnpinAll(sessionID string) error {
+	return c.cli.WriteJSON(wire.FrameUnpinAll, wire.UnpinAllReq{SessionID: sessionID})
+}
+
 // GetActivity asks for one session's stored tool ring and plan.
 func (c *Client) GetActivity(sessionID string) error {
 	return c.cli.WriteJSON(wire.FrameGetActivity, wire.GetActivityReq{SessionID: sessionID})
@@ -602,6 +655,19 @@ func (c *Client) ListWorktrees(projectID string) error {
 // one of the worktree_* codes.
 func (c *Client) RemoveWorktree(req wire.RemoveWorktreeReq) error {
 	return c.cli.WriteJSON(wire.FrameRemoveWorktree, req)
+}
+
+// RemoveWorktreeAck sends REMOVE_WORKTREE as a Request (req.ReqID is
+// overwritten) and returns its ACK, which follows the WORKTREES
+// inventory; a refusal is a *RequestError carrying the worktree_* code.
+func (c *Client) RemoveWorktreeAck(req wire.RemoveWorktreeReq, timeout time.Duration) (wire.AckMsg, error) {
+	var out wire.AckMsg
+	_, payload, err := c.Request(wire.FrameRemoveWorktree, req, timeout)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(payload, &out)
+	return out, err
 }
 
 // CreateWorktree sends CREATE_WORKTREE.

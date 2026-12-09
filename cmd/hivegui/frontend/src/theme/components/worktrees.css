@@ -120,6 +120,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How old the work is. Same weight as the status line: on a cleanup
+   pass this is the line being read. */
+.worktree-age {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The tip commit subject: what is actually in the branch. Italic, not
    dimmer, sets it apart from the status line above it — so it shares
    --fg-muted with the status line rather than reaching for a second

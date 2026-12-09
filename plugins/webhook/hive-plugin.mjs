@@ -117,6 +117,18 @@ export const Frame = Object.freeze({
   PREPARE_WORKTREE: 0x54,
   PREPARED_WORKTREE: 0x55,
   COMMIT_WORKTREE: 0x56,
+  SET_FOCUSED_SESSION: 0x57,
+  ADD_PIN: 0x5a,
+  ADD_PIN_OK: 0x5b,
+  GET_PINS: 0x5c,
+  PINS: 0x5d,
+  GET_PIN_BODY: 0x5e,
+  PIN_BODY: 0x5f,
+  UNPIN: 0x60,
+  UNPIN_ALL: 0x61,
+  PINS_CHANGED: 0x62,
+  SET_DICTATION: 0x63,
+  DICTATION: 0x64,
 });
 
 const frameName = new Map(Object.entries(Frame).map(([k, v]) => [v, k]));
@@ -141,6 +153,8 @@ export const REQUEST_VERBS = Object.freeze([
   'LIST_ACP_AGENTS',
   'PREPARE_WORKTREE',
   'COMMIT_WORKTREE',
+  'ARCHIVE_SESSION',
+  'REMOVE_WORKTREE',
 ]);
 
 // request() ids are REQUEST_ID_BASE + n, disjoint from small caller-chosen ids.
@@ -171,6 +185,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {'control'|'attach'|'create'} [mode]
  * @property {string} [session_id]
  * @property {object} [create]
+ * @property {string} [session_token] session/event modes only, which a plugin socket does not serve
  */
 
 /**
@@ -277,6 +292,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {string} [phase]
  * @property {string} [title]
  * @property {boolean} [needs_attention]
+ * @property {number} [focused_at] Unix ms of the last GUI focus report (spec 553)
  * @property {boolean} [notify_when_idle]
  * @property {boolean} [orchestrator] the user let this session message its siblings (spec 389)
  * @property {''|'working'|'waiting_input'|'waiting_permission'|'exited'|'error'} [state]
@@ -287,6 +303,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {number} [plan_total]
  * @property {string} [current_tool]
  * @property {number} [subagents_running]
+ * @property {number} [pin_count]
  * @property {string} [kind] "acp" for an ACP session; absent for a terminal session
  * @property {string} [spawned_by] who created the session: "plugin:<id>", "session:<id>", …; absent = the user
  */
@@ -306,6 +323,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {number} order
  * @property {string} [created]
  * @property {Record<string, string>} [worktree_labels]
+ * @property {boolean} [run_worktree_hooks]
  */
 
 /**
@@ -592,8 +610,11 @@ export class HiveConnection extends EventEmitter {
   }
 
   /**
-   * Sends one control frame. Every control verb a GUI has is available:
-   * see the table in docs/plugins.md.
+   * Sends one control frame. Every control verb a GUI has is available
+   * except those a plugin socket refuses with `mode_not_allowed`
+   * (ANSWER_PERMISSION, RESOLVE_PLAN_REVIEW, SEND_TO_SESSION, plugin
+   * install/enable/remove, ...): see "What a plugin cannot do" and the
+   * table in docs/plugins.md.
    * @param {keyof typeof Frame} name
    * @param {object} [payload]
    */
@@ -618,8 +639,9 @@ export class HiveConnection extends EventEmitter {
   }
 
   /**
-   * Opens an attach connection to one session — how a plugin types into
-   * it. Output arrives as 'data' events (Buffers).
+   * Opens an attach connection to one session. Output arrives as 'data'
+   * events (Buffers). On a plugin socket it is read-only: see
+   * Attachment.write.
    * @param {string} sessionId
    */
   attach(sessionId) {
@@ -640,7 +662,12 @@ export class Attachment extends EventEmitter {
     super();
     this.sock = sock;
   }
-  /** Types into the session. @param {string|Buffer} data */
+  /**
+   * Types into the session. A plugin socket refuses this: the first
+   * write is answered with an 'ERROR' event (`mode_not_allowed`) and
+   * nothing reaches the terminal. It works only on Hive's main socket.
+   * @param {string|Buffer} data
+   */
   write(data) {
     this.sock.write(encode(Frame.DATA, Buffer.from(data)));
   }

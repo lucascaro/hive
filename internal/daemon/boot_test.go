@@ -137,6 +137,37 @@ func TestBootRevivesPersistedSessions(t *testing.T) {
 	}
 }
 
+// TestBootReviveLeavesSessionsCreatedAfterBootAlone pins the boot
+// revive's scope: the sessions restored from disk, and nothing else. It
+// runs in the background after New returns, so clients can already
+// create sessions; one that has since exited is dead in PhaseReady,
+// exactly what a restored-but-unrevived entry looks like. The pass used
+// to revive every dead entry it listed, so it silently restarted such a
+// session (and, racing a create, could fork a PTY over a live one).
+// Calling reviveAll after the exit makes the race deterministic.
+func TestBootReviveLeavesSessionsCreatedAfterBootAlone(t *testing.T) {
+	d := newFrameTestDaemon(t)
+	e, err := d.reg.Create(context.Background(), wire.CreateSpec{
+		Name: "done", Shell: "/bin/sh", Cmd: []string{"/bin/sh", "-c", "exit 0"}, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for d.mustInfo(t, e.ID).Alive {
+		if time.Now().After(deadline) {
+			t.Fatal("session never exited")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	d.reviveAll()
+
+	if info := d.mustInfo(t, e.ID); info.Alive {
+		t.Fatalf("boot revive restarted a session created after boot: %+v", info)
+	}
+}
+
 // TestCloseLeavesAReplacementSocketAlone pins the fix for a race the
 // boot chores opened: Close waits on d.ops, so teardown now spans the
 // whole boot instead of the ~100ms the restart spec assumed. That is

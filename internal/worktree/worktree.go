@@ -25,8 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lucascaro/hive/internal/proc"
 )
 
 // IsGitRepo reports whether dir (or any of its parents) is inside a
@@ -101,13 +99,21 @@ func PrepareBase(ctx context.Context, repoDir string) (string, error) {
 	// Confirm `origin` exists before spending time on a fetch.
 	checkCtx, checkCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer checkCancel()
-	if err := proc.CommandContext(checkCtx, "git", "-C", repoDir, "remote", "get-url", "origin").Run(); err != nil {
+	check, err := gitCmd(checkCtx, repoDir, "remote", "get-url", "origin")
+	if err != nil {
+		return "", err
+	}
+	if err := check.Run(); err != nil {
 		return "", nil
 	}
 
 	fetchCtx, fetchCancel := context.WithTimeout(ctx, 10*time.Second)
 	defer fetchCancel()
-	fetchOut, fetchErr := combinedOutput(gitCmd(fetchCtx, "-C", repoDir, "fetch", "--quiet", "origin"))
+	fetch, err := gitCmd(fetchCtx, repoDir, "fetch", "--quiet", "origin")
+	if err != nil {
+		return "", err
+	}
+	fetchOut, fetchErr := combinedOutput(fetch)
 	if fetchErr != nil {
 		// Resolve the cached ref anyway: it is what the user will be
 		// offered as the explicit fallback, and the age is what makes
@@ -139,8 +145,11 @@ func PrepareBase(ctx context.Context, repoDir string) (string, error) {
 func resolveOriginHead(ctx context.Context, repoDir string) string {
 	resolveCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := proc.CommandContext(resolveCtx, "git", "-C", repoDir,
-		"symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output()
+	cmd, err := gitCmd(resolveCtx, repoDir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -267,14 +276,15 @@ func CreateWorktreeAt(ctx context.Context, repoDir, branch, worktreePath, base s
 }
 
 // gitWorktreeAdd runs `git -C repoDir worktree add <args…>` with a 30s
-// timeout and a C locale. The locale pin keeps CreateWorktree's
-// error-text fallback meaningful on non-English systems.
+// timeout. gitCmd's C locale keeps CreateWorktree's error-text fallback
+// meaningful on non-English systems.
 func gitWorktreeAdd(ctx context.Context, repoDir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	full := append([]string{"-C", repoDir, "worktree", "add"}, args...)
-	cmd := gitCmd(ctx, full...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd, err := gitCmd(ctx, repoDir, append([]string{"worktree", "add"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
 	out, err := combinedOutput(cmd)
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("timed out after 30s")
@@ -286,8 +296,8 @@ func gitWorktreeAdd(ctx context.Context, repoDir string, args ...string) ([]byte
 func branchExists(ctx context.Context, repoDir, branch string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return proc.CommandContext(ctx, "git", "-C", repoDir,
-		"rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	cmd, err := gitCmd(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil && cmd.Run() == nil
 }
 
 // Cleanup is the v2 idempotent removal helper used by registry.Kill
@@ -491,28 +501,133 @@ func agentConfigExcludes(worktreePath string) []string {
 // fallback copy from the user's own file needs recorded provenance; a
 // spurious prompt there beats deleting real work.
 func HasUncommitted(worktreePath string) (bool, error) {
+	dirty, _, err := UncommittedStatus(worktreePath)
+	return dirty, err
+}
+
+// UncommittedStatus is HasUncommitted plus how recently the uncommitted
+// work was touched: the newest mtime among the paths git status lists.
+// Same command, same exclusions, same errors — the edit time is read
+// from the list git already produced, one lstat per path, so it costs
+// no extra spawn and can never turn a clean/dirty answer into an error.
+//
+// lastEdit is zero when the worktree is clean, or when no listed path
+// yielded a time. Ignored files never count: git status does not list
+// them.
+func UncommittedStatus(worktreePath string) (dirty bool, lastEdit time.Time, err error) {
 	if _, err := os.Stat(worktreePath); err != nil {
-		return false, nil
+		if os.IsNotExist(err) {
+			return false, time.Time{}, nil
+		}
+		// EACCES, EIO...: we could not look, which is not "clean".
+		return false, time.Time{}, fmt.Errorf("stat worktree: %w", err)
 	}
 	// -uall is load-bearing: without it git collapses an untracked
 	// directory to a single "?? .claude/" entry and never descends far
-	// enough for the pathspec exclusions below to match.
-	args := append([]string{"-C", worktreePath, "status", "--porcelain", "-uall", "--", "."},
+	// enough for the pathspec exclusions below to match. -z keeps a path
+	// holding spaces, quotes or a newline one field.
+	args := append([]string{"status", "--porcelain", "-z", "-uall", "--", "."},
 		agentConfigExcludes(worktreePath)...)
 	// Bounded like the rest of the read path: this runs once per
 	// candidate in the daemon's orphan-worktree scan, and a `git
 	// status` on a wedged repo must not hang it.
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, "git", args...)
-	out, err := cmd.CombinedOutput()
+	cmd, err := gitCmd(ctx, worktreePath, args...)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	// stdout alone is the answer; stderr only explains a failure. Mixed
+	// together, a warning on a successful run would read as a dirty path.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return false, fmt.Errorf("git status: timed out after %s", readTimeout)
+			return false, time.Time{}, fmt.Errorf("git status: timed out after %s", readTimeout)
 		}
-		return false, fmt.Errorf("git status: %s", strings.TrimSpace(string(out)))
+		return false, time.Time{}, fmt.Errorf("git status: %s", strings.TrimSpace(stderr.String()+string(out)))
 	}
-	return len(strings.TrimSpace(string(out))) > 0, nil
+	paths := parseStatusZ(string(out))
+	if len(paths) == 0 {
+		return false, time.Time{}, nil
+	}
+	return true, newestEdit(worktreePath, paths), nil
+}
+
+// parseStatusZ returns the current-side path of every entry in
+// `git status --porcelain -z` output. Each entry is "XY <path>"; a
+// rename or copy (R or C in either column) is followed by one more
+// field holding the source path, which is consumed and dropped — the
+// source no longer exists, and timing it would read a moved file as a
+// deletion.
+func parseStatusZ(out string) []string {
+	fields := strings.Split(out, "\x00")
+	var paths []string
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		xy := f[:2]
+		paths = append(paths, f[3:])
+		if strings.ContainsAny(xy, "RC") {
+			i++
+		}
+	}
+	return paths
+}
+
+// newestEdit returns the newest mtime among paths (relative to root).
+// A path that no longer exists contributes its nearest existing
+// ancestor directory — deleting a file moves its parent's mtime — and
+// that walk never climbs past root. Any other lstat failure skips the
+// path: the edit time is display-only and must never become an error.
+//
+// At most maxEditStats paths are stat'd. git has already walked them
+// all inside its own timeout, so on a local disk this is cheap, but a
+// huge un-ignored tree on a slow filesystem must not stall the panel:
+// past the cap the edit time comes from the paths already read.
+// ponytail: count cap, not a deadline. Add a time budget only if a slow
+// filesystem shows up with fewer than maxEditStats dirty paths.
+func newestEdit(root string, paths []string) time.Time {
+	if len(paths) > maxEditStats {
+		paths = paths[:maxEditStats]
+	}
+	var newest time.Time
+	for _, rel := range paths {
+		t, ok := editTimeOf(root, rel)
+		if ok && t.After(newest) {
+			newest = t
+		}
+	}
+	return newest
+}
+
+// maxEditStats bounds newestEdit. A var only so a test can lower it.
+var maxEditStats = 10_000
+
+func editTimeOf(root, rel string) (time.Time, bool) {
+	rel = filepath.Clean(filepath.FromSlash(rel))
+	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return time.Time{}, false
+	}
+	for {
+		fi, err := os.Lstat(filepath.Join(root, rel))
+		if err == nil {
+			return fi.ModTime(), true
+		}
+		if !os.IsNotExist(err) {
+			return time.Time{}, false
+		}
+		if rel == "." {
+			return time.Time{}, false
+		}
+		// Gone: try the directory that held it. filepath.Dir of a
+		// single-element path is ".", which is root itself — the last
+		// step, so the walk ends inside the worktree.
+		rel = filepath.Dir(rel)
+	}
 }
 
 // AddToGitignore appends pattern as a new line to <gitRoot>/.gitignore,
@@ -548,8 +663,13 @@ func EnsureGitignore(repoRoot string) {
 	}
 	// `git check-ignore -q .worktrees` exits 0 when matched, 1 when
 	// not matched, >1 on error. We only want to add when not matched.
-	cmd := proc.Command("git", "-C", repoRoot, "check-ignore", "-q", ".worktrees")
-	err := cmd.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	cmd, err := gitCmd(ctx, repoRoot, "check-ignore", "-q", ".worktrees")
+	if err != nil {
+		return
+	}
+	err = cmd.Run()
 	if err == nil {
 		return // already covered
 	}

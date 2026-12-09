@@ -85,14 +85,20 @@ Why a wire mode and not a file drop:
   daemon's existing dispatch own the connection lifecycle.
 - **Same binary.** The hook command is `hived hook` — the daemon binary
   in client mode, already on disk next to the GUI, already knows the
-  socket path resolution (`daemon.SocketPath`). No shell script to
+  socket path resolution (`statedir.SocketPath`). No shell script to
   install, no Node dependency for Claude's side.
 - **Authentication by inheritance.** The daemon injects
-  `HIVE_SESSION_ID` and `HIVE_SOCKET` into every session's environment
+  `HIVE_SESSION_ID`, `HIVE_SOCKET` and a fresh per-spawn
+  `HIVE_SESSION_TOKEN` into every session's environment
   (`session.Options.Env`). A hook inherits them from the agent process.
-  The daemon accepts an `AGENT_EVENT` only for a session id it has
-  alive; a stale or forged id is logged and dropped. The socket is
-  already user-only; this is the same trust model as the attach mode.
+  An `event`, `session` or `plan_review` HELLO must carry the id and the
+  token; the
+  daemon checks the token against the one it spawned that session
+  with, refuses the connection otherwise (`session_auth_failed`), and
+  drops any `AGENT_EVENT` naming a different session. So a process can
+  report only for the session it runs in. The socket is already
+  user-only, and the full control socket is not covered by this check
+  (see [agent-orchestration.md](agent-orchestration.md)).
 
 **Since the 2026-09 hardening, `event` is served on its own listener.**
 The daemon binds a second socket beside the control one —
@@ -117,8 +123,12 @@ and only a window running its UI can answer. The agent side below is
 unchanged and stays in core.
 
 - **Requester side.** On the events socket, a `plan_review` connection
-  sends `HELLO{mode:"plan_review"}`, then one `PLAN_REVIEW_REQUEST`
-  (0x32), and the daemon later writes one `PLAN_REVIEW_DECISION` (0x33).
+  sends `HELLO{mode:"plan_review", session_id, session_token}`, then one
+  `PLAN_REVIEW_REQUEST` (0x32), and the daemon later writes one
+  `PLAN_REVIEW_DECISION` (0x33). The HELLO must prove its session with
+  that session's `HIVE_SESSION_TOKEN` (else `session_auth_failed`), and
+  the request's `session_id` must be that same session (else `invalid`):
+  a process can only put its own session's plan in front of the user.
   The connection stays open for the whole wait, up to 4 days (Claude's
   hook timeout, `agent.PlanReviewHookTimeout`). Closing it early
   withdraws the review. That is how Claude killing its hook, because
@@ -236,7 +246,11 @@ The control plane's answer is not only for Hive's own windows. A
 headless plugin ([docs/plugins.md](../plugins.md)) is a program `hived`
 supervises that connects over the same wire protocol, in control mode,
 and so receives the same SESSION_EVENT / state / activity stream and
-may issue the same verbs a GUI does. What distinguishes it is the
+may issue the verbs a GUI does, except the user's own decisions, which
+its socket refuses with `mode_not_allowed` (terminal input, permission
+answers, plan reviews, plugin management and the rest listed in
+[What a plugin cannot do](../plugins.md#what-a-plugin-cannot-do)); it
+may prompt only the ACP sessions it spawned. What distinguishes it is the
 socket it dialed: each plugin run gets its own `<sock>.plugin-<hex>`
 listener, and every connection on it is tagged by the daemon — never
 by its HELLO — so a plugin is never counted as a client that can answer

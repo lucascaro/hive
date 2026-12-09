@@ -153,7 +153,7 @@ func (r *Registry) ScanOrphanWorktrees() []OrphanWorktreeCandidate {
 // dir), so an isolated dev daemon — HIVE_STATE_DIR set — must not
 // reap: every prod-owned worktree would look unclaimed in its
 // registry and get force-removed. Daemon startup gates this call on
-// registry.StateDirOverridden().
+// statedir.Overridden().
 func (r *Registry) ReclaimOrphanWorktrees(ctx context.Context, candidates []OrphanWorktreeCandidate) {
 	for _, c := range candidates {
 		if ctx.Err() != nil {
@@ -262,6 +262,15 @@ func (r *Registry) MigrateOrphanSessions() {
 		return
 	}
 	for _, e := range r.entries {
+		// An unknown id is a project whose project.json was lost or
+		// quarantined: the sidebar only lists sessions under known
+		// projects, so leaving it would hide the session. Log the old id
+		// (also the name of the project's directory, where its .corrupt
+		// file sits) so the move can be undone by hand.
+		if e.ProjectID != "" && r.projects[e.ProjectID] == nil {
+			log.Printf("registry: session %s names missing project %s; reassigning to default project %s", e.ID, e.ProjectID, defID)
+			e.ProjectID = ""
+		}
 		if e.ProjectID == "" {
 			e.ProjectID = defID
 			r.persistEntryLoggedLocked(e, "migrate orphan sessions")
@@ -294,7 +303,8 @@ func (r *Registry) CreateProject(req wire.CreateProjectReq) (*Project, error) {
 	}
 	p := &Project{
 		ID: id, Name: name, Color: color, Cwd: req.Cwd,
-		Created: time.Now().UTC(),
+		RunWorktreeHooks: req.RunWorktreeHooks,
+		Created:          time.Now().UTC(),
 	}
 	r.projects[id] = p
 	r.projectOrder = append(r.projectOrder, id)
@@ -452,6 +462,9 @@ func (r *Registry) UpdateProject(req wire.UpdateProjectReq) (*Project, error) {
 	}
 	if req.Cwd != nil {
 		p.Cwd = *req.Cwd
+	}
+	if req.RunWorktreeHooks != nil {
+		p.RunWorktreeHooks = *req.RunWorktreeHooks
 	}
 	orderChanged := req.Order != nil
 	if orderChanged {

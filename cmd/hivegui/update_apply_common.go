@@ -26,7 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 )
 
 // checksumsAsset is the SHA-256 manifest scripts/release-artifacts.sh
@@ -37,7 +37,7 @@ const checksumsAsset = "checksums.txt"
 // user restarts. Under the state dir so it inherits HIVE_STATE_DIR
 // isolation and never lands in the app bundle we are about to replace.
 func updatesRoot() string {
-	return filepath.Join(registry.StateDir(), "updates")
+	return filepath.Join(statedir.Path(), "updates")
 }
 
 // pruneStagingDirs removes everything under <stateDir>/updates. Called

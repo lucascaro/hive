@@ -28,6 +28,67 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	43 — Per-project opt-in to the repo's git hooks on worktree
+//	    creation. ProjectInfo, CreateProjectReq and UpdateProjectReq
+//	    gained run_worktree_hooks. An older daemon drops the unknown
+//	    field, so a newer GUI would show the box ticked, report success
+//	    and still skip post-checkout on every new worktree.
+//	42 — Workflow-engine prerequisites, part 3 (spec 529, B3-R7).
+//	    ARCHIVE_SESSION and REMOVE_WORKTREE now ACK their req_id on
+//	    success, and REMOVE_WORKTREE takes workflow_run_id: a plugin may
+//	    then remove a kept (delete_branch false) hive/wf/<run>/ branch's
+//	    worktree despite unpushed commits. A plugin built against this
+//	    tree would wait forever on an ack an older daemon never sends,
+//	    and would be refused the removal.
+//	41 — Dictation box on Windows (spec 575). A control client whose
+//	    HELLO names wire.DictationClientPrefix is headless, like
+//	    hivebar: it is not counted as a client that can answer a plan
+//	    review or worktree choice, gets no PLUGIN_MESSAGEs and cannot
+//	    announce plugin UIs. A Windows GUI built against this tree opens
+//	    one such connection per window; an older daemon would count it
+//	    as an answerer and park questions on it, so the GUI restarts it.
+//	40 — Dictation settings (spec 573). SET_DICTATION (0x63) and
+//	    DICTATION (0x64) replace SET_GLOBAL_HOTKEY / GLOBAL_HOTKEY,
+//	    whose numbers (0x58/0x59) are retired, not reused: the payload
+//	    now carries the chord and handy_auto_start, persisted in
+//	    dictation.json (migrated once from global-hotkey.json). A GUI
+//	    built against this tree cannot set the chord on an older daemon,
+//	    so it restarts it. A menu bar still running from before the
+//	    upgrade never receives DICTATION and keeps its last chord until
+//	    it restarts; a new menu bar paired with an older daemon registers
+//	    no chord until the GUI restarts that daemon.
+//	39 — Pinned responses (spec 566). ADD_PIN on a session
+//	    connection; GET_PINS / PINS pages, GET_PIN_BODY / PIN_BODY,
+//	    UNPIN, UNPIN_ALL and the PINS_CHANGED broadcast on a control
+//	    connection; SessionInfo.pin_count. A GUI built against this
+//	    asks an older daemon for pins it cannot answer.
+//	38 — Plugin limits. A plugin socket now refuses, with
+//	    mode_not_allowed, DATA and RESIZE on an attach or create
+//	    connection, ANSWER_PERMISSION, RESOLVE_PLAN_REVIEW,
+//	    RESOLVE_WORKTREE_CHOICE, SHUTDOWN, INSTALL_PLUGIN,
+//	    SET_PLUGIN_ENABLED, REMOVE_PLUGIN, RESOLVE_PROMPT with paste,
+//	    SET_PLUGIN_CONFIG for another plugin, and PROMPT_ACP into a
+//	    session the plugin did not spawn. A GUI built
+//	    against this tree documents and relies on those refusals (the
+//	    trust prompt cannot be skipped through a plugin's socket); an older
+//	    daemon still serves them, so the GUI must restart it.
+//	37 — Verified session identity. Every spawn gets a fresh
+//	    HIVE_SESSION_TOKEN, and a ModeSession, ModeEvent or
+//	    ModePlanReview HELLO must carry it as session_token (event and
+//	    plan_review HELLOs now name their session_id) or the daemon
+//	    refuses it with the new ERROR code session_auth_failed; an event
+//	    or plan-review connection may only act on its own session. The hived subcommands, the Claude hook and the Pi
+//	    extension that ship beside this daemon send the token; an older
+//	    daemon ignores it. That daemon still takes any claimed session
+//	    id on trust, so the GUI restarts it to get the check rather than
+//	    reloading into it.
+//	36 — Dictation capture HUD (spec 553). New SET_FOCUSED_SESSION
+//	    (0x57), which stamps SessionInfo.focused_at and broadcasts a
+//	    SESSION_EVENT of the new kind "focus"; SET_GLOBAL_HOTKEY (0x58);
+//	    and GLOBAL_HOTKEY (0x59), sent after WELCOME and on change. A GUI
+//	    built against this tree reports focus and syncs the chord into
+//	    nothing on an older daemon, and the menu bar there never learns a
+//	    chord, so its HUD stays off.
 //	35 — Workflow-engine prerequisites, part 2 (spec 528). New
 //	    PLUGIN_MESSAGE (0x53, both ways: a plugin to every UI client, a
 //	    UI client to a named plugin), PREPARE_WORKTREE (0x54) answered by
@@ -299,7 +360,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 35
+const DaemonContract = 43
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a

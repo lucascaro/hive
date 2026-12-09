@@ -28,6 +28,13 @@ export interface WorktreeInfo {
   sessionIds?: string[];
   // First line of the branch tip's commit message.
   subject?: string;
+  // RFC 3339. HEAD's committer date, and the newest mtime among the
+  // uncommitted paths (dirty worktrees only). Absent from an older
+  // daemon, which renders no age rather than a guessed one.
+  commit_time?: string;
+  commitTime?: string;
+  edit_time?: string;
+  editTime?: string;
 }
 
 export interface BranchInfo {
@@ -37,6 +44,9 @@ export interface BranchInfo {
   merged?: boolean;
   // First line of the branch tip's commit message.
   subject?: string;
+  // RFC 3339 committer date of the tip.
+  commit_time?: string;
+  commitTime?: string;
 }
 
 export interface WorktreesPayload {
@@ -55,6 +65,59 @@ export function readIsMain(w: WorktreeInfo): boolean {
 
 export function readSessionIds(w: WorktreeInfo): string[] {
   return w.session_ids ?? w.sessionIds ?? [];
+}
+
+export function readCommitTime(w: WorktreeInfo | BranchInfo): string {
+  return w.commit_time ?? w.commitTime ?? '';
+}
+
+export function readEditTime(w: WorktreeInfo): string {
+  return w.edit_time ?? w.editTime ?? '';
+}
+
+// Milliseconds since the epoch, or null for a missing or unparseable
+// time — null sorts last, it is never treated as "very old".
+function ms(iso: string): number | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? null : t;
+}
+
+// The most recent sign of life: the later of HEAD's commit and the
+// newest uncommitted edit.
+export function lastActivity(w: WorktreeInfo): number | null {
+  const c = ms(readCommitTime(w));
+  const e = ms(readEditTime(w));
+  if (c === null) return e;
+  if (e === null) return c;
+  return Math.max(c, e);
+}
+
+// Newest first; rows with no time go last, and compare equal to each
+// other so the next tie-breaker decides.
+function byRecency(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return b - a;
+}
+
+// One labelled age, rendered "committed 3w ago" with the absolute time
+// on hover.
+export interface AgePart {
+  verb: 'committed' | 'edited';
+  iso: string;
+}
+
+// The ages a row shows: the commit always when known, the edit only
+// when the daemon sent one (it does so only for dirty worktrees).
+export function ageParts(w: WorktreeInfo | BranchInfo): AgePart[] {
+  const out: AgePart[] = [];
+  const c = readCommitTime(w);
+  if (ms(c) !== null) out.push({ verb: 'committed', iso: c });
+  const e = 'name' in w ? '' : readEditTime(w);
+  if (ms(e) !== null) out.push({ verb: 'edited', iso: e });
+  return out;
 }
 
 export function readRepoRoot(p: WorktreesPayload): string {
@@ -224,8 +287,10 @@ export function statusLabel(w: WorktreeInfo): string {
 
 // Sort order: main first (it is the anchor), then active worktrees,
 // then the ones holding work, then the disposable ones — the list
-// reads top-to-bottom from "in use" to "safe to sweep". Ties break on
-// branch, then path, so the order is stable across refreshes.
+// reads top-to-bottom from "in use" to "safe to sweep". Within a group
+// the most recently touched comes first, so the abandoned ones sink to
+// the bottom where cleanup looks. Ties break on branch, then path, so
+// the order is stable across refreshes.
 const KIND_RANK: Record<WorktreeKind, number> = {
   main: 0,
   active: 1,
@@ -237,6 +302,8 @@ export function sortWorktrees(list: WorktreeInfo[]): WorktreeInfo[] {
   return [...list].sort((a, b) => {
     const d = KIND_RANK[classifyWorktree(a)] - KIND_RANK[classifyWorktree(b)];
     if (d !== 0) return d;
+    const r = byRecency(lastActivity(a), lastActivity(b));
+    if (r !== 0) return r;
     const ab = a.branch ?? '';
     const bb = b.branch ?? '';
     if (ab !== bb) return ab.localeCompare(bb);
@@ -245,10 +312,13 @@ export function sortWorktrees(list: WorktreeInfo[]): WorktreeInfo[] {
 }
 
 // Orphan branches sort unmerged-first — those are the ones carrying
-// work someone may want back — then alphabetically.
+// work someone may want back — then newest commit first, then
+// alphabetically.
 export function sortBranches(list: BranchInfo[]): BranchInfo[] {
   return [...list].sort((a, b) => {
     if (!!a.merged !== !!b.merged) return a.merged ? 1 : -1;
+    const r = byRecency(ms(readCommitTime(a)), ms(readCommitTime(b)));
+    if (r !== 0) return r;
     return a.name.localeCompare(b.name);
   });
 }

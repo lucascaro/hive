@@ -15,7 +15,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/buildinfo"
 	"github.com/lucascaro/hive/internal/menubar"
-	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/statedir"
 	"github.com/wailsapp/wails/v2"
 )
 
@@ -57,7 +57,7 @@ func resolveLaunchDir() string {
 // "Restart Hive doesn't restart the daemon" report could not be
 // diagnosed from the machine it happened on.
 func setupLogFile() {
-	f, err := registry.OpenLogFile("hivegui.log")
+	f, err := statedir.OpenLog("hivegui.log")
 	if err != nil {
 		return
 	}
@@ -98,6 +98,13 @@ func printVersion(w io.Writer, args []string) bool {
 func main() {
 	if printVersion(os.Stdout, os.Args[1:]) {
 		return
+	}
+	// Headless login-item probe for cmd/hivebar. Must stay above
+	// setupLogFile and menubar.Spawn: it runs on every menu-bar menu open
+	// and must not touch the log, start hivebar, or open a window
+	// (TestLoginItemFlagRunsBeforeStartup).
+	if handled, code := handleMenuBarLoginItemFlag(os.Args[1:], os.Stdout, os.Stderr, &App{}); handled {
+		os.Exit(code)
 	}
 	setupLogFile()
 	logLaunch()

@@ -19,9 +19,10 @@
 //   | 1 B   | 4 B          | len B   |
 //   +-------+--------------+---------+
 //
-// A report is one connection: HELLO{mode:"event"} then one or more
-// AGENT_EVENTs (a successful hive_todo call is a tool_end AND a plan),
-// then close. The daemon replies to neither.
+// A report is one connection: HELLO{mode:"event", session_id,
+// session_token} then one or more AGENT_EVENTs (a successful hive_todo
+// call is a tool_end AND a plan), then close. The daemon replies to
+// neither, except to refuse a HELLO whose token does not verify.
 //
 // The one exception is a plan review (#457, requestPlanReview): HELLO
 // {mode:"plan_review"}, one PLAN_REVIEW_REQUEST, then the connection is
@@ -47,6 +48,8 @@ const FRAME_PLAN_REVIEW_REQUEST = 0x32;
 const FRAME_PLAN_REVIEW_DECISION = 0x33;
 const FRAME_SUBMIT_RESULT = 0x43;
 const FRAME_SUBMIT_RESULT_OK = 0x44;
+const FRAME_ADD_PIN = 0x5a;
+const FRAME_ADD_PIN_OK = 0x5b;
 const PROTOCOL_VERSION = 1;
 
 // Caps mirroring internal/wire (control.go). The daemon truncates again
@@ -74,6 +77,34 @@ export const TODO_TOOL_NAME = "hive_todo";
 // Set to "0" by hived (internal/agent/settings.go, piSpawnEnv) when the
 // user turned the tool off in Settings → Agents.
 export const TODO_TOOL_ENV = "HIVE_PI_TODO_TOOL";
+
+// hive_pin (spec 566) pins an important response to this session's
+// inspector in Hive. Registered unless HIVE_PIN_TOOL is "0", which Hive
+// sets from the "Agents pin important responses" setting.
+export const PIN_TOOL_NAME = "hive_pin";
+export const PIN_TOOL_ENV = "HIVE_PIN_TOOL";
+// The daemon's bounds (wire.MaxPinTitleLen / MaxPinBodyLen); checked
+// here too so the model is told before a round trip.
+const MAX_PIN_TITLE_LEN = 256;
+const MAX_PIN_BODY_LEN = 64 << 10;
+// The pin instruction, kept word for word with the Claude nudge
+// (cmd/hived/hook.go PinGuidance) so both agents get the same rule.
+export const PIN_GUIDANCE =
+  "Hive (the terminal manager running this session) keeps the user's important answers ONLY " +
+  "as pins in its inspector; anything you do not pin scrolls away. Before you end any turn in " +
+  "which you explained a root cause, gave a command or recipe, made or recommended a decision, " +
+  "or summarized findings, call hive_pin with a short title naming what it is and the answer " +
+  "as markdown. Do this even when the user did not ask for it. Skip it only for routine progress, " +
+  "chit-chat, or answers with nothing worth finding again.";
+const PIN_PARAMETERS = {
+  type: "object",
+  properties: {
+    title: { type: "string", description: "A short title naming what this is." },
+    body: { type: "string", description: "The content to keep, in markdown." },
+  },
+  required: ["title", "body"],
+  additionalProperties: false,
+};
 
 // Set to "1" by hived (internal/agent/settings.go, piSpawnEnv) when the
 // daemon orders keyed reports. Without it there is no heartbeat: an
@@ -154,16 +185,30 @@ function eventBody(sessionId: string, e: ReportEvent, at: string) {
   };
 }
 
+// TOKEN_ENV carries the token the daemon spawned this session with. A
+// HELLO in mode event or session must present it with session_id, or
+// the daemon refuses the connection: the id alone proves nothing. A
+// plan_review HELLO carries them too, and may only ask about its own
+// session.
+export const TOKEN_ENV = "HIVE_SESSION_TOKEN";
+
+// sessionHello is the HELLO of a connection that speaks as this session.
+function sessionHello(mode: "event" | "session" | "plan_review", sid: string) {
+  return {
+    version: PROTOCOL_VERSION,
+    client: "hive-pi-ext",
+    mode,
+    session_id: sid,
+    session_token: process.env[TOKEN_ENV] ?? "",
+  };
+}
+
 // encodeFrames builds one report: HELLO plus an AGENT_EVENT per event,
 // all stamped with the same `at`. Exported so a Go test can decode what
 // this encoder actually produces rather than trusting a hand-written
 // fixture to stay in sync.
 export function encodeFrames(sessionId: string, events: ReportEvent[], at: string): Buffer {
-  const hello = frame(FRAME_HELLO, {
-    version: PROTOCOL_VERSION,
-    client: "hive-pi-ext",
-    mode: "event",
-  });
+  const hello = frame(FRAME_HELLO, sessionHello("event", sessionId));
   return Buffer.concat([hello, ...events.map((e) => frame(FRAME_AGENT_EVENT, eventBody(sessionId, e, at)))]);
 }
 
@@ -305,15 +350,14 @@ export function submitParameters(rawSchema: string | undefined): typeof SUBMIT_P
   }
 }
 
-// submitResult sends one SUBMIT_RESULT on a session connection and
-// resolves once the daemon has recorded it — so the tool returns only
-// after that, and the turn cannot end first and be reported as having
-// no result — or with the daemon's refusal. It never rejects.
-export function submitResult(
+// sessionRequest sends one frame on a session connection and resolves
+// when the daemon answers okType — or with its refusal. It never rejects.
+function sessionRequest(
   sock: string,
   sid: string,
-  nonce: string,
-  result: unknown,
+  type: number,
+  body: unknown,
+  okType: number,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return new Promise((resolve) => {
     let settled = false;
@@ -332,27 +376,22 @@ export function submitResult(
     }
     conn.setTimeout(SUBMIT_TIMEOUT_MS, () => done({ ok: false, error: "Hive did not answer" }));
     conn.on("connect", () => {
-      conn?.write(
-        Buffer.concat([
-          frame(FRAME_HELLO, { version: PROTOCOL_VERSION, client: "hive-pi-ext", mode: "session", session_id: sid }),
-          frame(FRAME_SUBMIT_RESULT, { nonce, result }),
-        ]),
-      );
+      conn?.write(Buffer.concat([frame(FRAME_HELLO, sessionHello("session", sid)), frame(type, body)]));
     });
     conn.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
       // A session connection also gets its own snapshots; skip them.
       while (buf.length >= 5) {
-        const type = buf[0];
+        const t = buf[0];
         const len = buf.readUInt32BE(1);
         if (buf.length < 5 + len) return;
-        const body = buf.subarray(5, 5 + len);
+        const payload = buf.subarray(5, 5 + len);
         buf = buf.subarray(5 + len);
-        if (type === FRAME_SUBMIT_RESULT_OK) return done({ ok: true });
-        if (type === FRAME_ERROR) {
+        if (t === okType) return done({ ok: true });
+        if (t === FRAME_ERROR) {
           let msg = "refused";
           try {
-            msg = str(JSON.parse(body.toString("utf8"))?.message) || msg;
+            msg = str(JSON.parse(payload.toString("utf8"))?.message) || msg;
           } catch {}
           return done({ ok: false, error: msg });
         }
@@ -361,6 +400,30 @@ export function submitResult(
     conn.on("error", () => done({ ok: false, error: "cannot reach Hive" }));
     conn.on("close", () => done({ ok: false, error: "Hive closed the connection" }));
   });
+}
+
+// submitResult sends one SUBMIT_RESULT on a session connection and
+// resolves once the daemon has recorded it — so the tool returns only
+// after that, and the turn cannot end first and be reported as having
+// no result — or with the daemon's refusal. It never rejects.
+export function submitResult(
+  sock: string,
+  sid: string,
+  nonce: string,
+  result: unknown,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return sessionRequest(sock, sid, FRAME_SUBMIT_RESULT, { nonce, result }, FRAME_SUBMIT_RESULT_OK);
+}
+
+// addPin pins one response to this session (spec 566) and resolves once
+// the daemon has stored it, or with its refusal. It never rejects.
+export function addPin(
+  sock: string,
+  sid: string,
+  title: string,
+  body: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return sessionRequest(sock, sid, FRAME_ADD_PIN, { title, body }, FRAME_ADD_PIN_OK);
 }
 
 export type PlanReviewDecision = { status: string; message?: string };
@@ -402,7 +465,7 @@ export function requestPlanReview(
       connected = true;
       conn?.write(
         Buffer.concat([
-          frame(FRAME_HELLO, { version: PROTOCOL_VERSION, client: "hive-pi-ext", mode: "plan_review" }),
+          frame(FRAME_HELLO, sessionHello("plan_review", sid)),
           frame(FRAME_PLAN_REVIEW_REQUEST, { session_id: sid, source: "pi", plan, cwd }),
         ]),
       );
@@ -634,6 +697,7 @@ export default function (pi: ExtensionAPI) {
   if (!sid || !sock) return; // not under Hive: inert
 
   const todoTool = process.env[TODO_TOOL_ENV] !== "0";
+  const pinTool = process.env[PIN_TOOL_ENV] !== "0";
   const submitNonce = process.env[SUBMIT_NONCE_ENV] ?? "";
   const planTool = process.env[PLAN_REVIEW_ENV] === "1";
   // The review in flight, if any. Aborted by the tool's own signal (Esc)
@@ -723,6 +787,34 @@ export default function (pi: ExtensionAPI) {
     } as any);
   }
 
+  if (pinTool) {
+    pi.registerTool({
+      name: PIN_TOOL_NAME,
+      label: "Pin response",
+      description:
+        "Pin an important answer so the user can find it again in Hive's inspector. " +
+        "The title says what it is; the body is the content, in markdown.",
+      promptSnippet: "Pin an important answer for the user to recall later in Hive",
+      promptGuidelines: [PIN_GUIDANCE],
+      parameters: PIN_PARAMETERS as any,
+      async execute(_toolCallId: string, params: any) {
+        const title = typeof params?.title === "string" ? params.title : "";
+        const body = typeof params?.body === "string" ? params.body : "";
+        if (title.trim() === "" || body.trim() === "") {
+          throw new Error(`${PIN_TOOL_NAME} needs a non-empty "title" and "body".`);
+        }
+        if (Buffer.byteLength(title, "utf8") > MAX_PIN_TITLE_LEN || Buffer.byteLength(body, "utf8") > MAX_PIN_BODY_LEN) {
+          throw new Error(
+            `The pin is too long: the title may be ${MAX_PIN_TITLE_LEN} bytes and the body ${MAX_PIN_BODY_LEN}. Shorten it and call ${PIN_TOOL_NAME} again.`,
+          );
+        }
+        const r = await addPin(sock, sid, title, body);
+        if (!r.ok) throw new Error(`Hive did not pin it: ${r.error}`);
+        return { content: [{ type: "text", text: "Pinned." }], details: {} };
+      },
+    } as any);
+  }
+
   if (planTool) {
     pi.registerTool({
       name: PLAN_TOOL_NAME,
@@ -770,15 +862,21 @@ export default function (pi: ExtensionAPI) {
   // The guidelines alone were not enough: in the live probe a real Pi
   // wrote the files without ever calling the tool. A system-prompt line
   // at the head of every run states the rule where the model weighs it.
-  if (planTool) {
-    pi.on("before_agent_start", (event: any) => ({
-      systemPrompt:
-        (event?.systemPrompt ?? "") +
-        `\n\nThe user reviews plans in Hive. Before you create or edit any file, call ${PLAN_TOOL_NAME} ` +
-        `with your plan as markdown and wait for its answer. Do not create or edit files until ${PLAN_TOOL_NAME} ` +
-        "returns approval, or it asks you to get approval in the conversation and the user gives it there. " +
-        "Trivial one-line answers that change no files need no plan.",
-    }));
+  // The pin rule (spec 566) rides the same handler: a guideline alone is
+  // the soft wording that changed nothing for Claude.
+  if (planTool || pinTool) {
+    pi.on("before_agent_start", (event: any) => {
+      let systemPrompt = event?.systemPrompt ?? "";
+      if (planTool) {
+        systemPrompt +=
+          `\n\nThe user reviews plans in Hive. Before you create or edit any file, call ${PLAN_TOOL_NAME} ` +
+          `with your plan as markdown and wait for its answer. Do not create or edit files until ${PLAN_TOOL_NAME} ` +
+          "returns approval, or it asks you to get approval in the conversation and the user gives it there. " +
+          "Trivial one-line answers that change no files need no plan.";
+      }
+      if (pinTool) systemPrompt += `\n\n${PIN_GUIDANCE}`;
+      return { systemPrompt };
+    });
   }
 
   pi.on("session_start", (_event, ctx: any) => {

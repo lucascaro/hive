@@ -20,18 +20,24 @@ type orchFixture struct {
 	target wire.SessionInfo
 }
 
+// testShell runs these fixtures' Cmd. A Cmd is spawned as
+// `<shell> -l -i -c <cmd>`, and left empty the shell is the user's
+// $SHELL with all their login and interactive rc files: 1.3 s on a
+// quiet Mac, and long enough under load to blow a wait test's deadline.
+const testShell = "/bin/sh"
+
 func newOrchFixture(t *testing.T, granted bool) *orchFixture {
 	t.Helper()
 	d := newFrameTestDaemon(t)
 	mk := func(name string, grant bool) wire.SessionInfo {
 		e, err := d.reg.Create(context.Background(), wire.CreateSpec{
-			Name: name, Agent: "claude", Cmd: []string{"/bin/cat"},
+			Name: name, Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"},
 			Cols: 80, Rows: 24, Orchestrator: grant,
 		})
 		if err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}
-		return e.Info()
+		return d.mustInfo(t, e.ID)
 	}
 	f := &orchFixture{d: d}
 	f.sender = mk("boss", granted)
@@ -108,7 +114,7 @@ func TestSessionModeSendOtherProjectNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	abroad, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "abroad", Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
+		Name: "abroad", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +162,7 @@ func TestPluginCannotSetOrchestrator(t *testing.T) {
 	}
 	// A create from a plugin arrives ungranted whatever the spec says.
 	f.d.handleControlFrame(context.Background(), ops, wire.FrameCreateSession, mustJSON(t, wire.CreateSpec{
-		Name: "spawned", Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, Orchestrator: true,
+		Name: "spawned", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, Orchestrator: true,
 	}))
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

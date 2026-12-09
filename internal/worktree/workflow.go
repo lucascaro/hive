@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lucascaro/hive/internal/proc"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -499,52 +498,24 @@ func checkIdentity(ctx context.Context, dir string) error {
 	return nil
 }
 
-// scrubbedEnv names the variables that would redirect git at another
-// repository or index, whatever the repo itself says.
-var scrubbedEnv = []string{
-	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-	"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_NAMESPACE", "GIT_PREFIX",
-}
-
-// safeGit runs `git -C dir <args…>` for the workflow path. Compared to
-// git(): it turns off everything that runs code on an ordinary
-// operation (hooks, fsmonitor, signing), refuses to guess an identity,
-// ignores env that redirects git elsewhere, and returns stdout alone
-// (stderr only in the error) so output that is parsed is never mixed
-// with a warning. Merge drivers and filters from the repo's config and
-// attributes still apply: they are the user's own repo.
+// safeGit runs `git -C dir <args…>` for the workflow path. On top of
+// gitCmd's hardening it refuses to guess an identity, keeps repo-wide
+// maintenance from running under the git lock (auto-gc would also run
+// pre-auto-gc hooks), and returns stdout alone (stderr only in the
+// error) so output that is parsed is never mixed with a warning. Merge
+// drivers and filters from the repo's config and attributes still
+// apply: they are the user's own repo.
 func safeGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	hooks, err := noHooksPath()
-	if err != nil {
-		return nil, fmt.Errorf("worktree: no-hooks path: %w", err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, mutateTimeout)
 	defer cancel()
-	full := append([]string{"-C", dir}, safeGitConfig()...)
-	full = append(full, []string{
-		"-c", "core.hooksPath=" + hooks,
-		"-c", "core.fsmonitor=false",
-		// No repo-wide maintenance under the git lock: auto-gc would also
-		// run pre-auto-gc hooks.
+	cmd, err := gitCmd(ctx, dir, append([]string{
 		"-c", "gc.auto=0",
 		"-c", "maintenance.auto=false",
-		"-c", "commit.gpgSign=false",
 		"-c", "user.useConfigOnly=true",
-	}...)
-	full = append(full, args...)
-	cmd := proc.CommandContext(ctx, "git", full...)
-	env := make([]string, 0, len(os.Environ())+3)
-envLoop:
-	for _, kv := range os.Environ() {
-		for _, bad := range scrubbedEnv {
-			if strings.HasPrefix(kv, bad+"=") {
-				continue envLoop
-			}
-		}
-		env = append(env, kv)
+	}, args...)...)
+	if err != nil {
+		return nil, err
 	}
-	cmd.Env = append(env, "LC_ALL=C", "LANG=C", "GIT_TERMINAL_PROMPT=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A filter that outlives git and keeps its stderr open must not hold
@@ -557,24 +528,4 @@ envLoop:
 		return stdout.Bytes(), fmt.Errorf("git %s: %s: %w", args[0], strings.TrimSpace(scrubURLCredentials(stderr.String())), err)
 	}
 	return stdout.Bytes(), nil
-}
-
-// configHookEvents are the hook events the workflow git commands can
-// fire (worktree add, commit, merge, merge --abort, branch, rev-parse,
-// status). Config-defined hooks (git 2.54+) run beside the hooks
-// directory, so each event is disabled by name; older git ignores the
-// keys. TestSafeGit_ConfigHooksDoNotRun proves the list covers every
-// event the real commands fire.
-var configHookEvents = []string{
-	"pre-commit", "prepare-commit-msg", "commit-msg", "post-commit",
-	"pre-merge-commit", "post-merge", "post-checkout", "reference-transaction",
-	"post-index-change", "pre-auto-gc",
-}
-
-func safeGitConfig() []string {
-	var out []string
-	for _, ev := range configHookEvents {
-		out = append(out, "-c", "hook."+ev+".enabled=false")
-	}
-	return out
 }

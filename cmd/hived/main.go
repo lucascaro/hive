@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,9 +26,39 @@ import (
 	"github.com/lucascaro/hive/internal/daemon"
 	"github.com/lucascaro/hive/internal/menubar"
 	"github.com/lucascaro/hive/internal/qos"
-	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/session"
+	"github.com/lucascaro/hive/internal/statedir"
 )
+
+// installCrashOutput sends what the Go runtime writes as the process dies
+// (an unrecovered panic, a fatal error such as a concurrent map write, a
+// SIGQUIT goroutine dump) to f. Without it all three go to stderr, which
+// is /dev/null for a GUI-spawned daemon, and one panic kills every agent
+// with no trace. Best-effort: failure only costs the trace.
+func installCrashOutput(f *os.File) {
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		log.Printf("hived: crash output: %v", err)
+	}
+}
+
+// crashLogName is the file crash traces go to. It is not hived.log:
+// SetCrashOutput keeps its own duplicate of the descriptor for the life
+// of the process, and on Windows that open handle stops hived.log from
+// being renamed, which would silently end its rotation. Crashes are rare,
+// so this file is append-only and never rotated.
+const crashLogName = "hived-crash.log"
+
+// openCrashOutput points crash output at crashLogName under dir.
+// SetCrashOutput dups the descriptor, so ours is closed straight away.
+func openCrashOutput(dir string) {
+	f, err := os.OpenFile(filepath.Join(dir, crashLogName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		log.Printf("hived: crash output: %v", err)
+		return
+	}
+	installCrashOutput(f)
+	_ = f.Close()
+}
 
 func main() {
 	// `hived hook` is a first positional subcommand, dispatched before
@@ -61,6 +92,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp-submit" {
 		os.Exit(runMCPSubmitMain())
 	}
+	// `hived mcp-pin` is Claude's pin MCP server (spec 566), started by
+	// Claude itself (--mcp-config) or by an ACP adapter.
+	if len(os.Args) > 1 && os.Args[1] == "mcp-pin" {
+		os.Exit(runMCPPinMain())
+	}
 
 	var (
 		sock  = flag.String("socket", "", "Unix socket path (empty = platform default)")
@@ -90,7 +126,7 @@ func main() {
 
 	// Tee logs to a file under the state dir so the GUI's auto-spawned
 	// daemon (whose stdout/stderr are /dev/null) leaves a paper trail.
-	stateDir := registry.StateDir()
+	stateDir := statedir.Path()
 
 	// Point the agent catalog at the user's agents.json. The daemon
 	// needs this as much as the GUI does: registry entries persist
@@ -106,10 +142,11 @@ func main() {
 	// out the race with hivegui doing the same thing.
 	menubar.Spawn()
 
-	if f, err := registry.OpenLogFile("hived.log"); err == nil {
+	if f, err := statedir.OpenLog("hived.log"); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		log.Printf("hived: log tee to %s", filepath.Join(stateDir, "hived.log"))
 	}
+	openCrashOutput(stateDir)
 
 	// Opt out of OS execution-speed throttling. The daemon needs this more
 	// than the GUI does: it is spawned detached with no window, so Windows

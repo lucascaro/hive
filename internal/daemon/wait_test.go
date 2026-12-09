@@ -103,7 +103,7 @@ func TestRestrictedListSessionsProjectScopedAndProjected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "abroad", Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
+		Name: "abroad", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -241,12 +241,12 @@ func TestWaitSessionAfterWorkingIgnoresStaleIdle(t *testing.T) {
 func TestWaitSessionExited(t *testing.T) {
 	f := newOrchFixture(t, false)
 	e, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "short", Agent: "claude", Cmd: []string{"/bin/sh", "-c", "sleep 0.4"}, Cols: 80, Rows: 24,
+		Name: "short", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/sh", "-c", "sleep 0.4"}, Cols: 80, Rows: 24,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.target = e.Info()
+	f.target = f.d.mustInfo(t, e.ID)
 	r := f.startWait(t, wire.WaitSessionReq{SessionID: "short", States: []string{"exited"}}).get(t, 5*time.Second)
 	if r.err != nil || r.resp.State != wire.StateExited {
 		t.Fatalf("got %+v, want exited", r)
@@ -274,14 +274,14 @@ func TestWaitSessionFailsFast(t *testing.T) {
 		t.Fatal(err)
 	}
 	abroad, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "abroad", Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
+		Name: "abroad", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24, ProjectID: p.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"dup", "dup"} {
 		if _, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-			Name: n, Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24,
+			Name: n, Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -451,14 +451,14 @@ func TestWaitedRoundTrips(t *testing.T) {
 // outlive it, then answer.
 func TestWaitSessionSurvivesPastTheSessionIdleDeadline(t *testing.T) {
 	skipOnWindows(t)
-	orig := sessionModeIdleDeadline
-	sessionModeIdleDeadline = 150 * time.Millisecond
-	t.Cleanup(func() { sessionModeIdleDeadline = orig })
+	orig := sessionModeIdleDeadline.Load()
+	sessionModeIdleDeadline.Store(int64(150 * time.Millisecond))
+	t.Cleanup(func() { sessionModeIdleDeadline.Store(orig) })
 
 	d := startTestDaemon(t)
 	caller := bootstrapSessionID(t, d)
 	e, err := d.Registry().Create(context.Background(), wire.CreateSpec{
-		Name: "worker", Agent: "claude", Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24,
+		Name: "worker", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/cat"}, Cols: 80, Rows: 24,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +477,7 @@ func TestWaitSessionSurvivesPastTheSessionIdleDeadline(t *testing.T) {
 	if err := wire.WriteJSON(c, wire.FrameWaitSession, wire.WaitSessionReq{SessionID: "worker"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * sessionModeIdleDeadline)
+	time.Sleep(5 * time.Duration(sessionModeIdleDeadline.Load()))
 	reportTool(t, d, wire.AgentEvent{SessionID: e.ID, Kind: wire.AgentEventIdle})
 
 	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -600,6 +600,18 @@ func (d *Daemon) sessionInfo(id string) (wire.SessionInfo, bool) {
 	return wire.SessionInfo{}, false
 }
 
+// mustInfo is sessionInfo for a session the test knows exists. Never
+// read Entry.Info() off a *Entry directly: it races every registry
+// writer (hooks, exit watcher), which all hold the registry lock.
+func (d *Daemon) mustInfo(t *testing.T, id string) wire.SessionInfo {
+	t.Helper()
+	info, ok := d.sessionInfo(id)
+	if !ok {
+		t.Fatalf("session %s not in registry", id)
+	}
+	return info
+}
+
 // A stale event must not decide anything: the registry can publish an
 // "updated" built from an Info() older than what it already knows. A
 // wake-up for a session that is still working must leave a wait for idle
@@ -679,7 +691,7 @@ func TestWaitSessionSeesAnExitThatWasRevivedBeforeItLooked(t *testing.T) {
 func TestStateHistoryRecordsAnExit(t *testing.T) {
 	f := newOrchFixture(t, false)
 	e, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
-		Name: "short", Agent: "claude", Cmd: []string{"/bin/sh", "-c", "sleep 0.3"}, Cols: 80, Rows: 24,
+		Name: "short", Agent: "claude", Shell: testShell, Cmd: []string{"/bin/sh", "-c", "sleep 0.3"}, Cols: 80, Rows: 24,
 	})
 	if err != nil {
 		t.Fatal(err)

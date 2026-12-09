@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -936,5 +938,58 @@ func TestListWorktrees_CarriesTipSubjects(t *testing.T) {
 	}
 	if orphan.Subject == "" {
 		t.Error("orphan branch Subject is empty")
+	}
+}
+
+// gitTime reads a commit's committer date the way the spec's criterion
+// does (`git log -1 --format=%ct`), as the wire's RFC 3339 form.
+func gitTime(t *testing.T, dir, rev string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "log", "-1", "--format=%ct", rev).Output()
+	if err != nil {
+		t.Fatalf("git log %s: %v", rev, err)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return time.Unix(n, 0).UTC().Format(time.RFC3339)
+}
+
+func TestListWorktrees_Ages(t *testing.T) {
+	skipNonPosix(t)
+	r, p := freshRegistryWithProject(t)
+	clean := newWorktree(t, p.Cwd, "clean-tree")
+	dirty := newWorktree(t, p.Cwd, "dirty-tree")
+	runGit(t, p.Cwd, "branch", "stranded")
+	edited := time.Unix(1_700_000_000, 0)
+	scratch := filepath.Join(dirty, "scratch.txt")
+	if err := os.WriteFile(scratch, []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(scratch, edited, edited); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := r.ListWorktrees(p.ID)
+	if err != nil {
+		t.Fatalf("ListWorktrees: %v", err)
+	}
+	main := findWT(resp, p.Cwd)
+	if main == nil || main.CommitTime != gitTime(t, p.Cwd, "HEAD") || main.EditTime != "" {
+		t.Errorf("main row: %+v", main)
+	}
+	c := findWT(resp, clean)
+	if c == nil || c.CommitTime != gitTime(t, clean, "HEAD") || c.EditTime != "" {
+		t.Errorf("clean row: %+v", c)
+	}
+	d := findWT(resp, dirty)
+	if d == nil || !d.Uncommitted || d.CommitTime != gitTime(t, dirty, "HEAD") ||
+		d.EditTime != edited.UTC().Format(time.RFC3339) {
+		t.Errorf("dirty row: %+v", d)
+	}
+	o := findOrphan(resp, "stranded")
+	if o == nil || o.CommitTime != gitTime(t, p.Cwd, "stranded") {
+		t.Errorf("orphan row: %+v", o)
 	}
 }

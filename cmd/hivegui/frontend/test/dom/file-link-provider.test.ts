@@ -275,6 +275,33 @@ describe('createFileLinkProvider', () => {
     expect(links?.map((l) => l.text)).toEqual(['src/foo.ts']);
   });
 
+  it('underlines a plain-text file:// URL and opens its decoded path', async () => {
+    ResolveFilePaths.mockImplementationOnce(async () => ['/tmp/a b.html']);
+    const term = fakeTerm([['see file:///tmp/a%20b.html now', false]], 80);
+    const links = await provide(term, 1);
+    expect(ResolveFilePaths).toHaveBeenCalledWith('/base', ['/tmp/a b.html']);
+    expect(links).toHaveLength(1);
+    // The range covers the whole URL as drawn, cols 5..26 (1-based).
+    expect(links?.[0].range).toEqual({
+      start: { x: 5, y: 1 },
+      end: { x: 26, y: 1 },
+    });
+    links?.[0].activate(click({ mod: true }), links[0].text);
+    expect(OpenFile).toHaveBeenCalledWith(
+      '/base',
+      '/tmp/a b.html',
+      0,
+      0,
+      false,
+    );
+  });
+
+  it('never asks Go about a remote-host file URL', async () => {
+    const term = fakeTerm([['file://evil.example.com/x.html', false]], 80);
+    expect(await provide(term, 1)).toBeUndefined();
+    expect(ResolveFilePaths).not.toHaveBeenCalled();
+  });
+
   it('passes the parsed line and col when activated', async () => {
     ResolveFilePaths.mockImplementationOnce(async () => ['/base/src/foo.ts']);
     const term = fakeTerm([['src/foo.ts:12:5', false]], 80);

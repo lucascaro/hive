@@ -21,9 +21,15 @@ func TestE2E_SDKRequest_CreateSessionReturnsID(t *testing.T) {
 	requireNode(t)
 	d := spawnDaemon(t)
 	script := `import { connect } from './hive-plugin.mjs';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-const out = (name, v) => writeFileSync(join(process.env.HIVE_PLUGIN_DATA_DIR, name), v);
+// Write then rename: the test polls for the file and reads it once it
+// exists, so a plain write could be seen empty.
+const out = (name, v) => {
+  const p = join(process.env.HIVE_PLUGIN_DATA_DIR, name);
+  writeFileSync(p + '.tmp', v);
+  renameSync(p + '.tmp', p);
+};
 const hive = await connect();
 const ack = await hive.request('CREATE_SESSION', { shell: '/bin/sh', name: 'from-sdk' });
 out('created', ack.session_id);
@@ -55,7 +61,9 @@ try {
 	if created == "" || created != killed {
 		t.Errorf("created %q, killed %q: want the same non-empty id", created, killed)
 	}
-	if got := read("refused"); got != "no_such_session" {
-		t.Errorf("refusal code = %q, want no_such_session", got)
+	// A plugin may prompt only sessions it created, so an unknown id is
+	// refused as such rather than reported missing.
+	if got := read("refused"); got != "mode_not_allowed" {
+		t.Errorf("refusal code = %q, want mode_not_allowed", got)
 	}
 }

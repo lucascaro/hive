@@ -67,7 +67,7 @@ The hard rules from `DESIGN.md` that most often bite in review:
   protocol. No `os/exec` / `creack/pty` / `internal/session` imports in
   `cmd/hivegui/` or `frontend/`.
 - The registry is the only writer of persisted state under
-  `registry.StateDir()`; writes are atomic (temp + rename).
+  `statedir.Path()`; writes are atomic (temp + rename).
 
 Package one-liners (full detail in `DESIGN.md`):
 
@@ -75,6 +75,8 @@ Package one-liners (full detail in `DESIGN.md`):
 |------|---------|
 | `internal/wire/` | Versioned IPC frames (types + framing, no I/O). GUI ⇄ daemon protocol. |
 | `internal/session/` | PTY lifecycle, VT parsing, scrollback buffer. One `Session` per child process. |
+| `internal/statedir/` | Leaf: state-dir and socket-path resolution, plus the size-capped diagnostic logs (`hived.log` etc., rotated at runtime). Imports nothing from Hive, so the GUI and hivebar can use it without linking the registry. |
+| `internal/archtest/` | Tests only: enforces the layer rules and the GUI/hivebar "no PTY, no registry" rule over the full `go list -deps` graph, per GOOS. |
 | `internal/registry/` | Daemon's source of truth: sessions, projects, ordering, metadata + persistence. |
 | `internal/daemon/` (`cmd/hived/`) | Multi-session PTY host; Unix socket, dispatch by HELLO mode (`control`/`attach`/`create`). |
 | `internal/agent/` | Canonical agent catalog + human-readable name generation. |
@@ -87,6 +89,7 @@ Package one-liners (full detail in `DESIGN.md`):
 | `internal/buildinfo/` | Single source for version + commit, plus `DaemonContract` (the GUI's reload-vs-restart signal). |
 | `cmd/hivegui/` + `frontend/` | Wails desktop client. JS + xterm.js; thin client over the wire, never opens a PTY. |
 | `cmd/hivebar/` | macOS menu-bar agent (darwin only). Pure wire client; ships as its own `.app` inside the GUI bundle. |
+| `internal/dictation/` | The dictation box's logic (HUD state machine, hotkey, Handy driver, Windows connection and hotkey owner), shared by `cmd/hivebar` (macOS) and `cmd/hivegui` (Windows). cgo-free. |
 | `internal/menubar/` | Starts `hivebar` best-effort from both `hived` and `hivegui`. No-op off macOS. |
 | `cmd/hived-ws-bridge/` | WebSocket bridge fronting the daemon for the `e2e-real` browser tests. |
 
@@ -189,7 +192,7 @@ Always apply these principles when adding or modifying UI elements in the GUI. V
 
 ### Feedback on Action
 - Destructive actions (kill, quit+kill) must always go through the confirm overlay — never skip it.
-- Overlays must display the relevant keybinding to confirm and cancel (`y/enter` to confirm, `esc/n` to cancel).
+- Overlays must display the keys that confirm and cancel — `[enter]` and `[esc]` — and a displayed key must do exactly what its hint says. Enter confirms: it runs the dialog's default (affirmative) action, which holds focus when the dialog opens; once Tab moves keyboard focus, Enter answers the focused choice and the `[enter]` hint follows it. Esc cancels. Label each hint with the real action (`[enter] Unpin all · [esc] Cancel`), not a generic "choose". Choice dialogs set the default with `ChoiceSpec.defaultValue`. The only exception is a dialog that opens by itself or after an async gap (a daemon refusal), while the user may be typing or still holding Enter: its default stays on an answer that destroys nothing, and its hint names that answer. A held, auto-repeating Enter never answers a dialog. Such a dialog may hide its `[enter]` hint (`ChoiceSpec.enterHint: false`) and show only `[esc]`, when Enter's initial answer is Cancel too (Tab can still move Enter to another choice).
 
 ### Consistency
 - Key hints use the format `[key]` for number/symbol keys and `(key)` for letter keys — pick one format and apply it uniformly across the whole UI.
@@ -245,12 +248,20 @@ A hint for a command with no key shows no key.
 ### Hard-coded exceptions (NOT rebindable)
 
 - `Ctrl+C` — interrupt / force-quit (universal).
-- Dialog confirm/cancel (`Enter` / `Esc`) inside overlays.
+- Dialog confirm/cancel (`Enter` / `Esc`) inside overlays — Enter runs the default action, Esc cancels (see *Feedback on Action*).
+- Inside the native dictation box — the menu bar's HUD on macOS (spec
+  553), each Hive window's box on Windows (spec 575): `↑`/`↓` change
+  the target session and `⇧↩` (Shift+Enter) inserts a newline. With
+  Handy auto-start (spec 573), `↩` while Handy is recording stops it and
+  sends. The box is AppKit or Win32 and cannot read the TS bindings; its
+  hints row shows these keys. The system-wide chord that opens it (`dictate-hud`) *is* a
+  binding.
 
 ### Design rule
 
 Destructive actions (kill session, quit) must go through the confirmation
-overlay, and every overlay must show its confirm/cancel bindings.
+overlay, and every overlay must show its confirm/cancel bindings — keys
+that literally do what their hints say.
 
 ## Documentation Maintenance
 
@@ -392,7 +403,7 @@ These skills are provided by [hivesmith](https://github.com/lucascaro/hivesmith)
 - **TRIAGE** — Classify (bug/enhancement), set complexity (S/M/L), accept or reject, set priority in BACKLOG.md.
 - **RESEARCH** — Explore relevant code, document findings in the feature file's Research section. For deep dives, create `research/<slug>/RESEARCH.md`.
 - **PLAN** — Write implementation steps, files to change, test strategy, risks. Get user approval before advancing.
-- **IMPLEMENT** — Create branch, code, test, update CHANGELOG.md and docs per the Documentation Maintenance rules above, open PR referencing `Fixes #<number>`.
+- **IMPLEMENT** — Create branch, code, test, add a `.changesets/` entry and update docs per the Documentation Maintenance rules above, open PR referencing `Fixes #<number>`.
 - **DONE** — After PR merge, move file to `features/completed/`, update BACKLOG.md (remove from Active, add to Completed).
 
 ### GitHub Labels
@@ -427,13 +438,6 @@ Key routing rules:
 - Save progress, checkpoint, resume → invoke checkpoint
 - Code quality, health check → invoke health
 
-## Knowledge Graph (Graphify)
-
-This repository uses Graphify to maintain a structural map of its logic and assets.
-
-- **Orientation:** Always read `graphify-out/GRAPH_REPORT.md` before attempting repo-wide refactors.
-- **Workflow:** If you need to understand how module A connects to module B, use `graphify query`.
-- **Sync:** Run `graphify . --update` after every significant file change to ensure your local map remains accurate.
 
 ## Project-specific verification
 
@@ -502,13 +506,13 @@ Canonical lifecycle: `TRIAGE → RESEARCH → PLAN → IMPLEMENT → REVIEW → 
 
 The legacy `features/` layout is read with one-release fallback; new work lands in `docs/`.
 
-**Changelog:** user-visible changes go under `## [Unreleased]` in `CHANGELOG.md` via `/hs-changelog-update`. `/hs-release` stamps the date and cuts the tag — do not edit release dates by hand.
+**Changelog:** user-visible changes add a `.changesets/<slug>.md` entry via `/hs-changelog-update`; `CHANGELOG.md` is generated from them and never edited by hand. `/hs-release` stamps the date and cuts the tag — do not edit release dates by hand.
 
 **Build / test / lint commands** — `/hs-feature-implement` expects all of these to pass before opening a PR:
 
-- **Build:** `<command>`
-- **Lint:** `<command>`
-- **Tests:** `<command>`
-- **Everything:** `<single command that runs all of the above>`
+- **Build:** `./build.sh`
+- **Lint:** `(for os in darwin linux windows; do GOOS=$os go vet ./... || exit 1; done)` (the subshell fails on the first failing GOOS), `npx biome ci .` and `npm run typecheck` (in `cmd/hivegui/frontend`), `scripts/ui-lint.sh`
+- **Tests:** `scripts/test.sh` (go · unit · dom · e2e); `npm run test:e2e:real` for the real-daemon suite
+- **Everything:** no single command yet — run `./build.sh`, the lint line, `scripts/test.sh`, then `npm run test:e2e:real`
 <!-- END HIVESMITH -->
 

@@ -107,6 +107,9 @@ export interface SessionInfo {
   // (SessionInfo.SubagentsRunning). Their tools never drive
   // current_tool, state or the plan, so this is where they show.
   subagents_running?: number;
+  // Responses the agent pinned (spec 566). Absent or 0 = none, and the
+  // row shows no pin badge. The pins themselves come from GET_PINS.
+  pin_count?: number;
   // The first thing this session was asked to do, and what the agent
   // said as it finished its last turn. Both absent on the heuristic
   // tier, which cannot know either.
@@ -252,6 +255,9 @@ export interface ProjectInfo {
   // the wire, camelCase through some bridges.
   worktree_labels?: Record<string, string>;
   worktreeLabels?: Record<string, string>;
+  // Opt-in: run the repo's own git hooks when a worktree is created.
+  run_worktree_hooks?: boolean;
+  runWorktreeHooks?: boolean;
 }
 
 // A structural view of SessionTerm (app/session-term.ts). Wave 3 typed

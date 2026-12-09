@@ -18,5 +18,5 @@ var noHooksDir = sync.OnceValues(func() (string, error) {
 	return os.MkdirTemp("", "hive-nohooks-")
 })
 
-// noHooksPath is what safeGit hands core.hooksPath so no hook runs.
+// noHooksPath is what gitCmd hands core.hooksPath so no hook runs.
 func noHooksPath() (string, error) { return noHooksDir() }

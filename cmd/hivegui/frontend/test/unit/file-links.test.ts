@@ -69,6 +69,57 @@ describe('findPathCandidates', () => {
     const [c] = findPathCandidates(text);
     expect(text.slice(c.start, c.end)).toBe('src/foo.ts');
   });
+
+  // Plain-text file:// URLs (spec 597): the candidate's path is the
+  // decoded local path, while its offsets cover the whole URL so the
+  // underline and the click land on what the user sees.
+  it('turns a plain-text file:// URL into its local path', () => {
+    const text = 'open file:///tmp/report.html now';
+    const [c, ...rest] = findPathCandidates(text);
+    expect(rest).toEqual([]);
+    expect(c.path).toBe('/tmp/report.html');
+    expect(text.slice(c.start, c.end)).toBe('file:///tmp/report.html');
+  });
+
+  it('decodes, accepts localhost and Windows drive file URLs', () => {
+    expect(paths('file:///tmp/a%20b.html')).toEqual(['/tmp/a b.html']);
+    expect(paths('file://localhost/tmp/x.html')).toEqual(['/tmp/x.html']);
+    expect(paths('file:///C:/x/page.html')).toEqual(['C:/x/page.html']);
+    expect(paths('FILE:///tmp/x.html')).toEqual(['/tmp/x.html']);
+  });
+
+  it('drops file URLs for another host or a UNC path', () => {
+    expect(paths('file://evil.example.com/x.html')).toEqual([]);
+    expect(paths('file:////host/share/x.html')).toEqual([]);
+  });
+
+  it('strips prose punctuation, query and fragment from a file URL', () => {
+    const text = 'see (file:///tmp/x.html#top).';
+    const [c] = findPathCandidates(text);
+    expect(c.path).toBe('/tmp/x.html');
+    expect(text.slice(c.start, c.end)).toBe('file:///tmp/x.html#top');
+    expect(paths('file:///tmp/x.html?a=1')).toEqual(['/tmp/x.html']);
+    const [d] = findPathCandidates('at file:///tmp/x.ts:12.');
+    expect([d.path, d.line]).toEqual(['/tmp/x.ts', 12]);
+  });
+
+  it('keeps a position suffix on a file URL', () => {
+    const [c] = findPathCandidates('file:///tmp/x.ts:12:5');
+    expect([c.path, c.line, c.col]).toEqual(['/tmp/x.ts', 12, 5]);
+  });
+
+  it('needs the // of a real file URL', () => {
+    // new URL() accepts both of these, and would turn the first into
+    // the absolute path /main.go — a different file entirely.
+    expect(paths('file:main.go')).toEqual([]);
+    expect(paths('file:/tmp/x')).not.toContain('/tmp/x');
+  });
+
+  it('still ignores every other scheme', () => {
+    expect(paths('ftp://x/y.html')).toEqual([]);
+    expect(paths('vscode://file/tmp/x')).toEqual([]);
+    expect(paths('https://e.com/a.html')).toEqual([]);
+  });
 });
 
 describe('parseFileUri', () => {

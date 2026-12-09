@@ -10,19 +10,47 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 |----------|-------|-------|-------|------|
 | P1 | #527 | Build the workflow engine: bundled plugin running typed TS workflows over ACP sessions | RESEARCH | [527-build-the-workflow-engine-bundled-plugin-running-typ](527-build-the-workflow-engine-bundled-plugin-running-typ.md) |
 | P1 | #529 | Workflow engine B: headless engine core (validator, interpreter, checkpoint log, trust sandbox) | GATE | [529-workflow-engine-b-headless-engine-core-validator-in](529-workflow-engine-b-headless-engine-core-validator-in.md) |
+| P1 | — | Context sidebar redesign with an attention queue | PLAN | [context-sidebar-attention-queue](context-sidebar-attention-queue.md) |
+| P1 | — | Daemon crash safety: capture crashes and contain per-connection panics | IMPLEMENT | [daemon-crash-safety](daemon-crash-safety.md) |
+| P1 | — | Make agent folder trust an explicit choice | PLAN | [explicit-folder-trust](explicit-folder-trust.md) |
+| P1 | — | Harden every daemon git call and plugin git installs | IMPLEMENT | [git-and-plugin-install-hardening](git-and-plugin-install-hardening.md) |
+| P1 | — | Registry state durability: no silent loss, no wrong revival | IMPLEMENT | [registry-state-durability](registry-state-durability.md) |
+| P1 | — | Authenticate Windows updates, not just checksum them | PLAN | [windows-update-signature](windows-update-signature.md) |
+| P1 | — | Wire frame descriptor table: one source for dispatch, policy, capabilities and clients | PLAN | [wire-frame-descriptor-table](wire-frame-descriptor-table.md) |
+| P1 | — | Workflow engine: review the design against reality, then finish it | PLAN | [workflow-engine-review-and-completion](workflow-engine-review-and-completion.md) |
 | P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
+| P2 | — | Enforce layer rules in tests; race detector in CI; runtime log rotation | IMPLEMENT | [architecture-guardrails](architecture-guardrails.md) |
+| P2 | — | Orchestration that works the same across agents | PLAN | [cross-agent-orchestration-parity](cross-agent-orchestration-parity.md) |
 | P2 | — | In-house VT emulator (replace hinshun/vt10x) | IMPLEMENT | [in-house-vt-emulator](in-house-vt-emulator.md) |
+| P2 | — | Stop repo-local git config from running code through the daemon | TRIAGE | [repo-local-git-exec-keys](repo-local-git-exec-keys.md) |
+| P2 | — | Small UX and accessibility fixes: dialog hints, reduced motion, link targets | IMPLEMENT | [small-ux-a11y-fixes](small-ux-a11y-fixes.md) |
+| P2 | — | Terminal output performance: measure first, then fix the hot paths | PLAN | [terminal-output-perf](terminal-output-perf.md) |
+| P2 | — | Review lane: see and comment on an agent's changes per worktree | PLAN | [worktree-review-lane](worktree-review-lane.md) |
 | — | #142 | vt snapshot: CJK / wide-char column misalignment | TRIAGE | [142-vt-snapshot-cjk-wide-char-column-misalignment](142-vt-snapshot-cjk-wide-char-column-misalignment.md) |
 | P3 | #512 | Handoff: an agent passes its work to a new session | RESEARCH | [512-handoff-an-agent-passes-its-work-to-a-new-session](512-handoff-an-agent-passes-its-work-to-a-new-session.md) |
 | P3 | — | Move SocketPath out of internal/daemon so clients stop linking the daemon | TRIAGE | [331-move-socketpath-out-of-internal-daemon](331-move-socketpath-out-of-internal-daemon.md) |
 | P3 | — | Agent-spawned sessions: a granted session can start a sibling | PLAN | [391-agent-spawned-sessions](391-agent-spawned-sessions.md) |
+| — | — | Agent-control credential and switch | TRIAGE | [554-agent-control-credential-and-switch](554-agent-control-credential-and-switch.md) |
+| P3 | — | Let a plugin ask for a refused power through its manifest | TRIAGE | [555-plugin-capability-grants](555-plugin-capability-grants.md) |
 | P3 | — | Migrate the frontend to CSS Modules | TRIAGE | [frontend-css-modules](frontend-css-modules.md) |
+| P3 | — | Decompose the registry Entry and unify closed and archived sessions | PLAN | [registry-entry-decomposition](registry-entry-decomposition.md) |
 
 ## Completed
 
 | Issue | Title | PR | Shipped | Spec |
 |-------|-------|----|---------|------|
+| #597 | Open plain-text file:// links in a session | #598 | 2026-12-02 | [597-open-plain-text-file-links-in-a-session](597-open-plain-text-file-links-in-a-session.md) |
+| #586 | Show commit and edit age on every row in the Worktrees panel | #587 | 2026-11-30 | [586-show-commit-and-edit-age-on-every-row-in-the-workt](586-show-commit-and-edit-age-on-every-row-in-the-workt.md) |
+| #580 | Keep the new-session launcher inside the window when its project is near the bottom | #581 | 2026-11-25 | [580-keep-the-new-session-launcher-inside-the-window-wh](580-keep-the-new-session-launcher-inside-the-window-wh.md) |
+| #575 | Bring the dictation box and Handy auto-start to Windows | #576 | 2026-11-24 | [575-bring-the-dictation-box-and-handy-auto-start-to-w](575-bring-the-dictation-box-and-handy-auto-start-to-w.md) |
+| #577 | Confirm dialogs: Enter should confirm, as the [enter] hint says | #578 | 2026-11-22 | [577-confirm-dialogs-enter-should-confirm-as-the-enter](577-confirm-dialogs-enter-should-confirm-as-the-enter.md) |
+| #573 | Start Handy recording when the dictation HUD opens | #574 | 2026-11-21 | [573-start-handy-recording-when-the-dictation-hud-open](573-start-handy-recording-when-the-dictation-hud-open.md) |
+| #566 | Pin important agent responses to the session's inspector panel | #568 | 2026-11-19 | [566-pin-important-agent-responses-to-the-session-s-ins](566-pin-important-agent-responses-to-the-session-s-ins.md) |
+| #562 | Rank sessions needing attention higher in the ⌘P session finder | #564 | 2026-11-17 | [562-rank-sessions-needing-attention-higher-in-the-p-se](562-rank-sessions-needing-attention-higher-in-the-p-se.md) |
+| #563 | Keep the active session's sidebar row visible on every switch | #565 | 2026-11-17 | [563-keep-the-active-sessions-sidebar-row-visible-on-ev](563-keep-the-active-sessions-sidebar-row-visible-on-ev.md) |
+| #553 | Dictate into a session from anywhere via a global capture HUD | #556 | 2026-11-16 | [553-dictate-into-a-session-from-anywhere-via-a-global](553-dictate-into-a-session-from-anywhere-via-a-global.md) |
+| #551 | Add Quit, Restart and Start-at-Login controls to the menu bar | #552 | 2026-11-14 | [551-add-quit-restart-and-start-at-login-controls-to-the](551-add-quit-restart-and-start-at-login-controls-to-the.md) |
 | #544 | Add a session finder: shortcut and palette command to jump to any session by name, title, branch or project | #545 | 2026-11-11 | [544-add-a-session-finder-shortcut-and-palette-command-to](544-add-a-session-finder-shortcut-and-palette-command-to.md) |
 | #548 | Sidebar update icon should start the update directly | #547 | 2026-11-11 | [548-sidebar-update-icon-starts-the-update-directly](548-sidebar-update-icon-starts-the-update-directly.md) |
 | #528 | Workflow engine A: daemon and SDK prerequisites (provenance, typed results, ACP cancel, plugin request/reply) | #541 | 2026-11-09 | [528-workflow-engine-a-daemon-and-sdk-prerequisites-prov](528-workflow-engine-a-daemon-and-sdk-prerequisites-prov.md) |
