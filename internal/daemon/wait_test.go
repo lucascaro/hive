@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/plugin"
 	"github.com/lucascaro/hive/internal/registry"
+	"github.com/lucascaro/hive/internal/session"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -632,6 +635,16 @@ func TestWaitSessionDecidesFromLiveStateNotFromTheEvent(t *testing.T) {
 	}
 }
 
+// respawnAsCat makes the next spawns run /bin/cat. The fixture's target
+// is a "claude" session, so Restart resolves the real `claude --continue`.
+func respawnAsCat(t *testing.T) {
+	t.Helper()
+	t.Cleanup(registry.SetStartSessionForTest(func(o session.Options) (*session.Session, error) {
+		o.Cmd = []string{"/bin/cat"}
+		return session.Start(o)
+	}))
+}
+
 // A reset to idle that rides an "updated" event (a revive) still ends a
 // wait for idle, because the wait reads the registry on any wake-up.
 func TestWaitSessionSeesAStateResetReportedByAnUpdatedEvent(t *testing.T) {
@@ -642,6 +655,7 @@ func TestWaitSessionSeesAStateResetReportedByAnUpdatedEvent(t *testing.T) {
 	c.quiet(t, 100*time.Millisecond)
 	// A restart revives the session: its state goes back to idle and the
 	// registry reports that as an "updated" event, not a state event.
+	respawnAsCat(t)
 	if err := f.d.reg.Restart(f.target.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -671,10 +685,32 @@ func TestWaitSessionReportsTheFirstWantedStateInOrder(t *testing.T) {
 // only the history shows it exited.
 func TestWaitSessionSeesAnExitThatWasRevivedBeforeItLooked(t *testing.T) {
 	f := newOrchFixture(t, false)
+	// A target that exits on cue. Restart's own teardown is not used for
+	// the exit: it races watchSessionExit for the registry lock, and only
+	// the watcher records the exit in the history.
+	flag := filepath.Join(t.TempDir(), "exit")
+	e, err := f.d.reg.Create(context.Background(), wire.CreateSpec{
+		Name: "short", Agent: "claude", Shell: testShell, Cols: 80, Rows: 24,
+		Cmd: []string{"/bin/sh", "-c", "while [ ! -e " + flag + " ]; do sleep 0.05; done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.target = f.d.mustInfo(t, e.ID)
 	taken, release := f.parkConsumer(t)
 	c := f.startWait(t, wire.WaitSessionReq{SessionID: f.target.ID, States: []string{wire.StateExited}})
 	f.provoke(t, taken)
-	if err := f.d.reg.Restart(f.target.ID); err != nil { // exits, then revives
+	if err := os.WriteFile(flag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); f.d.mustInfo(t, e.ID).State != wire.StateExited; {
+		if time.Now().After(deadline) {
+			t.Fatal("target never exited")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	respawnAsCat(t)
+	if err := f.d.reg.Restart(f.target.ID); err != nil { // revives the exited session
 		t.Fatal(err)
 	}
 	if info, ok := f.d.sessionInfo(f.target.ID); !ok || info.State == wire.StateExited {
