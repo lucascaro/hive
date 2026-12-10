@@ -5,7 +5,7 @@ type: enhancement
 complexity: M
 priority: P2
 pr: 612
-stage: REVIEW
+stage: GATE
 ---
 
 # Show archived sessions in the sidebar and restore them from there

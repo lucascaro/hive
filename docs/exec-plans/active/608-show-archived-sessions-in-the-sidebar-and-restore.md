@@ -85,7 +85,7 @@ Spec 518 shipped archive, but archived sessions are reachable only through a pal
 2. **Freshness.** `refreshArchived()` also runs:
    - on every `session:list` snapshot (boot and reconnect), so the count is known before the user opens the section;
    - on `session:event` `removed`, which fires when another window archives a session (and on close, where the extra fetch is cheap and harmless);
-   - on `session:restored`, which fires on unarchive.
+   - on `session:event` `added`, which is how an unarchive in any window reaches the others (corrected at review iteration 1; see the Decision log).
 
    That keeps every window current with no daemon change. Deleting an archived entry from *another* window stays stale until the next refetch, an accepted limit recorded in the Decision log.
 3. **Command and binding.**
@@ -111,7 +111,7 @@ Spec 518 shipped archive, but archived sessions are reachable only through a pal
 
 1. `F/store/store.ts`: add the `showArchived` slice, `SHOW_ARCHIVED_STORAGE_KEY`, and `setShowArchived`.
 2. `F/app/archive.ts`: add `toggleShowArchived()`, which flips the slice and refetches when turning on.
-3. `F/app/events.ts`: call `refreshArchived()` on `session:list`, on `session:event` `removed`, and on `session:restored`.
+3. `F/app/events.ts`: call `refreshArchived()` on `session:list`, on `session:event` `removed`, and on `session:event` `added`.
 4. `F/app/commands.ts`: add the `toggle-archived` command with its title.
 5. `F/lib/bindings.ts`: add the default chord for `toggle-archived`.
 6. `F/lib/shortcuts.ts`: add the help row next to the "Archived Sessions…" row, in the same group.
@@ -147,7 +147,7 @@ Spec 518 shipped archive, but archived sessions are reachable only through a pal
 - `test/dom/archived-refetch.test.ts`, which goes through the real `EventsOn` handlers registered by `events.ts` with the bridge mocked. Each of the following fires a `ListArchivedSessions` call:
   - a `session:list` snapshot
   - a `session:event` of kind `removed`
-  - a `session:restored`
+  - a `session:event` of kind `added` (and `session:restored` alone does not)
   - `setShowArchived(true)`
 
   A `session:event` of kind `updated` does not. This makes the freshness path fail if `events.ts` stops calling `refreshArchived`.
@@ -209,5 +209,6 @@ Then check visually through the Wails mock (the memory rule): the section sits a
 ## PR convergence ledger
 
 - **2026-12-10 iter 1**: verdict REQUEST_CHANGES; mergeable MERGEABLE; findings_hash 66a2563c8508d18f76bc986bc24c549d125450c946fc519a62e9f662fea2d711; threads_open 0; action escalated:risky-fix-needs-human-decision; head_sha e4e7dd67.
+- **2026-12-10 iter 2**: verdict APPROVE; mergeable MERGEABLE; findings_hash empty; threads_open 0; action stop; head_sha a32498f6.
 
 ## Open questions
