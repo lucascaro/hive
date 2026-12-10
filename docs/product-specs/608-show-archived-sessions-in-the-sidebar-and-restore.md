@@ -4,7 +4,8 @@ title: Show archived sessions in the sidebar and restore them from there
 type: enhancement
 complexity: M
 priority: P2
-stage: IMPLEMENT
+pr: 612
+stage: REVIEW
 ---
 
 # Show archived sessions in the sidebar and restore them from there

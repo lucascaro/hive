@@ -4,6 +4,7 @@
 - **Issue:** #608
 - **Status:** active
 - **Branch:** feature/608-show-archived-sessions-in-the-sidebar
+- **PR:** #612
 
 ## Summary
 
@@ -195,11 +196,14 @@ Then check visually through the Wails mock (the memory rule): the section sits a
 - **2026-12-10**: Other windows are kept fresh by GUI refetches (boot or reconnect, toggle on, session removed or restored), not by a daemon broadcast. Why: operator answer at Phase 3Q, which avoids a DaemonContract bump. Accepted limit: deleting an archived entry in another window stays stale until the next refetch.
 - **2026-12-10**: The toggle is the Archived section's header, so one control does both jobs. Why: a separate toggle and collapse chevron would be two controls for one bit of state.
 - **2026-12-10**: Operator approved the plan. proposed records: none — no direction-setting decision.
+- **2026-12-10**: Deviation from the plan: `ArchivedSection` is portalled from `App.tsx` straight into `#archived-sessions-sidebar`, rather than through a new `archivedEl` prop on `Sidebar`. Why: it shares no state with `Sidebar`, so the prop, the `SidebarProps` change and the `sidebar-harness` change were dead weight. The dom test mounts the component directly, and `app-root.test.tsx` checks the portal target exists in `index.html`. The `:empty` CSS rule hides the container instead of a `.hidden` toggle.
+- **2026-12-10**: Adding the binding needed three existing tables that pin the command and key lists updated: `commands.test.ts`, a new approved delta `AR` in `keymap-parity.test.ts`, and a row delta in `shortcut-labels-parity.test.ts`. Six dom tests' bridge mocks gained `ListArchivedSessions`, because session events now refetch the list.
 - **2026-12-10**: The plan stop used an inline chat draft, not plan-html. Why: the operator's standing instruction is to keep cost down.
 
 ## Progress
 
 - **2026-12-10**: Research complete; plan drafted.
+- **2026-12-10**: Implemented and opened PR #612. All local checks green: build, vet x3, biome, typecheck, ui-lint, test.sh (all layers), e2e-real (36).
 
 ## PR convergence ledger
 
