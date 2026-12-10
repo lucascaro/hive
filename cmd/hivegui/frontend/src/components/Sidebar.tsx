@@ -41,6 +41,7 @@ import {
 } from '../bridge.js';
 import { updateOrCheck } from '../app/banners.js';
 import { flashStatus, reportFailure } from '../app/dom.js';
+import { answerRevokedWorktree } from '../app/folder-trust.js';
 import { beginInlineRename } from '../app/inline-rename.js';
 import { openLauncher } from '../app/modals/launcher.js';
 import { openProjectEditor } from '../app/modals/project-editor.js';
@@ -53,6 +54,7 @@ import type { IdeaInfo, ProjectInfo, SessionInfo } from '../app/state.js';
 import { noteLocalClose } from '../app/undo-close.js';
 import { moveIndex } from '../lib/agent-order.js';
 import { dragRowProps } from '../lib/drag-row.js';
+import { revokedWorktrees } from '../lib/folder-trust.js';
 import { attentionSummary, sessionState } from '../lib/session-state.js';
 import { hasUnread, latestVersion } from '../lib/whats-new.js';
 import { revealRow } from '../lib/reveal-row.js';
@@ -281,6 +283,16 @@ const SessionItem = memo(function SessionItem(p: SessionItemProps) {
     },
   });
 
+  // A worktree that lost its trust when explicit folder trust arrived is
+  // marked on its rows until the user answers (spec explicit-folder-trust).
+  const pid = readProjectId(p.session);
+  const wtPath = p.session.worktree_path ?? p.session.worktreePath ?? '';
+  const trustRevoked = useAppStore(
+    (st) =>
+      wtPath !== '' &&
+      revokedWorktrees(st.projects.find((x) => x.id === pid)).includes(wtPath),
+  );
+
   return (
     <SessionRow
       session={p.session}
@@ -291,6 +303,8 @@ const SessionItem = memo(function SessionItem(p: SessionItemProps) {
       minimized={p.minimized}
       index={p.index}
       worktreeShared={p.worktreeShared}
+      trustRevoked={trustRevoked}
+      onTrustRevoked={() => answerRevokedWorktree(pid, wtPath)}
       titleOnly={p.titleOnly}
       nameRef={nameRef}
       onSelect={(toggle) =>

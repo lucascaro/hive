@@ -258,6 +258,13 @@ export interface ProjectInfo {
   // Opt-in: run the repo's own git hooks when a worktree is created.
   run_worktree_hooks?: boolean;
   runWorktreeHooks?: boolean;
+  // The user trusts this folder's agent config (hooks, MCP servers).
+  folder_trusted?: boolean;
+  folderTrusted?: boolean;
+  // Worktree paths that lost trust when explicit folder trust arrived,
+  // until the user answers each (TrustWorktree).
+  revoked_worktrees?: string[];
+  revokedWorktrees?: string[];
 }
 
 // A structural view of SessionTerm (app/session-term.ts). Wave 3 typed

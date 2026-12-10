@@ -185,14 +185,23 @@ func (r *Registry) acpFolderTrusted(e *Entry, cwd string, claudeStore bool) bool
 	return false
 }
 
-// createTrusted is the cheap check a create makes before anything
-// exists: whether the new session's project is trusted. Not the final
-// word — a worktree's provenance is judged when the adapter starts.
-func (r *Registry) createTrusted(p createPlan) bool {
+// createTrusted is the check a create makes before anything exists:
+// the project must be trusted and, when the session resumes an
+// existing worktree, that worktree must pass the provenance rule. A new
+// worktree is judged again when the adapter starts (finishCreateACP),
+// since what it will be cut from is not known yet. Runs git for an
+// existing worktree; must not hold r.mu.
+func (r *Registry) createTrusted(p createPlan, spec wire.CreateSpec) bool {
 	if acpTrustForTest != nil {
 		return acpTrustForTest(p.cwd)
 	}
-	return r.ProjectTrusted(p.projectID)
+	if !r.ProjectTrusted(p.projectID) {
+		return false
+	}
+	if spec.WorktreePath == "" {
+		return true
+	}
+	return r.acpFolderTrusted(&Entry{ProjectID: p.projectID, WorktreePath: spec.WorktreePath}, spec.WorktreePath, false)
 }
 
 // needsUntrustedConfirm reports an agent whose ACP adapter runs a

@@ -184,7 +184,7 @@ test('an ACP session is taken over in a terminal and handed back from the palett
   await palette('Take Over in Terminal');
   await expect
     .poll(kindCalls)
-    .toEqual([{ method: 'SetSessionKind', args: [id, 'pty'] }]);
+    .toEqual([{ method: 'SetSessionKind', args: [id, 'pty', false] }]);
   // Same tile, now a terminal: the transcript is gone, xterm is back.
   await expect(page.locator('.term-host.acp.visible')).toHaveCount(0);
   await expect(
@@ -196,7 +196,7 @@ test('an ACP session is taken over in a terminal and handed back from the palett
   await expect.poll(kindCalls).toHaveLength(2);
   expect((await kindCalls())[1]).toEqual({
     method: 'SetSessionKind',
-    args: [id, 'acp'],
+    args: [id, 'acp', false],
   });
   await expect(
     page.locator('.term-host.acp.visible .acp-transcript'),

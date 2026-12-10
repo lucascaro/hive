@@ -119,6 +119,11 @@ export interface SessionRowProps {
       colour of the worktree they adopt — and colour alone is not a signal
       everyone can read, so the count is the second channel. */
   worktreeShared: number;
+  /** The row's worktree lost its folder trust when explicit trust
+      arrived (spec explicit-folder-trust) and the user has not answered
+      yet. Shown until they do. */
+  trustRevoked?: boolean;
+  onTrustRevoked?: () => void;
 }
 
 // Line 2 when the program has published no window title. One channel per
@@ -367,6 +372,17 @@ export function SessionRow(p: SessionRowProps) {
             <span className="hv-session-row__worktree-count" aria-hidden="true">
               {shared}
             </span>
+          ) : null}
+          {p.trustRevoked ? (
+            <IconButton
+              icon="state-attention"
+              label="This worktree is no longer trusted — review"
+              className="hv-session-row__trust-revoked"
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onTrustRevoked?.();
+              }}
+            />
           ) : null}
         </span>
       ) : null}

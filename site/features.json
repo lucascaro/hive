@@ -293,5 +293,11 @@
     "blurb": "Claude and Pi pin the answers worth keeping, and they collect, titled and newest first, in a Pinned section of the inspector that you can copy from, unpin, or collapse.",
     "status": "shipped",
     "since": "Unreleased"
+  },
+  {
+    "title": "Folder trust is your choice",
+    "blurb": "Each project says whether its folder is trusted, so an agent runs a repository's own hooks and MCP servers only where you said yes, and Hive asks before starting Codex or Pi anywhere else.",
+    "status": "shipped",
+    "since": "Unreleased"
   }
 ]

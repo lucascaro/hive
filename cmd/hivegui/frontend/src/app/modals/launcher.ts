@@ -26,6 +26,8 @@ import {
   SetSessionKind,
 } from '../../bridge.js';
 import { flashStatus, reportFailure } from '../dom.js';
+import { confirmUntrustedStart } from '../folder-trust.js';
+import { needsUntrustedConfirm } from '../../lib/folder-trust.js';
 import { activeProjectId, resolveSessionCwd } from '../selectors.js';
 import { releaseFocus } from '../../lib/focus-trap.js';
 import { pageEl } from '../el.js';
@@ -205,7 +207,18 @@ export function setActiveSessionKind(kind: 'pty' | 'acp') {
     flashStatus('hand back: this session already runs over ACP', true);
     return;
   }
-  SetSessionKind(s.id, kind).catch(
+  const agentId = s.agent ?? '';
+  const proj = appData().projects.find(
+    (p) => p.id === (s.projectId ?? s.project_id),
+  );
+  if (needsUntrustedConfirm(agentId, kind, proj)) {
+    confirmUntrustedStart(agentId, agentId).then((ok) => {
+      if (ok)
+        SetSessionKind(s.id, kind, true).catch(reportFailure('hand back'));
+    });
+    return;
+  }
+  SetSessionKind(s.id, kind, false).catch(
     reportFailure(kind === 'pty' ? 'take over' : 'hand back'),
   );
 }

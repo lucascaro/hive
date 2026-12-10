@@ -174,4 +174,15 @@ can gate repo-local git exec keys on it without a git call.
 
 ## Progress
 
+- 2026-12-10 — Registry, wire, daemon, worktree provenance, Pi shim and
+  migration landed with tests (commit 209ec7b5).
+- 2026-12-10 — Clients in lock-step (hivegui, ws-bridge, testclient, both
+  JS mock bridges, plugin SDK), GUI: project-editor checkbox, Codex/Pi
+  confirmation (Enter = Start anyway, Esc = Cancel), retry of a daemon
+  `untrusted_folder` refusal for creates and hand-backs, once-per-project
+  banner, revoked-worktree row mark and dialog. DaemonContract 45. Docs.
+  Deviation: the create pre-check also judges an existing worktree's
+  provenance (`createTrusted(p, spec)`), so a trusted project's foreign
+  worktree gets the same confirm-and-retry instead of a failed session.
+
 ## PR convergence ledger

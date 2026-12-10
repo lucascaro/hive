@@ -220,6 +220,15 @@ func TestWorktreeProvenance(t *testing.T) {
 	if r.acpFolderTrusted(bad, bad.WorktreePath, true) {
 		t.Error("worktree cut from a foreign commit is trusted")
 	}
+	// A Codex session resuming it is refused before anything exists, so
+	// the client can ask and send it again.
+	before := len(r.List())
+	if _, err := r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Kind: wire.KindACP, Agent: string(agent.IDCodex), WorktreePath: bad.WorktreePath}); !errors.Is(err, ErrUntrustedFolder) {
+		t.Errorf("codex in a foreign worktree = %v, want ErrUntrustedFolder", err)
+	}
+	if len(r.List()) != before {
+		t.Error("a refused create left a session behind")
+	}
 	if err := r.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath, Trust: true}); err != nil {
 		t.Fatal(err)
 	}

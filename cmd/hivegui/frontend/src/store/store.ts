@@ -302,7 +302,7 @@ export interface BootStateView {
   onRetry: (() => void) | null;
 }
 
-export type BannerSlot = 'undo-close' | 'daemon' | 'update';
+export type BannerSlot = 'undo-close' | 'folder-trust' | 'daemon' | 'update';
 
 // Per-action overrides, keyed by the action id the component declares.
 // Only what actually varies at runtime lives here.
@@ -555,6 +555,7 @@ function initialData(): AppData {
     bootState: { text: 'Starting hive…', onRetry: null },
     banners: {
       'undo-close': EMPTY_BANNER,
+      'folder-trust': EMPTY_BANNER,
       daemon: EMPTY_BANNER,
       // The primary action starts hidden — same as the old markup's
       // display:none default for a banner with nothing to act on.

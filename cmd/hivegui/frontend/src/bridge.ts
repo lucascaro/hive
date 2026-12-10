@@ -63,6 +63,8 @@ export {
   KillProject,
   UpdateProject,
   SetProjectWorktreeHooks,
+  SetProjectFolderTrust,
+  TrustWorktree,
   ListIdeas,
   AddIdea,
   UpdateIdea,

@@ -25,10 +25,12 @@ import {
   CreateProject,
   LaunchDir,
   PickDirectory,
+  SetProjectFolderTrust,
   SetProjectWorktreeHooks,
   UpdateProject,
 } from '../../bridge.js';
 import { reportFailure } from '../../app/dom.js';
+import { projectTrusted } from '../../lib/folder-trust.js';
 import {
   closeProjectEditor,
   DEFAULT_PROJECT_COLOR,
@@ -72,6 +74,8 @@ function ProjectEditorDialog({
   const hooksBefore =
     (editing?.run_worktree_hooks ?? editing?.runWorktreeHooks) === true;
   const [runHooks, setRunHooks] = useState(hooksBefore);
+  const trustBefore = projectTrusted(editing);
+  const [trusted, setTrusted] = useState(trustBefore);
   const nameRef = useRef<HTMLInputElement>(null);
   const cwdRef = useRef<HTMLInputElement>(null);
 
@@ -139,8 +143,16 @@ function ProjectEditorDialog({
           reportFailure('save project'),
         );
       }
+      // A new folder starts untrusted daemon-side, so a ticked box is
+      // sent again whenever the folder changed, not only when it moved.
+      const cwdChanged = trimmedCwd !== (editing.cwd ?? '');
+      if (trusted !== trustBefore || (trusted && cwdChanged)) {
+        SetProjectFolderTrust(editing.id, trusted).catch(
+          reportFailure('save project'),
+        );
+      }
     } else {
-      CreateProject(trimmedName, color, trimmedCwd, runHooks).catch(
+      CreateProject(trimmedName, color, trimmedCwd, runHooks, trusted).catch(
         reportFailure('create project'),
       );
     }
@@ -248,6 +260,22 @@ function ProjectEditorDialog({
         <p id="project-editor-worktree-hooks-hint" className="settings-hint">
           Runs post-checkout (for example husky or npm install) on each new
           worktree. Hooks run outside any agent sandbox, with your permissions.
+        </p>
+        <label className="settings-check">
+          <input
+            id="project-editor-folder-trust"
+            type="checkbox"
+            checked={trusted}
+            aria-describedby="project-editor-folder-trust-hint"
+            onChange={(e) => setTrusted(e.target.checked)}
+          />
+          <span>Trust this folder's agent config (hooks, MCP servers)</span>
+        </label>
+        <p id="project-editor-folder-trust-hint" className="settings-hint">
+          Agents may then run this repo's own hooks, MCP servers and API-key
+          helpers without asking, with your permissions. Leave it off for a
+          repository you have not reviewed. Worktrees cut from a commit outside
+          the default branch stay untrusted.
         </p>
       </>
     </ModalShell>

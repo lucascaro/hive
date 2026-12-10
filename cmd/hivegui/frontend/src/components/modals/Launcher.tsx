@@ -37,6 +37,15 @@ import {
   ListAgents,
 } from '../../bridge.js';
 import { flashStatus, reportFailure } from '../../app/dom.js';
+import {
+  confirmUntrustedStart,
+  maybeShowTrustNotice,
+  noteUnconfirmedCreate,
+} from '../../app/folder-trust.js';
+import {
+  needsUntrustedConfirm,
+  runsFolderConfig,
+} from '../../lib/folder-trust.js';
 import { activeProjectId } from '../../app/selectors.js';
 
 import { focusableWithin } from '../../lib/focus-trap.js';
@@ -373,13 +382,15 @@ function LauncherBody({
         anchor,
       ).catch(reportFailure('duplicate session'));
     } else {
-      CreateSession({
+      // An idea belongs to a project, so a locked opening must not
+      // fall back to whatever is focused.
+      const project = req.lockProject
+        ? req.projectId || ''
+        : req.projectId || activeProjectId();
+      const kind = acp ? 'acp' : '';
+      const opts = {
         agent: agentId,
-        // An idea belongs to a project, so a locked opening must not
-        // fall back to whatever is focused.
-        project: req.lockProject
-          ? req.projectId || ''
-          : req.projectId || activeProjectId(),
+        project,
         name: '',
         color: '',
         cols: 0,
@@ -396,9 +407,27 @@ function LauncherBody({
         // the idea, since there is no delivery left to wait for.
         initialPrompt: prompt.trim(),
         ideaId: req.ideaId,
-        kind: acp ? 'acp' : '',
+        kind,
         orchestrator,
-      }).catch(reportFailure('new session'));
+        allowUntrustedConfig: false,
+      };
+      const proj = appData().projects.find((x) => x.id === project);
+      if (needsUntrustedConfirm(agentId, kind, proj)) {
+        // Asked after the launcher closes: the dialog is its own modal.
+        closeLauncher();
+        confirmUntrustedStart(agentId, agent?.name ?? '').then((ok) => {
+          if (!ok) return;
+          CreateSession({ ...opts, allowUntrustedConfig: true }).catch(
+            reportFailure('new session'),
+          );
+        });
+        return;
+      }
+      if (kind === 'acp') maybeShowTrustNotice(project);
+      if (runsFolderConfig(agentId, kind)) {
+        noteUnconfirmedCreate(opts, agentId, agent?.name ?? '');
+      }
+      CreateSession(opts).catch(reportFailure('new session'));
     }
     closeLauncher();
   }

@@ -73,6 +73,7 @@ func TestDispatchRejectsMalformedParams(t *testing.T) {
 	methods := []string{
 		"CreateSession", "KillSession", "OpenSession", "WriteStdin",
 		"ResizeSession", "RequestScrollbackReplay", "CloseAttach",
+		"TrustWorktree",
 	}
 	for i, m := range methods {
 		t.Run(m+"/number", func(t *testing.T) {

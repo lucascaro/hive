@@ -146,10 +146,10 @@ func (r *Registry) beginCreate(spec wire.CreateSpec) (*Entry, createPlan, error)
 	defer r.createMu.Unlock()
 
 	p := r.resolveCreateTarget(spec)
-	// Refused before anything exists when the project itself is
-	// untrusted; the authoritative check, which also judges a worktree's
-	// provenance, runs again just before the adapter starts.
-	if spec.Kind == wire.KindACP && !spec.AllowUntrustedConfig && needsUntrustedConfirm(agent.ID(spec.Agent)) && !r.createTrusted(p) {
+	// Refused before anything exists, so the client can ask the user
+	// and send it again; a new worktree is judged again just before the
+	// adapter starts.
+	if spec.Kind == wire.KindACP && !spec.AllowUntrustedConfig && needsUntrustedConfirm(agent.ID(spec.Agent)) && !r.createTrusted(p, spec) {
 		return nil, p, ErrUntrustedFolder
 	}
 	r.planWorktreeAndName(spec, &p)
