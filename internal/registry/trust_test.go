@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -355,6 +356,25 @@ func TestPiUntrustedGetsNoApproveShim(t *testing.T) {
 		}
 		if got := strings.Contains(filepath.Base(shim), "untrusted"); got != untrusted {
 			t.Errorf("untrusted=%v: shim %q", untrusted, shim)
+		}
+	}
+}
+
+func TestIsFSRoot(t *testing.T) {
+	roots := []string{string(filepath.Separator)}
+	notRoots := []string{"/repo", "repo"}
+	if runtime.GOOS == "windows" {
+		roots = append(roots, `C:\`, `C:`, `C:/`, `\\srv\share\`, `\\srv\share`)
+		notRoots = append(notRoots, `C:\repo`, `\\srv\share\repo`)
+	}
+	for _, p := range roots {
+		if !isFSRoot(p) {
+			t.Errorf("isFSRoot(%q) = false, want true", p)
+		}
+	}
+	for _, p := range notRoots {
+		if isFSRoot(p) {
+			t.Errorf("isFSRoot(%q) = true, want false", p)
 		}
 	}
 }

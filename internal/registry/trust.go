@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/lucascaro/hive/internal/agent"
@@ -70,8 +71,12 @@ func trustExcluded(cwd string) bool {
 	return home != "" && agent.SamePath(cwd, home)
 }
 
+// isFSRoot reports a filesystem root on the host OS: "/", and on
+// Windows also "C:\\", a bare drive ("C:"), the current drive's root
+// ("\\") and a UNC share root.
 func isFSRoot(p string) bool {
-	return p == "/" || (len(p) == 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
+	c := filepath.Clean(p)
+	return filepath.Dir(c) == c || filepath.VolumeName(c) == c
 }
 
 // trusted reports whether the project's folder is trusted. Caller
