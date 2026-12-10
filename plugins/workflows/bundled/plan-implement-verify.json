@@ -1,0 +1,226 @@
+{
+  "id": "plan-implement-verify",
+  "title": "Plan, implement, verify",
+  "description": "A planner writes a plan and you approve it. An implementer builds it while a reviewer checks each round, then your check command runs on the result.",
+  "ir": {
+    "ir": 1,
+    "name": "plan-implement-verify",
+    "input": {
+      "type": "object",
+      "properties": {
+        "spec": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "spec"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": [
+      {
+        "id": "feature",
+        "kind": "group",
+        "nodes": [
+          {
+            "id": "feature/plan",
+            "kind": "agent",
+            "agent": "planner",
+            "worktree": "own",
+            "timeout_s": 3600,
+            "prompt": "Write an implementation plan for: {{input.spec}}",
+            "output": {
+              "type": "object",
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "summary",
+                "steps"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "id": "feature/approve",
+            "kind": "human",
+            "prompt": "Approve this plan?\n\n{{feature/plan.summary}}",
+            "output": {
+              "type": "object",
+              "properties": {
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "approve",
+                    "reject"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "decision",
+                "note"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "id": "feature/build",
+            "kind": "loop",
+            "max_iters": 3,
+            "until": {
+              "ref": "feature/build/review.verdict",
+              "op": "eq",
+              "value": "approve"
+            },
+            "nodes": [
+              {
+                "id": "feature/build/work",
+                "kind": "agent",
+                "agent": "implementer",
+                "mode": "ceiling",
+                "worktree": "own",
+                "timeout_s": 3600,
+                "prompt": "Implement the approved plan on this branch.\n\nApproved plan: {{feature/plan.steps}}\n\nReviewer feedback from the previous round, if any: {{feature/build/review.feedback}}",
+                "output": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "summary"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "id": "feature/build/review",
+                "kind": "agent",
+                "agent": "reviewer",
+                "worktree": {
+                  "of": "feature/build/work"
+                },
+                "timeout_s": 3600,
+                "prompt": "Review the change on this branch. Approve only if it is correct and tested.\n\nThe worker reports: {{feature/build/work.summary}}",
+                "output": {
+                  "type": "object",
+                  "properties": {
+                    "verdict": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "revise"
+                      ]
+                    },
+                    "feedback": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "verdict",
+                    "feedback"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "feature/build/work",
+                "to": "feature/build/review"
+              }
+            ]
+          },
+          {
+            "id": "feature/exhausted",
+            "kind": "human",
+            "prompt": "The review loop ran {{feature/build.iterations}} rounds without approval. Last feedback: {{feature/build/review.feedback}}\n\nRun the checks on the work as it stands, or stop?",
+            "output": {
+              "type": "object",
+              "properties": {
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "run-checks",
+                    "stop"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "decision",
+                "note"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "id": "feature/tests",
+            "kind": "check",
+            "argv": [
+              "<check command>"
+            ],
+            "timeout_s": 600
+          }
+        ],
+        "edges": [
+          {
+            "from": "feature/plan",
+            "to": "feature/approve"
+          },
+          {
+            "from": "feature/approve",
+            "to": "feature/build",
+            "when": {
+              "ref": "feature/approve.decision",
+              "op": "eq",
+              "value": "approve"
+            }
+          },
+          {
+            "from": "feature/build",
+            "to": "feature/tests",
+            "when": {
+              "ref": "feature/build.converged",
+              "op": "eq",
+              "value": true
+            }
+          },
+          {
+            "from": "feature/build",
+            "to": "feature/exhausted",
+            "when": {
+              "ref": "feature/build.converged",
+              "op": "eq",
+              "value": false
+            }
+          },
+          {
+            "from": "feature/exhausted",
+            "to": "feature/tests",
+            "when": {
+              "ref": "feature/exhausted.decision",
+              "op": "eq",
+              "value": "run-checks"
+            }
+          }
+        ]
+      }
+    ],
+    "edges": []
+  }
+}

@@ -36,24 +36,27 @@ export type RunState = 'running' | 'waiting' | 'done' | 'failed' | 'cancelled';
 
 export type TrustState = 'none' | 'trusted' | 'changed' | 'invalid';
 
+/** One entry of `workflows.list`: a workflow Hive ships (spec 529, P3). */
+export interface BundledWorkflow {
+  id: string;
+  title: string;
+  description: string;
+  /** The agent slots the user fills; `writes` roles run at the user's ceiling. */
+  roles: { id: string; writes: boolean }[];
+  /** The workflow runs a check command the user types. */
+  has_check: boolean;
+  input_schema: JsonSchema;
+  ir: IR;
+}
+
 export interface WorkflowsList {
-  folder: string;
-  trust: TrustState;
-  invalid_reason?: string;
-  workflows: { file: string; name?: string }[];
+  workflows: BundledWorkflow[];
 }
 
 export interface TrustDescribe {
   folder: string;
   hash: string;
   files: { path: string; bytes: number }[];
-}
-
-export interface BuildReply {
-  name: string;
-  ir: IR;
-  source_hash: string;
-  input_schema: JsonSchema;
 }
 
 export interface TypeErrorRow {

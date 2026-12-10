@@ -1,0 +1,93 @@
+{
+  "id": "review-loop",
+  "title": "Implement and review",
+  "description": "An implementer works on your task and a reviewer checks it, round after round, until the reviewer approves or three rounds have run.",
+  "ir": {
+    "ir": 1,
+    "name": "review-loop",
+    "input": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": [
+      {
+        "id": "fix",
+        "kind": "loop",
+        "max_iters": 3,
+        "until": {
+          "ref": "fix/review.verdict",
+          "op": "eq",
+          "value": "approve"
+        },
+        "nodes": [
+          {
+            "id": "fix/work",
+            "kind": "agent",
+            "agent": "implementer",
+            "mode": "ceiling",
+            "worktree": "own",
+            "timeout_s": 3600,
+            "prompt": "Implement this task: {{input.task}}\n\nReviewer feedback from the previous round, if any: {{fix/review.feedback}}",
+            "output": {
+              "type": "object",
+              "properties": {
+                "summary": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "summary"
+              ],
+              "additionalProperties": false
+            }
+          },
+          {
+            "id": "fix/review",
+            "kind": "agent",
+            "agent": "reviewer",
+            "worktree": {
+              "of": "fix/work"
+            },
+            "timeout_s": 3600,
+            "prompt": "Review the change on this branch. Approve only if it is correct and tested.\n\nThe worker reports: {{fix/work.summary}}",
+            "output": {
+              "type": "object",
+              "properties": {
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "approve",
+                    "revise"
+                  ]
+                },
+                "feedback": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "verdict",
+                "feedback"
+              ],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "fix/work",
+            "to": "fix/review"
+          }
+        ]
+      }
+    ],
+    "edges": []
+  }
+}

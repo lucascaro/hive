@@ -13,6 +13,7 @@ export interface Hoisted {
   notify: ReturnType<typeof vi.fn>;
   setPluginEnabled: ReturnType<typeof vi.fn>;
   answerPermission: ReturnType<typeof vi.fn>;
+  listAgents: ReturnType<typeof vi.fn>;
   handlers: Map<string, (...a: unknown[]) => void>;
 }
 
@@ -21,6 +22,7 @@ export const makeHoisted = (): Hoisted => ({
   notify: vi.fn(() => Promise.resolve()),
   setPluginEnabled: vi.fn(() => Promise.resolve()),
   answerPermission: vi.fn(() => Promise.resolve()),
+  listAgents: vi.fn(() => Promise.resolve([])),
   handlers: new Map(),
 });
 
@@ -36,6 +38,7 @@ export async function stubBridge(
   out.Notify = h.notify;
   out.SetPluginEnabled = h.setPluginEnabled;
   out.AnswerPermission = h.answerPermission;
+  out.ListAgents = h.listAgents;
   out.EventsOn = (name: string, handler: (...a: unknown[]) => void) => {
     h.handlers.set(name, handler);
   };

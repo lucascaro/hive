@@ -72,19 +72,24 @@ const FIXTURES: Record<string, (page: Page) => Promise<void>> = {
   settings: (page) => run(page, 'settings'),
   worktrees: (page) => run(page, 'worktrees'),
   // Spec 530. The workflows scope is the modal itself, the trust scope its
-  // trust view: reach it through the list with the engine running.
+  // trust view: open it with the engine running.
   workflows: async (page) => {
-    await startWorkflows(page, { trust: 'trusted', workflows: [] });
+    await startWorkflows(page, { trust: 'trusted' });
     await run(page, 'workflows');
   },
   'workflow-trust': async (page) => {
     await startWorkflows(page, {
       trust: 'none',
       files: [{ path: 'a.ts', bytes: 10 }],
-      workflows: [{ file: 'a.ts' }],
     });
     await run(page, 'workflows');
-    await page.getByRole('button', { name: 'Review & trust…' }).click();
+    // Nothing links to the trust view while only bundled workflows exist
+    // (P3); it returns with user .ts workflows (P5).
+    await page.evaluate(async () => {
+      const url = '/src/store/workflows.ts';
+      const m = await import(/* @vite-ignore */ url);
+      m.setView('trust', { file: null });
+    });
     await expect(
       page.getByRole('button', { name: 'Trust and continue' }),
     ).toBeVisible();

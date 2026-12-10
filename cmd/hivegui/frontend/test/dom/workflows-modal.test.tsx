@@ -5,8 +5,8 @@
 // @vitest-environment jsdom
 //
 // The Workflows modal (src/components/modals/Workflows.tsx) against the
-// scripted engine: the plugin gate, list, trust, review-and-start and the
-// run view, with the real key pipeline for y / n / Esc / the opener chord.
+// scripted engine: the plugin gate, the bundled list, the (dormant) trust
+// view, the start form and the run view, with the real key pipeline for y / n / Esc / the opener chord.
 import {
   act,
   cleanup,
@@ -27,6 +27,10 @@ import {
 import type { PluginInfo } from '../../src/app/state.js';
 import { examples } from '../../../../../plugins/workflows/tools/examples.ts';
 import type { WorkflowsEngine } from '../e2e/workflows-engine.js';
+import {
+  bundledList,
+  pickableAgents,
+} from '../e2e/fixtures/workflows-bundled.js';
 import { until, wireEngine } from './helpers/workflows-harness.js';
 
 const h = await vi.hoisted(async () =>
@@ -91,12 +95,7 @@ const RUNNING: PluginInfo = {
 };
 
 const ir = examples.reviewLoop();
-const BUILD = {
-  name: 'review-loop',
-  ir,
-  input_schema: ir.input,
-  source_hash: 'h1',
-};
+const BUNDLED = bundledList();
 const RUN = {
   run_id: 'r1',
   workflow: 'review-loop',
@@ -124,6 +123,8 @@ beforeEach(() => {
   h.notify.mockReset();
   h.setPluginEnabled.mockReset();
   h.setPluginEnabled.mockResolvedValue(undefined);
+  h.listAgents.mockReset();
+  h.listAgents.mockResolvedValue(pickableAgents());
   engine = wireEngine(h);
   refocus = vi.fn();
   m.app.initWorkflows({
@@ -219,47 +220,27 @@ describe('plugin gate', () => {
 });
 
 describe('list', () => {
-  it('shows the trust chip, files and recent runs', async () => {
+  it('lists the bundled workflows and recent runs', async () => {
     engine.seed({
-      trust: 'trusted',
-      workflows: [
-        { file: 'review-loop.ts', name: 'Review loop' },
-        { file: 'plan.ts' },
-      ],
+      bundled: BUNDLED,
       runs: [{ ...RUN, source_changed: true }],
     });
     await open();
-    await dialog().findByText('review-loop.ts');
-    expect(dialog().getByText('trusted')).toBeTruthy();
-    expect(dialog().getByText('Review loop')).toBeTruthy();
-    expect(dialog().getByText('(not built yet)')).toBeTruthy();
-    // source_changed chip on the run row.
-    const row = await dialog().findByText(/\(source changed\)/);
-    expect(row).toBeTruthy();
-  });
-
-  it('untrusted list offers Review & trust and no file opens', async () => {
-    engine.seed({
-      trust: 'none',
-      workflows: [{ file: 'review-loop.ts', name: 'Review loop' }],
-    });
-    await open();
-    const rowBtn = (await dialog().findByText('review-loop.ts')).closest(
-      'button',
-    );
-    expect(rowBtn?.disabled).toBe(true);
-    expect(dialog().getByText('not trusted')).toBeTruthy();
+    await dialog().findByText('Plan, implement, verify');
+    expect(dialog().getByText('Implement and review')).toBeTruthy();
+    expect(dialog().getByText(/A planner writes a plan/)).toBeTruthy();
+    // The engine was asked for no project folder: bundled workflows are the same everywhere.
     expect(
-      dialog().getByRole('button', { name: 'Review & trust…' }),
-    ).toBeTruthy();
-    fireEvent.click(rowBtn as HTMLElement);
-    expect(m.wfStore.workflowsStore.getState().view).toBe('list');
+      engine.requests.find((r) => r.topic === 'workflows.list')?.data,
+    ).not.toHaveProperty('project_id');
+    // source_changed chip on the run row.
+    expect(await dialog().findByText(/\(source changed\)/)).toBeTruthy();
   });
 
   it('Refresh asks again', async () => {
-    engine.seed({ trust: 'trusted', workflows: [] });
+    engine.seed({ bundled: [] });
     await open();
-    await dialog().findByText('No workflow files in this folder.');
+    await dialog().findByText('No workflows are available.');
     const before = engine.requests.filter(
       (r) => r.topic === 'workflows.list',
     ).length;
@@ -273,6 +254,8 @@ describe('list', () => {
   });
 });
 
+// Nothing in the list leads to the trust view while only bundled workflows
+// exist (P3); it is kept for user .ts workflows (P5), so open it directly.
 const toTrust = async (seed: Parameters<WorkflowsEngine['seed']>[0] = {}) => {
   engine.seed({
     trust: 'none',
@@ -281,14 +264,10 @@ const toTrust = async (seed: Parameters<WorkflowsEngine['seed']>[0] = {}) => {
       { path: 'review-loop.ts', bytes: 2150 },
       { path: 'fan-out.ts', bytes: 1400 },
     ],
-    workflows: [{ file: 'review-loop.ts' }],
-    builds: { 'review-loop.ts': BUILD },
     ...seed,
   });
   await open();
-  fireEvent.click(
-    await dialog().findByRole('button', { name: 'Review & trust…' }),
-  );
+  act(() => m.wfStore.setView('trust', { file: null }));
   await dialog().findByRole('button', { name: 'Cancel' });
 };
 
@@ -323,7 +302,7 @@ describe('trust view', () => {
   });
 
   it('y confirms', async () => {
-    await toTrust({ builds: { 'review-loop.ts': BUILD } });
+    await toTrust();
     await dialog().findByRole('button', { name: 'Trust and continue' });
     key({ key: 'y', code: 'KeyY' });
     await until(() => engine.trust === 'trusted', 'trust');
@@ -416,97 +395,187 @@ describe('trust view', () => {
 describe('review and start', () => {
   const toReview = async (
     seed: Parameters<WorkflowsEngine['seed']>[0] = {},
+    workflow = 'plan-implement-verify',
   ) => {
-    engine.seed({
-      trust: 'trusted',
-      workflows: [{ file: 'review-loop.ts', name: 'Review loop' }],
-      builds: { 'review-loop.ts': BUILD },
-      startedRun: RUN,
-      ...seed,
-    });
+    engine.seed({ bundled: BUNDLED, startedRun: RUN, ...seed });
     await open();
+    const sel = `button[data-workflow="${workflow}"]`;
     fireEvent.click(
-      (await dialog().findByText('review-loop.ts')).closest(
-        'button',
-      ) as HTMLElement,
+      (await until(
+        () => el('workflows').querySelector(sel),
+        sel,
+      )) as HTMLElement,
     );
   };
-
-  it('type_errors render file:line:col', async () => {
-    await toReview({
-      builds: {
-        'review-loop.ts': {
-          error: {
-            code: 'type_errors',
-            message: 'type errors',
-            type_errors: [
-              {
-                file: 'review-loop.ts',
-                line: 12,
-                col: 7,
-                message: "Type 'number' is not assignable to type 'string'.",
-              },
-            ],
-          },
-        },
-      },
+  const pick = (role: string, agent: string) =>
+    fireEvent.change(dialog().getByLabelText(new RegExp(`^${role}`)), {
+      target: { value: agent },
     });
-    await dialog().findByText('review-loop.ts:12:7');
-    expect(dialog().getByText(/is not assignable/)).toBeTruthy();
+  const startBtn = () => dialog().getByRole('button', { name: 'Start run' });
+  const fillAll = async () => {
+    fireEvent.change(await dialog().findByLabelText(/spec/), {
+      target: { value: 'add a flag' },
+    });
+    pick('planner', 'claude');
+    pick('implementer', 'codex');
+    pick('reviewer', 'claude');
+  };
+
+  it('offers a picker per role and only usable ACP agents', async () => {
+    await toReview();
+    const planner = (await dialog().findByLabelText(
+      /^planner/,
+    )) as HTMLSelectElement;
+    const opts = [...planner.options].map((o) => [o.textContent, o.disabled]);
+    expect(opts).toEqual([
+      ['-', false],
+      ['Claude', false],
+      ['Codex', false],
+      ['Pi (npx was not found)', true],
+      ['Gemini (experimental over ACP, not allowed in workflows)', true],
+    ]);
+    expect(dialog().getByLabelText(/^implementer/)).toBeTruthy();
+    expect(dialog().getByLabelText(/^reviewer/)).toBeTruthy();
+    expect(dialog().getByText(/Edits files in its own worktree/)).toBeTruthy();
   });
 
-  it('start sends coerced input and source_hash', async () => {
+  it('shows the check command exactly as it will run, split into words and with no shell', async () => {
     await toReview();
-    const task = (await dialog().findByLabelText(/task/)) as HTMLInputElement;
-    fireEvent.change(task, { target: { value: 'fix the bug' } });
-    fireEvent.click(dialog().getByRole('button', { name: 'Start run' }));
+    const check = (await dialog().findByLabelText(
+      /Check command/,
+    )) as HTMLInputElement;
+    expect(dialog().queryByText('Will run exactly:')).toBeNull();
+    fireEvent.change(check, {
+      target: { value: `go test "./my pkg/..." 'a b' $HOME && true` },
+    });
+    const words = [...el('workflows').querySelectorAll('.hv-wf-arg')].map(
+      (c) => c.textContent,
+    );
+    expect(words).toEqual([
+      'go',
+      'test',
+      './my pkg/...',
+      'a b',
+      '$HOME',
+      '&&',
+      'true',
+    ]);
+    expect(dialog().getByText('Will run exactly:')).toBeTruthy();
+    // A control character in the command is shown, not acted on.
+    fireEvent.change(check, { target: { value: 'echo \u202Ehi' } });
+    expect(el('workflows').textContent).toContain('\\u{202E}hi');
+  });
+
+  it('refuses to start until every role has an agent and the command parses', async () => {
+    await toReview();
+    fireEvent.change(await dialog().findByLabelText(/spec/), {
+      target: { value: 'x' },
+    });
+    fireEvent.click(startBtn());
+    await dialog().findByText(/Choose an agent for the planner role/);
+    pick('planner', 'claude');
+    pick('implementer', 'codex');
+    pick('reviewer', 'claude');
+    fireEvent.change(dialog().getByLabelText(/Check command/), {
+      target: { value: 'go "test' },
+    });
+    fireEvent.click(startBtn());
+    await dialog().findByText('Missing closing ".');
+    expect(engine.requests.some((r) => r.topic === 'run.start')).toBe(false);
+  });
+
+  it('start sends the workflow id, input, one agent per role and the check argv', async () => {
+    await toReview();
+    await fillAll();
+    fireEvent.change(dialog().getByLabelText(/Check command/), {
+      target: { value: 'go test ./...' },
+    });
+    fireEvent.click(startBtn());
     await until(
       () => engine.requests.find((r) => r.topic === 'run.start'),
       'run.start',
     );
-    const req = engine.requests.find((r) => r.topic === 'run.start');
-    expect(req?.data).toMatchObject({
+    expect(
+      engine.requests.find((r) => r.topic === 'run.start')?.data,
+    ).toMatchObject({
       project_id: 'p1',
-      file: 'review-loop.ts',
-      input: { task: 'fix the bug' },
-      source_hash: 'h1',
+      workflow: 'plan-implement-verify',
+      input: { spec: 'add a flag' },
+      agents: { planner: 'claude', implementer: 'codex', reviewer: 'claude' },
+      check: ['go', 'test', './...'],
     });
     await waitFor(() =>
       expect(m.wfStore.workflowsStore.getState().view).toBe('run'),
     );
   });
 
-  it('run.start changed rebuilds and says so', async () => {
-    await toReview();
-    engine.currentHash = 'h2';
-    const task = (await dialog().findByLabelText(/task/)) as HTMLInputElement;
-    fireEvent.change(task, { target: { value: 'x' } });
-    const builds = () =>
-      engine.requests.filter((r) => r.topic === 'workflow.build').length;
-    const before = builds();
-    fireEvent.click(dialog().getByRole('button', { name: 'Start run' }));
-    await dialog().findByText('The workflow changed since you reviewed it.');
-    expect(builds()).toBeGreaterThan(before);
+  it('a workflow with no check step asks for none and sends none', async () => {
+    await toReview({}, 'review-loop');
+    fireEvent.change(await dialog().findByLabelText(/task/), {
+      target: { value: 't' },
+    });
+    expect(dialog().queryByLabelText(/Check command/)).toBeNull();
+    pick('implementer', 'codex');
+    pick('reviewer', 'claude');
+    fireEvent.click(startBtn());
+    await until(
+      () => engine.requests.find((r) => r.topic === 'run.start'),
+      'run.start',
+    );
+    const data = engine.requests.find((r) => r.topic === 'run.start')?.data;
+    expect(data).toMatchObject({
+      workflow: 'review-loop',
+      agents: { implementer: 'codex', reviewer: 'claude' },
+    });
+    expect(data).not.toHaveProperty('check');
   });
 
-  it('a run-start draft survives close and reopen', async () => {
+  it('an engine refusal is shown and the form stays', async () => {
+    await toReview({
+      startError: {
+        code: 'invalid_ir',
+        message:
+          'feature/plan/plan: agent "pi" is unavailable: npx was not found',
+      },
+    });
+    await fillAll();
+    fireEvent.change(dialog().getByLabelText(/Check command/), {
+      target: { value: 'true' },
+    });
+    fireEvent.click(startBtn());
+    await dialog().findByText(/agent "pi" is unavailable/);
+    expect(m.wfStore.workflowsStore.getState().view).toBe('review');
+  });
+
+  it('a start draft survives close and reopen: input, agents and the command', async () => {
     await toReview();
-    const task = (await dialog().findByLabelText(/task/)) as HTMLInputElement;
-    fireEvent.change(task, { target: { value: 'half typed' } });
+    await fillAll();
+    fireEvent.change(dialog().getByLabelText(/Check command/), {
+      target: { value: 'make ci' },
+    });
     act(() => m.app.closeWorkflows());
     await open();
+    const sel = 'button[data-workflow="plan-implement-verify"]';
     fireEvent.click(
-      (await dialog().findByText('review-loop.ts')).closest(
-        'button',
-      ) as HTMLElement,
+      (await until(
+        () => el('workflows').querySelector(sel),
+        sel,
+      )) as HTMLElement,
     );
-    const again = (await dialog().findByLabelText(/task/)) as HTMLInputElement;
-    expect(again.value).toBe('half typed');
+    expect(
+      ((await dialog().findByLabelText(/spec/)) as HTMLInputElement).value,
+    ).toBe('add a flag');
+    expect(
+      (dialog().getByLabelText(/^implementer/) as HTMLSelectElement).value,
+    ).toBe('codex');
+    expect(
+      (dialog().getByLabelText(/Check command/) as HTMLInputElement).value,
+    ).toBe('make ci');
   });
 
   it('Escape in review goes back to the list', async () => {
     await toReview();
-    await dialog().findByLabelText(/task/);
+    await dialog().findByLabelText(/spec/);
     key({ key: 'Escape', code: 'Escape' });
     expect(m.wfStore.workflowsStore.getState().view).toBe('list');
     expect(isOpen()).toBe(true);
@@ -535,7 +604,7 @@ describe('the toggle', () => {
 });
 
 const toRun = async (seed: Parameters<WorkflowsEngine['seed']>[0] = {}) => {
-  engine.seed({ trust: 'trusted', workflows: [], ...seed });
+  engine.seed({ trust: 'trusted', ...seed });
   await open();
   await act(async () => {
     void m.app.loadRunState('r1');
