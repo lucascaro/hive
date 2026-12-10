@@ -132,46 +132,69 @@ Checked and found sound:
 - **The trust sandbox.** It is **not merged code**. Reviewed as a plan in §2:
   treat it as a seatbelt, not a boundary.
 
-## 5. Proposed phases (one PR each)
+## 5. Phase sequence (decided 2026-12-10)
 
-1. **P1 engine hardening (no daemon change).** F2 (an IR mode token
-   `"ceiling"`, sent as `""`), F4 (TZ/locale-pinned `ps` plus boot identity),
-   F5, and F6 (`KEY=value` env-style patterns, `sk_`, `AIza`, JWT).
-2. **P2 run end (B3d.1 + narrow B3d.2).** Archive the run's sessions and
-   remove its clean worktrees at run end; send a pinned cancel for stale turns.
-3. **P3 bundled workflows + start.**
+One PR per phase, each gated with `/hs-merge-gate`. This sequence replaces the
+one first proposed in this report; §7 lists the decisions behind it.
+
+0. **#543, merged dark now.**
+   - It removes its five visible entry points:
+     - the `shipped` `site/features.json` entry;
+     - the `bump: minor` changeset;
+     - the README keybind row;
+     - the File-menu item;
+     - ⇧⌘R.
+   - Gating the command also means updating `menu-default-accelerators.json`
+     and the every-shortcut sweep.
+   - P3 reworks its start flow, and P4 turns its entry points back on.
+1. **P1 engine hardening (no daemon change).**
+   - F2: an IR mode token `"ceiling"`, sent to the daemon as `""`.
+   - F4: `ps` with its TZ and locale pinned, plus boot identity.
+   - F5.
+   - F6: `KEY=value` env-style patterns, `sk_`, `AIza`, JWT.
+   - From B3a, only F4 and F5.
+2. **P2 run end (B3d, narrowed).**
+   - Archive the run's sessions and remove its clean worktrees.
+   - Send a pinned cancel for turns still running after a run ended while
+     the connection was down.
+   - The fan-out bench and `FlagChatty` are cut.
+3. **P3 bundled IR, start, and the GUI start flow.**
    - `plugins/workflows/bundled/*.json`, emitted from `sdk/library.ts` and
      drift-checked in CI like `ir.schema.json`.
-   - `workflows.list` (bundled only) and
-     `run.start {project_id, workflow, input, agents?}`. Agent substitution
-     is validated against the catalog, and the check argv follows decision 2.
-4. **P4 embed (B5 core).**
-   - `embed.go`, strip `HIVE_WF_*` (F1) and pin it with a Go test,
-     DaemonContract bump.
-   - The `seq` contract test, `docs/plugins.md` "Workflows", the `DESIGN.md`
-     lines, the changeset.
-   - The e2e-real bundled run against `acptest` (criterion 2).
-   - Plugin is off by default.
-5. **P5 GUI (#543 reworked).**
-   - Change: drop the trust and build views from the start flow (or keep them
-     dormant), list the bundled workflows, add a per-role agent picker.
-   - Move `site/features.json`, the changeset, the README keybind row and the
-     menu item to here.
-   - #543 already surfaces a `recovering` refusal on cancel and retry.
-6. **Later, optional:** project `.ts` workflows (B4 minus tsgo), the B3a
-   depth, the Windows helper, `agent.usage`, retention (F7).
+   - The topics `workflows.list` (bundled workflows) and
+     `run.start {project_id, workflow, input, agents}`.
+   - The agent for each role comes from a picker and is validated against the
+     catalog. Write mode uses `"ceiling"`. The check command comes from a
+     start-form input that is shown verbatim before the run starts.
+   - Check nodes are refused on Windows in v1.
+   - The #543 start flow is reworked to match: a bundled list, a per-role
+     agent picker, the check-command field.
+4. **Prerequisites before embedding, each with its own spec and PR.**
+   1. [explicit-folder-trust](../product-specs/explicit-folder-trust.md).
+   2. [repo-local-git-exec-keys](../product-specs/repo-local-git-exec-keys.md),
+      option 3 (trust-gated). This absorbs B-10b and F3.
+5. **P4 embed (the core of B5).**
+   - `embed.go`, with the plugin off by default.
+   - Strip `HIVE_WF_*` from the plugin's environment (F1), pinned by a Go
+     test.
+   - The DaemonContract bump.
+   - The `seq` contract test.
+   - Docs: `docs/plugins.md` "Workflows" and the `DESIGN.md` lines.
+   - The changeset.
+   - The e2e-real bundled run against `acptest` (spec criterion 2).
+   - The GUI entry points are turned back on.
+6. **P5 user `.ts` workflows (B4 minus tsgo).**
+   - Snapshot, trust, the sandboxed build child, `workflow.trust.*` and
+     `workflow.build`.
+   - Its own `/security-review`.
+   - The Node 26 floor stays.
 
-**Can #543 merge earlier with its entry points hidden?** Yes, but it is not
-free. It currently ships a `shipped` `site/features.json` entry, a
-`bump: minor` changeset, a README keybind, a File-menu item and ⇧⌘R. All of
-these open only the plugin gate. To merge dark, remove those five and gate
-the command, which in turn needs updates to `menu-default-accelerators.json`
-and the every-shortcut sweep. Merging early stops 9k lines from rotting
-(open since 2026-11-10). The cost is that its trust and build flow becomes code
-that P3 changes. Recommendation: merge dark after P3 is decided, so the start
-flow changes only once.
+Later, outside this milestone:
+- the B3a depth: B-22, B-23 and the Windows job helper (B-24);
+- `agent.usage` and push coalescing;
+- run retention (F7), with at most a `run.delete` topic in a GUI phase.
 
-## 6. Decisions for the user
+## 6. Decisions put to the user (answered in §7)
 
 1. **What the finish line runs.**
    - (a) Bundled pre-emitted IR only; B4 deferred.
@@ -234,3 +257,26 @@ flow changes only once.
     - (b) All of B3a.
 
     **Recommend (a).** The rest goes to "Later".
+
+## 7. Decisions (2026-12-10)
+
+The user's answers to §6:
+
+1. **What the finish line runs: both, in one milestone.** Bundled pre-built
+   IR comes first (P3) and needs no B4. User `.ts` workflows with full B4
+   follow (P5): trust and a sandboxed build, with their own
+   `/security-review`.
+2. **Bundled workflow config: as recommended.** The agent for each role comes
+   from a picker. Write mode uses a new `"ceiling"` token. The check command
+   comes from a start-form input, shown verbatim.
+3. **Node floor: keep 26,** because B4 needs it.
+4. **tsgo: cut.**
+5. **Git drivers (B-10b, F3): folded into `repo-local-git-exec-keys.md`,**
+   using its option 3 (trust-gated). That depends on
+   `explicit-folder-trust.md`. Both must land before P4.
+6. **Windows: v1 refuses check nodes.**
+7. **#543: merge dark now,** with its five visible entry points removed. P3
+   reworks its start flow and P4 turns it back on.
+8. **Run retention: later.** At most, a `run.delete` topic in a GUI phase.
+9. **GUI placement: keep #543's modal.**
+10. **B3a in P1: only F4 and F5.**
