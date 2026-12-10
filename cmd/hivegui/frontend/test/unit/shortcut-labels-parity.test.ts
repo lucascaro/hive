@@ -31,6 +31,14 @@ const FINDER_ROW_544 = {
   mac: { keys: '⌘P', label: 'Go to session' },
   other: { keys: 'Ctrl+P', label: 'Go to session' },
 } as const;
+// Spec 608 adds the sidebar Archived toggle's row, after "Toggle sidebar".
+const ARCHIVED_ROW_608 = {
+  mac: { keys: '⇧⌘A', label: 'Sidebar: show or hide archived sessions' },
+  other: {
+    keys: 'Ctrl+Alt+Shift+A',
+    label: 'Sidebar: show or hide archived sessions',
+  },
+} as const;
 type Row = { keys: string; label: string };
 type Group = { title: string; items: Row[] };
 // Spec 553 adds the menu bar's dictation HUD on macOS: its system-wide
@@ -51,7 +59,8 @@ const DICTATION_553: Group[] = [
   },
 ];
 // The fixture with spec 544's deltas applied: re-keyed rows take their new
-// keys and the finder's row follows the command palette's.
+// keys and the finder's row follows the command palette's. Spec 608's
+// archived-toggle row follows "Toggle sidebar".
 function expectedGroups(name: 'mac' | 'other', groups: Group[]): Group[] {
   const byLabel: Record<string, string> = {
     'Duplicate session': REKEYED_544[name]['duplicate-session'],
@@ -63,9 +72,11 @@ function expectedGroups(name: 'mac' | 'other', groups: Group[]): Group[] {
     ...g,
     items: g.items.flatMap((r) => {
       const keys = byLabel[r.label] ?? r.keys;
-      return r.label === 'Command palette'
-        ? [{ ...r, keys }, FINDER_ROW_544[name]]
-        : [{ ...r, keys }];
+      if (r.label === 'Command palette')
+        return [{ ...r, keys }, FINDER_ROW_544[name]];
+      if (r.label === 'Toggle sidebar')
+        return [{ ...r, keys }, ARCHIVED_ROW_608[name]];
+      return [{ ...r, keys }];
     }),
   }));
   return name === 'mac' ? [...out, ...DICTATION_553] : out;

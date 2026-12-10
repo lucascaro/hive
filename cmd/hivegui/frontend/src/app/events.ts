@@ -30,6 +30,7 @@ import {
   onArchivedList,
   onArchivedWorktreeDirty,
   onUnarchived,
+  refreshArchived,
 } from './archive.js';
 import type {
   ArchivedSessionInfo,
@@ -1028,6 +1029,10 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // Sent on every (re)connect: refetch what may have missed deltas.
     resetActivityOnSessionList(liveIds);
     resetPinsOnSessionList(liveIds);
+    // Spec 608: the sidebar's Archived count. archived:list only reaches
+    // the window that asked, so each window fetches its own at boot and
+    // on every reconnect.
+    refreshArchived();
     resetAcpOnSessionList(liveIds);
     if (!appData().activeId && appData().sessions.length > 0) {
       deps.switchTo(orderedSessions()[0].id);
@@ -1054,6 +1059,8 @@ export function wireDaemonEvents(injected: EventsDeps) {
   EventsOn('session:restored', (jsonStr: string) => {
     try {
       const ev = JSON.parse(jsonStr);
+      // Spec 608: an unarchive, from any window, leaves the archived list.
+      refreshArchived();
       // An unarchive this window asked for reports on the status line;
       // everything else is a ⌘Z reopen and uses the undo banner.
       if (!onUnarchived(ev)) onSessionRestored(ev);
@@ -1142,6 +1149,10 @@ export function wireDaemonEvents(injected: EventsDeps) {
       }
     }
     if (ev.kind === 'removed') {
+      // Spec 608: the session may have been archived, possibly from
+      // another window that got the only archived:list reply. A close
+      // costs one redundant list.
+      refreshArchived();
       // A parked session can be killed from another window (or by this
       // one) while its dialog is up. Take the question down with it,
       // rather than leaving a modal asking about a session that is

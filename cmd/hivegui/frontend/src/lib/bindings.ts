@@ -93,6 +93,15 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
     },
     command: 'toggle-activity',
   },
+  // The sidebar's Archived section (spec 608). Off macOS, Ctrl+Shift+A
+  // is reserved for the terminal, so the Alt joins it as with ⌥⌘B.
+  {
+    keys: {
+      mac: ['Mod+Shift+A', 'Mod+Shift+[KeyA]'],
+      other: ['Ctrl+Alt+Shift+A', 'Ctrl+Alt+Shift+[KeyA]'],
+    },
+    command: 'toggle-archived',
+  },
   {
     keys: {
       mac: ['Mod+Shift+J', 'Mod+Shift+[KeyJ]'],

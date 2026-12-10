@@ -341,6 +341,10 @@ function rawGroups(
         },
         { command: 'toggle-sidebar', label: 'Toggle sidebar' },
         {
+          command: 'toggle-archived',
+          label: 'Sidebar: show or hide archived sessions',
+        },
+        {
           command: 'toggle-activity',
           label: 'Agent activity: panel (single view) / activity grid (grid)',
         },

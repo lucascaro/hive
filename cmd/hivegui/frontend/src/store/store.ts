@@ -73,6 +73,7 @@ export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 480;
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'hive.sidebarWidth';
 export const ACTIVITY_PANEL_STORAGE_KEY = 'hive.activityPanel';
+export const SHOW_ARCHIVED_STORAGE_KEY = 'hive.showArchived';
 export const FONT_SIZE_STORAGE_KEY = 'hive.fontSize';
 
 export interface AppData {
@@ -151,6 +152,9 @@ export interface AppData {
   // Spec 518: every archived session, newest first, as the daemon last
   // listed them. Refreshed by archived:list, never edited locally.
   archived: ArchivedSessionInfo[];
+  // Spec 608: whether the sidebar's Archived section is open. Persisted;
+  // off by default, so archived sessions stay out of sight until asked for.
+  showArchived: boolean;
   // Every installed plugin, sorted by id. Listed once per control
   // connection (boot and reconnect, main.tsx / events.ts); PLUGIN_EVENT
   // keeps it current in between.
@@ -569,6 +573,7 @@ function initialData(): AppData {
     worktreesPayload: null,
     ideas: [],
     archived: [],
+    showArchived: readStorage(SHOW_ARCHIVED_STORAGE_KEY) === '1',
     plugins: [],
     agentColors: new Map(),
     agentImagePasteKeys: new Map(),
@@ -1402,6 +1407,11 @@ export function setAgentImagePasteKeys(
 
 export function setArchived(archived: ArchivedSessionInfo[]): void {
   set({ archived: archived || [] });
+}
+
+export function setShowArchived(on: boolean): void {
+  writeStorage(SHOW_ARCHIVED_STORAGE_KEY, on ? '1' : '0');
+  set({ showArchived: on });
 }
 
 export function setIdeas(ideas: IdeaInfo[]): void {

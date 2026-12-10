@@ -22,7 +22,7 @@ import {
 import { flashStatus, reportFailure } from './dom.js';
 import { openChoiceDialog } from './modals/choice-dialog.js';
 import { restoreLosses, type RestoredEvent } from './undo-close.js';
-import { appStore, setArchived } from '../store/store.js';
+import { appStore, setArchived, setShowArchived } from '../store/store.js';
 import type { ArchivedSessionInfo } from './state.js';
 
 const appData = () => appStore.getState();
@@ -36,6 +36,17 @@ const pendingUnarchive = new Map<string, string>();
 /** Ask the daemon for the archived list; the answer is archived:list. */
 export function refreshArchived(): void {
   ListArchivedSessions().catch(reportFailure('list archived sessions'));
+}
+
+/** Spec 608: open or close the sidebar's Archived section. Opening asks
+ * for a fresh list, since another window may have archived something
+ * since this one last heard. With nothing archived the section stays
+ * hidden, so the status line is the only feedback the key can give. */
+export function toggleShowArchived(): void {
+  const on = !appData().showArchived;
+  setShowArchived(on);
+  if (on) refreshArchived();
+  if (appData().archived.length === 0) flashStatus('No archived sessions');
 }
 
 /** Archive one session. No confirmation: nothing is destroyed. */
@@ -75,7 +86,7 @@ export function onArchivedList(list: ArchivedSessionInfo[]): void {
     if (!here.has(id)) continue;
     pendingArchive.delete(id);
     flashStatus(
-      `Archived “${name}” — its worktree is untouched. Bring it back from Archived Sessions…`,
+      `Archived “${name}” — its worktree is untouched. Bring it back from Archived at the bottom of the sidebar.`,
     );
   }
 }
