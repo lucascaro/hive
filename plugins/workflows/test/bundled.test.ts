@@ -20,10 +20,11 @@ const parked = { agent: never, check: never };
 const agent = (id: string) => ({ id, name: id, modes: [{ id: 'plan', label: 'Plan' }, { id: 'edit', label: 'Edit' }], default_mode: 'plan', ceiling: 'plan', available: true });
 const AGENTS = { planner: 'claude', implementer: 'codex', reviewer: 'claude' };
 
-function rig(platform?: string): { h: Harness; topics: Topics } {
+function rig(platform = 'linux'): { h: Harness; topics: Topics } {
   const h = harness(parked);
   h.hive.replies.LIST_ACP_AGENTS = () => ({ agents: [agent('claude'), agent('codex')] });
-  return { h, topics: platform ? new Topics({ engine: h.engine, platform }) : h.topics };
+  // An explicit platform, so the ordinary tests do not depend on the host OS.
+  return { h, topics: new Topics({ engine: h.engine, platform }) };
 }
 const reply = (t: Topics, topic: string, data: Record<string, unknown>) => (t.handle(topic, { nonce: 'n1', ...data }) as { data: Record<string, unknown> }).data;
 const code = (d: Record<string, unknown>) => (d.error as { code: string } | undefined)?.code;

@@ -137,7 +137,7 @@
 
 /* the check command, as it will run */
 .hv-wf-argv { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); margin: var(--space-1) 0 0; }
-.hv-wf-arg { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap: anywhere; padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.hv-wf-arg { font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 
 /* run */
 .hv-wf-run { display: flex; flex-direction: column; gap: var(--space-2); overflow: hidden; }

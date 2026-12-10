@@ -29,6 +29,7 @@ import { useShortcutLabel } from '../../app/bindings.js';
 import { openChoiceDialog } from '../../app/modals/choice-dialog.js';
 import { ListAgents } from '../../bridge.js';
 import {
+  START_TIMEOUT_MS,
   WorkflowError,
   closeWorkflows,
   loadRunState,
@@ -74,6 +75,7 @@ import {
   setView,
   startDraftId,
   useWorkflows,
+  workflowsStore,
 } from '../../store/workflows.js';
 import { Button } from '../Button.js';
 import { Kbd } from '../Kbd.js';
@@ -581,16 +583,23 @@ function ReviewView({ projectId }: { projectId: string }): ReactNode {
     const cmd = w.has_check ? splitCommand(form.check) : null;
     setProblem(null);
     setStarting(true);
-    request<{ run_id: string }>('run.start', {
-      project_id: projectId,
-      workflow: w.id,
-      input: value,
-      agents: form.agents,
-      ...(cmd && 'argv' in cmd ? { check: cmd.argv } : {}),
-    })
+    request<{ run_id: string }>(
+      'run.start',
+      {
+        project_id: projectId,
+        workflow: w.id,
+        input: value,
+        agents: form.agents,
+        ...(cmd && 'argv' in cmd ? { check: cmd.argv } : {}),
+      },
+      { timeoutMs: START_TIMEOUT_MS },
+    )
       .then((r) => {
-        dropDraft(draftId);
-        dropStartForm(draftId);
+        // Clear what was submitted, not edits made since (the modal may have
+        // been reopened on the same workflow while the engine answered).
+        const now = workflowsStore.getState();
+        if (now.startForms[draftId] === form) dropStartForm(draftId);
+        if (now.drafts[draftId] === draft) dropDraft(draftId);
         if (!alive.current) return;
         void loadRunState(r.run_id);
         setView('run', { runId: r.run_id, selectedKey: null });
@@ -713,7 +722,7 @@ function RolePicker({
       <span className="hv-field__hint">
         {role.writes
           ? 'Edits files in its own worktree, up to the permission level you allow this agent in Settings.'
-          : 'Reads only: runs at the agent’s least permissive mode.'}
+          : 'Starts in the agent’s least permissive mode; not every agent enforces one.'}
       </span>
     </div>
   );

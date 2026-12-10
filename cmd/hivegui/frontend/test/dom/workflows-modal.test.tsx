@@ -573,6 +573,21 @@ describe('review and start', () => {
     ).toBe('make ci');
   });
 
+  it('a started run clears its draft, so the next start begins empty', async () => {
+    await toReview();
+    await fillAll();
+    fireEvent.change(dialog().getByLabelText(/Check command/), {
+      target: { value: 'make ci' },
+    });
+    fireEvent.click(startBtn());
+    await waitFor(() =>
+      expect(m.wfStore.workflowsStore.getState().view).toBe('run'),
+    );
+    const st = m.wfStore.workflowsStore.getState();
+    expect(st.drafts).toEqual({});
+    expect(st.startForms).toEqual({});
+  });
+
   it('Escape in review goes back to the list', async () => {
     await toReview();
     await dialog().findByLabelText(/spec/);
