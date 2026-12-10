@@ -54,6 +54,17 @@ test('rejects mode above ceiling', () => {
   assert.deepEqual(catalog(one('claude', 'plan'), agents), []);
 });
 
+test('accepts mode "ceiling" for every available agent, whatever its modes are called', () => {
+  for (const a of agents.filter((x) => x.available && !x.experimental)) assert.deepEqual(catalog(one(a.id, 'ceiling'), agents), [], a.id);
+});
+
+test('mode "ceiling" does not get past the availability checks', () => {
+  assert.deepEqual(catalog(one('aider', 'ceiling'), agents), ['grp/a: agent "aider" has no ACP route']);
+  assert.match(catalog(one('gemini', 'ceiling'), agents)[0], /is experimental/);
+  const pi = agents.map((a) => (a.id === 'pi' ? { ...a, available: false, reason: 'not allowed' } : a));
+  assert.match(catalog(one('pi', 'ceiling'), pi)[0], /"pi" is unavailable: not allowed/);
+});
+
 test('rejects unavailable agent with reason', () => {
   const reason = 'Pi never asks before using a tool; allow unattended tool use for it in Settings → Agents to use ACP';
   const pi = agents.map((a) => (a.id === 'pi' ? { ...a, ceiling: 'off', available: false, reason } : a));

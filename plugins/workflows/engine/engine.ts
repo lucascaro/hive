@@ -221,12 +221,23 @@ export class Engine {
   }
 
   /** Fails a run that cannot be resumed, in one commit, so it is not retried on every start. */
-  #refuse(run: RunRow, why: string): void {
-    const error = redactCut(why, 1024);
+  async #refuse(run: RunRow, why: string): Promise<void> {
+    const live = this.store.loadRows(run.run_id).filter((r) => r.state === 'running' || r.state === 'waiting');
+    // Stopped before their ids are cleared, or a check would be orphaned and an agent's turn would go on working. The stored IR
+    // no longer validates, so the row says what a node is: a pid is a check, a session an agent. A check is reaped as at any
+    // start (only when the pid is still the recorded process); an agent's turn is cancelled. A crash before the commit below
+    // just refuses the run again at the next start.
+    const kept: number[] = [];
+    for (const r of live) {
+      if (r.pid !== undefined && (await reap({ pid: r.pid, pgid: r.pgid, proc_start: r.proc_start }, this.#killDeps).catch(() => 'kept')) === 'kept') kept.push(r.pid);
+      if (r.session_id) void this.#hive.request('CANCEL_ACP', { session_id: r.session_id }).catch(() => {});
+    }
+    // First, so the cut below never drops it.
+    const survivors = kept.length === 0 ? '' : `process ${kept.join(', ')} is still running and could not be stopped (the operating system refused the signal); stop it by hand. `;
+    const error = redactCut(survivors + why, 1024);
     // A refused run stops here: its live nodes are cancelled in the same commit, with their recorded process ids cleared, so
     // run.retry has nothing stuck `running` and nothing can ever signal a stale row.
     const now = this.#now().toISOString();
-    const live = this.store.loadRows(run.run_id).filter((r) => r.state === 'running' || r.state === 'waiting');
     const rows = live.map((r) => ({ ...r, state: 'cancelled' as const, pid: undefined, pgid: undefined, proc_start: undefined, waiting: undefined, ended_at: now }));
     const events = [
       ...live.map((r) => ({ key: r.key, node_id: r.node_id, attempt: r.attempt, type: 'node.finished' as const, data: { state: 'cancelled' } })),
@@ -584,7 +595,7 @@ export class Engine {
       const loaded: Runtime[] = [];
       for (const run of this.store.activeRuns()) {
         const why = this.#stale(run);
-        if (why) this.#refuse(run, why);
+        if (why) await this.#refuse(run, why);
         else loaded.push(this.#load(run));
       }
       for (const rt of loaded) {

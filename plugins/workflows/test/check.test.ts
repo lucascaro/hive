@@ -161,6 +161,62 @@ test('startup reaps a recorded group only when the start time matches', { skip: 
   }
 });
 
+test('a process start time reads the same under any time zone the engine inherits', { skip: posix }, () => {
+  const saved = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    const east = procStart(process.pid);
+    process.env.TZ = 'Asia/Tokyo';
+    const tokyo = procStart(process.pid);
+    assert.ok(east, 'the engine itself has a start time');
+    assert.equal(tokyo, east, 'a zone change between record and reap must not turn the process into a stranger');
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
+
+test('ps is asked in UTC and the C locale, keeping the rest of the environment', () => {
+  let seen: { env?: Record<string, string | undefined> } = {};
+  const spy = ((_cmd: string, _args: readonly string[], opts: { env?: Record<string, string | undefined> }) => {
+    seen = opts;
+    return { status: 0, stdout: 'Thu Dec 10 12:00:00 2026\n' };
+  }) as never;
+  assert.equal(procStart(42, { platform: 'darwin', spawnSync: spy }), 'Thu Dec 10 12:00:00 2026');
+  assert.equal(seen.env?.TZ, 'UTC0');
+  assert.equal(seen.env?.LC_ALL, 'C');
+  assert.equal(seen.env?.PATH, process.env.PATH, 'ps is still found on PATH');
+});
+
+test('on Linux a start time carries the boot id, so a pid reused after a reboot with equal ticks is a stranger', () => {
+  // A comm with spaces and a ')' of its own: the fields are counted from the last ')'.
+  // Field 3 is the state, fields 4-21 are filler here, field 22 is the start.
+  const stat = `42 (a) b) S ${Array.from({ length: 18 }, (_, i) => i + 4).join(' ')} 777 rest`;
+  const files = (boot: string) => (f: string) => {
+    if (f === '/proc/42/stat') return stat;
+    if (f === '/proc/sys/kernel/random/boot_id') return `${boot}\n`;
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  };
+  const before = procStart(42, { platform: 'linux', readFile: files('boot-a') });
+  assert.equal(before, 'proc:boot-a:777');
+  assert.notEqual(procStart(42, { platform: 'linux', readFile: files('boot-b') }), before, 'another boot, same ticks');
+  assert.equal(
+    procStart(42, {
+      platform: 'linux',
+      readFile: () => {
+        throw new Error('ENOENT');
+      },
+    }),
+    undefined,
+    'no such process',
+  );
+});
+
+test('on a real Linux host the start time names the current boot', { skip: process.platform !== 'linux' && 'Linux only' }, () => {
+  const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+  assert.match(procStart(process.pid) ?? '', new RegExp(`^proc:${boot}:\\d+$`));
+});
+
 // ----------------------------------------------------- the engine, a real check
 
 function prepared(dir: string): FakeHive {

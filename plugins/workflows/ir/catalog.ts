@@ -25,6 +25,14 @@ export interface AcpAgentInfo {
   reason?: string;
 }
 
+/**
+ * The agent-neutral mode: whatever maximum the user allows this agent, read
+ * by the daemon at session create (an empty `acp_mode`). A workflow written
+ * for any agent names it where a node must be able to write; a named mode is
+ * agent-specific. Reserved: no adapter mode may be called this.
+ */
+export const CEILING_MODE = 'ceiling';
+
 export function* agentNodes(nodes: Node[]): Generator<AgentNode> {
   for (const n of nodes) {
     if (n.kind === 'agent') yield n;
@@ -38,9 +46,10 @@ export function refusal(node: AgentNode, list: readonly AcpAgentInfo[]): string 
   if (!info) return `${node.id}: agent "${node.agent}" has no ACP route`;
   if (info.experimental) return `${node.id}: agent "${node.agent}" is experimental over ACP and not allowed in workflows`;
   if (!info.available) return `${node.id}: agent "${node.agent}" is unavailable${info.reason ? `: ${info.reason}` : ''}`;
-  // An omitted mode is sent as the adapter's least permissive one (never "",
-  // which the daemon reads as the ceiling), so only a named mode can fail.
-  if (node.mode === undefined) return undefined;
+  // An omitted mode is sent as the adapter's least permissive one, and
+  // CEILING_MODE as "" (the daemon's own "the user's ceiling"): both are within
+  // the ceiling by definition, so only a named mode can fail.
+  if (node.mode === undefined || node.mode === CEILING_MODE) return undefined;
   const rank = info.modes.findIndex((m) => m.id === node.mode);
   // The daemon always fills ceiling; fall back as it does if a reply omits it.
   const ceiling = info.ceiling || info.default_mode || info.modes[0]?.id;

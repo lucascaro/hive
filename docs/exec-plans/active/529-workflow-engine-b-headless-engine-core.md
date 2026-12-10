@@ -2765,6 +2765,42 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
   - **Left as they were:** check-node recovery (B2); the `FlagChatty` fan-out
     overflow test (B3d). B3c's reconnect is covered by unit tests with a scripted
     daemon, since only B3d's chatty fake can make the daemon close the socket.
+- **2026-12-10, P1 engine hardening (branch `feature/529-p1-engine-hardening`;
+  findings F2, F4, F5, F6 of the 2026-12 engine review, PR #607).** Plugin-only,
+  no daemon change, no DaemonContract bump.
+  - **F2, mode `ceiling`.** A reserved, agent-neutral IR mode token
+    (`CEILING_MODE` in `ir/catalog.ts`): the user's own maximum for the agent the
+    user picked for the role. The engine sends it as `acp_mode: ""`, which the
+    daemon already resolves to the ceiling at create (`acpModeFor`), and again at
+    every revive, so a ceiling lowered since applies. `refusal` lets it through
+    the rank checks (it is within the ceiling by definition) but not the
+    route/experimental/available checks. An omitted mode keeps the
+    least-permissive default. No schema change: `mode` stays a free string, and
+    the token is reserved, so no adapter mode may be called `ceiling` (none is).
+  - **F4, process identity.** macOS/BSD `ps -o lstart=` runs with
+    `TZ=UTC0 LC_ALL=C` (the rest of the environment kept, for `PATH`). Linux
+    prefixes the `/proc` ticks with `/proc/sys/kernel/random/boot_id`
+    (`proc:<boot>:<ticks>`); an unreadable boot id falls back to the ticks alone.
+    The stored format changes, with no compatibility read for the old one: the
+    plugin is not embedded yet, so no `runs.db` row in the wild holds one.
+  - **F5, `#refuse` stops before it clears.** It is async now, and recovery
+    awaits it. The stored IR failed validation, so the row says what a node is: a
+    pid is a check, reaped through `reap` (start-time identity, so a stranger is
+    never signalled); a `session_id` is an agent, whose turn gets an unpinned
+    `CANCEL_ACP` (fire-and-forget, as the durability timeout sends it; nothing
+    will prompt that session again). A check the OS refuses to stop is named
+    first in the run's error. A crash between the stops and the commit refuses
+    the run again at the next start.
+  - **F6, redaction.** Added Stripe `sk_|rk_(live|test)_`, Google `AIza` + 35,
+    JWTs (`eyJ…` three base64url segments), and `KEY=value` where the key names a
+    secret (ends in api key / access key / secret key / token / password /
+    passwd / secret, or has a `secret` segment). Only the value is replaced, so
+    the key stays readable; values under 8 characters are left (`password=short`
+    is too close to prose), as are `max_tokens=`, `TOKEN_COUNT=`,
+    `PASSWORD_MIN_LENGTH=`. The key is bounded to 64 characters to keep the scan
+    linear. **Pre-existing bug fixed alongside:** the URL-credentials pattern's
+    unbounded scheme rescanned from every word boundary, so 400 KB of `a-a-…`
+    took about 55 s; the scheme is now bounded to 32 characters.
 
 ## Progress
 
