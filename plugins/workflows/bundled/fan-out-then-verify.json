@@ -1,0 +1,102 @@
+{
+  "id": "fan-out-then-verify",
+  "title": "Split, fan out, verify",
+  "description": "A planner splits your goal into independent tasks, implementers work on them in parallel (up to four at a time), then your check command runs on the combined result.",
+  "ir": {
+    "ir": 1,
+    "name": "fan-out-then-verify",
+    "input": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "goal"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": [
+      {
+        "id": "split",
+        "kind": "agent",
+        "agent": "planner",
+        "worktree": "own",
+        "timeout_s": 3600,
+        "prompt": "Split this goal into independent tasks: {{input.goal}}",
+        "output": {
+          "type": "object",
+          "properties": {
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "tasks"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "id": "work",
+        "kind": "group",
+        "nodes": [
+          {
+            "id": "work/each",
+            "kind": "map",
+            "over": "split.tasks",
+            "concurrency": 4,
+            "nodes": [
+              {
+                "id": "work/each/do",
+                "kind": "agent",
+                "agent": "implementer",
+                "mode": "ceiling",
+                "worktree": "own",
+                "timeout_s": 3600,
+                "prompt": "Do this task and nothing else: {{$item}}",
+                "output": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "summary"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ],
+            "edges": []
+          },
+          {
+            "id": "work/verify",
+            "kind": "check",
+            "argv": [
+              "<check command>"
+            ],
+            "timeout_s": 600
+          }
+        ],
+        "edges": [
+          {
+            "from": "work/each",
+            "to": "work/verify"
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "from": "split",
+        "to": "work"
+      }
+    ]
+  }
+}

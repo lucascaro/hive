@@ -2867,8 +2867,8 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
 - **2026-12-10, P3 bundled IR, start and the GUI start flow (branch
   `feat/workflow-engine-p3`; review §5/§7).** No daemon or wire change, so no
   DaemonContract bump. Dark: P4 turns the entry points back on.
-  - **Bundled workflows.** `sdk/bundled.ts` builds two from `library.ts`
-    (`plan-implement-verify`, `review-loop`); `tools/emit.ts --bundled` writes
+  - **Bundled workflows.** `sdk/bundled.ts` builds three from `library.ts`
+    (`plan-implement-verify`, `review-loop`, `fan-out-then-verify`); `tools/emit.ts --bundled` writes
     them to `bundled/<id>.json` and `test/bundled.test.ts` fails on drift (it
     runs in CI with the rest of the plugin suite). Each is a *template*: an agent
     node's `agent` is a role name (`planner`, `implementer`, `reviewer`) and a

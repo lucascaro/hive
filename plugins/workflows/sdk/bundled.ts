@@ -13,7 +13,7 @@
 
 import { CEILING_MODE } from '../ir/catalog.ts';
 import { type IR, p, workflow } from './dsl.ts';
-import { planImplementVerify, reviewLoop } from './library.ts';
+import { fanOutThenVerify, planImplementVerify, reviewLoop } from './library.ts';
 import { s } from './schema.ts';
 
 export interface Bundled {
@@ -60,6 +60,28 @@ export const bundled: Bundled[] = [
     description: 'An implementer works on your task and a reviewer checks it, round after round, until the reviewer approves or three rounds have run.',
     ir: workflow('review-loop', s.object({ task: s.string() }), (g, input) => {
       g.use('fix', reviewLoop({ agent: 'implementer', mode: CEILING_MODE, prompt: p`Implement this task: ${input.task}`, output: s.object({ summary: s.string() }) }, reviewer, { maxIters: 3 }));
+    }),
+  },
+  {
+    id: 'fan-out-then-verify',
+    title: 'Split, fan out, verify',
+    description: 'A planner splits your goal into independent tasks, implementers work on them in parallel (up to four at a time), then your check command runs on the combined result.',
+    ir: workflow('fan-out-then-verify', s.object({ goal: s.string() }), (g, input) => {
+      const split = g.agent('split', {
+        agent: 'planner',
+        prompt: p`Split this goal into independent tasks: ${input.goal}`,
+        output: s.object({ tasks: s.array(s.string()) }),
+      });
+      const work = g.use(
+        'work',
+        fanOutThenVerify(
+          split.out.tasks,
+          (b, task) => b.agent('do', { agent: 'implementer', mode: CEILING_MODE, prompt: p`Do this task and nothing else: ${task}`, output: s.object({ summary: s.string() }) }),
+          { argv: CHECK_PLACEHOLDER },
+          { concurrency: 4 },
+        ),
+      );
+      g.edge(split, work);
     }),
   },
 ];

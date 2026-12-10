@@ -50,9 +50,10 @@ test('workflows.list offers each workflow with its roles, whether it asks for a 
     const d = reply(topics, 'workflows.list', {});
     assert.equal(d.ok, true);
     const list = d.workflows as { id: string; roles: { id: string; writes: boolean }[]; has_check: boolean }[];
-    assert.deepEqual(list.map((w) => w.id), ['plan-implement-verify', 'review-loop']);
-    assert.deepEqual(list[0].roles, [{ id: 'planner', writes: false }, { id: 'implementer', writes: true }, { id: 'reviewer', writes: false }]);
-    assert.deepEqual([list[0].has_check, list[1].has_check], [true, false]);
+    assert.deepEqual(list.map((w) => w.id), ['fan-out-then-verify', 'plan-implement-verify', 'review-loop']);
+    assert.deepEqual(list[0].roles, [{ id: 'planner', writes: false }, { id: 'implementer', writes: true }]);
+    assert.deepEqual(list[1].roles, [{ id: 'planner', writes: false }, { id: 'implementer', writes: true }, { id: 'reviewer', writes: false }]);
+    assert.deepEqual(list.map((w) => w.has_check), [true, true, false]);
     assert.ok(encodedSize({ plugin_id: 'workflows', topic: 'workflows.list.reply', data: d }) < MAX_MESSAGE_BYTES);
   } finally {
     h.close();
@@ -128,6 +129,22 @@ test('on Windows a workflow with a check step is refused with check_unsupported,
     assert.equal(h.store.listRuns({ limit: 10 }).length, 0);
     const ok = reply(topics, 'run.start', start({ workflow: 'review-loop', agents: { implementer: 'codex', reviewer: 'claude' }, input: { task: 't' }, check: undefined }));
     assert.equal(ok.ok, true);
+  } finally {
+    h.close();
+  }
+});
+
+test('fan-out-then-verify starts with a planner and an implementer, and its one check gets the typed argv', async () => {
+  const { h, topics } = rig();
+  try {
+    const req = { workflow: 'fan-out-then-verify', input: { goal: 'g' }, agents: { planner: 'claude', implementer: 'codex' }, check: ['make', 'ci'] };
+    assert.equal(await topics.preflight('run.start', { nonce: 'n1', ...start(req) }), undefined);
+    const d = reply(topics, 'run.start', start(req));
+    assert.equal(d.ok, true);
+    const ir = JSON.parse(h.store.getRun(d.run_id as string)?.ir ?? '');
+    assert.deepEqual([...agentNodes(ir.nodes)].map((n) => `${n.agent}:${n.mode}`).sort(), ['claude:undefined', 'codex:ceiling']);
+    assert.deepEqual(JSON.stringify(ir).match(/"argv":\[[^\]]*\]/g), ['"argv":["make","ci"]']);
+    assert.equal(code(reply(topics, 'run.start', start({ ...req, agents: { ...req.agents, reviewer: 'claude' } }))), 'invalid_request', 'a role this workflow lacks');
   } finally {
     h.close();
   }
