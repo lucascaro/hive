@@ -26,12 +26,16 @@ const appData = () => appStore.getState();
 
 /**
  * Asks before a Codex or Pi ACP session starts in an untrusted folder.
- * User-raised, so Enter runs the affirmative answer (AGENTS.md); Esc
- * and any unrelated dismissal cancel.
+ * Esc and any unrelated dismissal cancel. Raised by the user's own
+ * launch, Enter runs the affirmative answer (AGENTS.md). Raised by a
+ * daemon refusal (`afterRefusal`), it opens after an async gap while the
+ * user may still be typing, so Enter stays on Cancel and its hint is
+ * hidden; Tab reaches Start anyway.
  */
 export async function confirmUntrustedStart(
   agentId: string,
   agentName: string,
+  afterRefusal = false,
 ): Promise<boolean> {
   const answer = await openChoiceDialog({
     title: `Start ${agentName || agentId} in a folder you have not trusted?`,
@@ -41,7 +45,9 @@ export async function confirmUntrustedStart(
       { label: 'Cancel', value: 'cancel' },
       { label: 'Start anyway', value: 'start', danger: true },
     ],
-    defaultValue: 'start',
+    ...(afterRefusal
+      ? { enterHint: false as const }
+      : { defaultValue: 'start' }),
   });
   return answer === 'start';
 }
@@ -52,16 +58,24 @@ type CreateOpts = Parameters<typeof CreateSession>[0];
 // in a project it believed trusted. The daemon may still refuse it
 // (untrusted_folder) for a worktree the GUI cannot judge — one cut
 // from a foreign commit — and then this is what is asked about and
-// sent again. One slot: a refusal answers the create just sent.
-let pendingCreate: { opts: CreateOpts; agentId: string; name: string } | null =
-  null;
+// sent again. One slot: a refusal answers the create just sent, and
+// the daemon refuses before anything exists, so it arrives at once; an
+// older note is never replayed (ponytail: time-boxed, not keyed — key it
+// on req_id if CreateSession ever carries one).
+const PENDING_TTL_MS = 10_000;
+let pendingCreate: {
+  opts: CreateOpts;
+  agentId: string;
+  name: string;
+  at: number;
+} | null = null;
 
 export function noteUnconfirmedCreate(
   opts: CreateOpts,
   agentId: string,
   name: string,
 ): void {
-  pendingCreate = { opts, agentId, name };
+  pendingCreate = { opts, agentId, name, at: Date.now() };
 }
 
 /**
@@ -72,8 +86,8 @@ export function noteUnconfirmedCreate(
 export function retryRefusedCreate(): boolean {
   const p = pendingCreate;
   pendingCreate = null;
-  if (!p) return false;
-  confirmUntrustedStart(p.agentId, p.name).then((ok) => {
+  if (!p || Date.now() - p.at > PENDING_TTL_MS) return false;
+  confirmUntrustedStart(p.agentId, p.name, true).then((ok) => {
     if (!ok) return;
     CreateSession({ ...p.opts, allowUntrustedConfig: true }).catch(
       reportFailure('new session'),
@@ -90,7 +104,7 @@ export function retryRefusedCreate(): boolean {
 export function retryRefusedHandBack(sessionId: string): void {
   const s = appData().sessions.find((x) => x.id === sessionId);
   const agentId = s?.agent ?? '';
-  confirmUntrustedStart(agentId, agentId).then((ok) => {
+  confirmUntrustedStart(agentId, agentId, true).then((ok) => {
     if (ok) {
       SetSessionKind(sessionId, 'acp', true).catch(reportFailure('hand back'));
     }

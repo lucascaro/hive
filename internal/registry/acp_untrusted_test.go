@@ -302,6 +302,15 @@ func TestOtherAgentsWarnInsteadOfRestricting(t *testing.T) {
 			if !hasNotice(t, r, e.ID) {
 				t.Error("no warning for an agent that cannot be held back in an unknown folder")
 			}
+			// The confirmation is per session: a restart of a confirmed
+			// session is not asked again (only create and hand-back are).
+			if err := r.Restart(e.ID); err != nil {
+				t.Fatalf("restart of a confirmed session = %v", err)
+			}
+			waitFor(t, "restart", func() bool { return len(metaLines(dir)) == 2 })
+			if got := info(r, e.ID).LastError; got != "" {
+				t.Errorf("restart LastError = %q, want none", got)
+			}
 		})
 	}
 }
