@@ -2,7 +2,7 @@
 
 - **Spec:** [docs/product-specs/608-show-archived-sessions-in-the-sidebar-and-restore.md](../../product-specs/608-show-archived-sessions-in-the-sidebar-and-restore.md)
 - **Issue:** #608
-- **Status:** active
+- **Status:** completed
 - **Branch:** feature/608-show-archived-sessions-in-the-sidebar
 - **PR:** #612
 
@@ -210,5 +210,15 @@ Then check visually through the Wails mock (the memory rule): the section sits a
 
 - **2026-12-10 iter 1**: verdict REQUEST_CHANGES; mergeable MERGEABLE; findings_hash 66a2563c8508d18f76bc986bc24c549d125450c946fc519a62e9f662fea2d711; threads_open 0; action escalated:risky-fix-needs-human-decision; head_sha e4e7dd67.
 - **2026-12-10 iter 2**: verdict APPROVE; mergeable MERGEABLE; findings_hash empty; threads_open 0; action stop; head_sha a32498f6.
+
+## Gate verdict
+
+- **2026-12-10**: verdict PASS; phase —; checks: 9 criteria + 6 non-goals + docs + records all passed, 0 failed, 0 followups; followups: none. The Archived sidebar section ships every success criterion, GUI-only, with no non-goal bleed.
+  - 2026-12-10 dimensions:
+    - acceptance: PASS. Criteria 1–9 are each evidenced: vitest 70 tests across 6 files; Playwright archive + every-shortcut, 67 passed; `go test ./internal/registry -run Archive` ok; selectors and grid never read `archived`.
+    - non-goals: PASS. No recency sort, no bulk or auto archive, no inline archived rows, no search or delete in the sidebar, and no daemon, registry or wire diff (0 lines under internal/, cmd/hived, cmd/hivegui/*.go).
+    - doc accuracy: PASS. README Keybinds row and archive paragraph, `.changesets/archived-sessions-in-sidebar.md` (added, minor), `site/features.json` entry (Unreleased), help-overlay row. No DESIGN.md change is needed: nothing structural changed.
+    - decision records: PASS. `hs-decision check`: 0 rules ok. There are no accepted records; the only record is a proposal for #609 and is unrelated.
+  - 2026-12-10 proposed records: none. The verdict set no direction.
 
 ## Open questions

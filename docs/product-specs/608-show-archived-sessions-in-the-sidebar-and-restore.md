@@ -5,7 +5,8 @@ type: enhancement
 complexity: M
 priority: P2
 pr: 612
-stage: GATE
+shipped: 2026-12-10
+stage: DONE
 ---
 
 # Show archived sessions in the sidebar and restore them from there
@@ -14,7 +15,7 @@ stage: GATE
 - **Type:** enhancement
 - **Complexity:** M
 - **Priority:** P2
-- **Exec plan:** [docs/exec-plans/active/608-show-archived-sessions-in-the-sidebar-and-restore.md](../exec-plans/active/608-show-archived-sessions-in-the-sidebar-and-restore.md) (or completed/)
+- **Exec plan:** [docs/exec-plans/completed/608-show-archived-sessions-in-the-sidebar-and-restore.md](../exec-plans/completed/608-show-archived-sessions-in-the-sidebar-and-restore.md) (or completed/)
 
 ## Problem
 
