@@ -160,3 +160,43 @@ test('Escape closes the list; delete asks before discarding', async ({
   await page.keyboard.press('Escape');
   await expect(page.locator('#archived-sessions')).toBeHidden();
 });
+
+// Spec 608: the sidebar's Archived section, through the real click path —
+// the palette command opens it, a session archived while it is open shows
+// up there, and its Restore button brings that session back.
+test('sidebar section: open, archive into it, restore from it', async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => window.__hive.addSession?.('keeper'));
+  await page.waitForFunction(
+    () => (window.__hive.state?.sessions.length ?? 0) >= 2,
+  );
+  const section = page.locator('#archived-sessions-sidebar');
+  // Nothing archived yet: the section has nothing to show.
+  await expect(section.locator('.archived-sidebar__header')).toHaveCount(0);
+
+  const name = await page.evaluate(
+    () => window.__hive.state?.sessions[0]?.name ?? '',
+  );
+  await archiveActive(page);
+  const header = section.locator('.archived-sidebar__header');
+  await expect(header).toContainText('Archived (1)');
+  // Closed by default: the count, no rows.
+  await expect(section.locator('.archived-sidebar__row')).toHaveCount(0);
+
+  await palette(page, 'Toggle Archived Section in Sidebar');
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  const row = section.locator('.archived-sidebar__row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(name);
+
+  const before = await sessionCount(page);
+  await row.getByRole('button', { name: `Restore ${name}` }).click();
+  await page.waitForFunction(
+    (n) => (window.__hive.state?.sessions.length ?? 0) === n + 1,
+    before,
+  );
+  await expect(page.locator('#projects')).toContainText(name);
+  await expect(section.locator('.archived-sidebar__row')).toHaveCount(0);
+});

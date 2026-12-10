@@ -30,6 +30,7 @@ import {
   onArchivedList,
   onArchivedWorktreeDirty,
   onUnarchived,
+  refreshArchived,
 } from './archive.js';
 import type {
   ArchivedSessionInfo,
@@ -1037,6 +1038,10 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // Sent on every (re)connect: refetch what may have missed deltas.
     resetActivityOnSessionList(liveIds);
     resetPinsOnSessionList(liveIds);
+    // Spec 608: the sidebar's Archived count. archived:list only reaches
+    // the window that asked, so each window fetches its own at boot and
+    // on every reconnect.
+    refreshArchived();
     resetAcpOnSessionList(liveIds);
     if (!appData().activeId && appData().sessions.length > 0) {
       deps.switchTo(orderedSessions()[0].id);
@@ -1090,6 +1095,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
       maybeAskWorktreeChoice(ev.session);
     }
     if (ev.kind === 'added') {
+      // Spec 608: an unarchive in ANY window arrives everywhere as an
+      // `added` session; session:restored and the fresh archived:list go
+      // only to the window that asked. So this is where every other
+      // window learns its Archived section shrank. A brand-new session
+      // costs one redundant list.
+      refreshArchived();
       addSession(ev.session);
       deps.switchTo(ev.session.id);
       return;
@@ -1151,6 +1162,11 @@ export function wireDaemonEvents(injected: EventsDeps) {
       }
     }
     if (ev.kind === 'removed') {
+      // Spec 608: the session may have been archived, possibly from
+      // another window that got the only archived:list reply (the daemon
+      // answers archive/unarchive to the asking window only). A close
+      // costs one redundant list.
+      refreshArchived();
       // A parked session can be killed from another window (or by this
       // one) while its dialog is up. Take the question down with it,
       // rather than leaving a modal asking about a session that is
