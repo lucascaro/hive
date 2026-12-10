@@ -109,7 +109,7 @@ func (d *Daemon) planReviewState() (on bool, reviewer string) {
 
 // planReviewMaxWait is the daemon's own ceiling on one review, matching
 // the timeout Hive gives Claude's hook. Var so tests can shrink it.
-var planReviewMaxWait = time.Duration(agent.PlanReviewHookTimeout) * time.Second
+var planReviewMaxWait = newDurVar(time.Duration(agent.PlanReviewHookTimeout) * time.Second)
 
 // Seams for tests: where external-reviewer detection looks.
 var (
@@ -183,7 +183,7 @@ func (d *Daemon) decidePlanReview(ctx context.Context, conn net.Conn, req wire.P
 			}
 		}
 	}()
-	timer := time.NewTimer(planReviewMaxWait)
+	timer := time.NewTimer(planReviewMaxWait.Load())
 	defer timer.Stop()
 
 	withdraw := func() wire.PlanReviewDecision {

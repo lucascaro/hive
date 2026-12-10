@@ -217,9 +217,9 @@ func TestPluginMessage_SizeCap64KiB(t *testing.T) {
 func TestPluginMessage_SlowGUIDoesNotStallPlugin(t *testing.T) {
 	skipOnWindows(t)
 	setLimits(t, 300*time.Millisecond, 1<<20)
-	old := backpressureMax
-	backpressureMax = 20 * time.Millisecond
-	t.Cleanup(func() { backpressureMax = old })
+	old := backpressureMax.Load()
+	backpressureMax.Store(20 * time.Millisecond)
+	t.Cleanup(func() { backpressureMax.Store(old) })
 	d := startTestDaemon(t)
 
 	stalled := dial(t, d)
@@ -253,9 +253,9 @@ func TestPluginMessage_SlowGUIDoesNotStallPlugin(t *testing.T) {
 func TestPluginMessage_GUIRecoversAfterSlowClientDisconnect(t *testing.T) {
 	skipOnWindows(t)
 	setLimits(t, 300*time.Millisecond, 1<<20)
-	old := backpressureMax
-	backpressureMax = 20 * time.Millisecond
-	t.Cleanup(func() { backpressureMax = old })
+	old := backpressureMax.Load()
+	backpressureMax.Store(20 * time.Millisecond)
+	t.Cleanup(func() { backpressureMax.Store(old) })
 	d := startTestDaemon(t)
 
 	stalled := dial(t, d)
