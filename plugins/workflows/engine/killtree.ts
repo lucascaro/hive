@@ -30,6 +30,8 @@ export interface KillDeps {
   spawn?: typeof spawn;
   spawnSync?: typeof spawnSync;
   kill?: (pid: number, signal: string | number) => void;
+  /** For Linux: how /proc is read. A seam so the test can give a boot id. */
+  readFile?: (path: string) => string;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -46,26 +48,41 @@ export function alive(pid: number, kill: KillDeps['kill'] = process.kill): boole
 /**
  * When the process started, in whatever form identifies it: the same string
  * every time for the same process, a different one for a reused pid. Undefined
- * when there is no such process. Linux reads clock ticks from /proc; elsewhere
- * `ps` gives whole seconds, so a pid reused inside the same second on macOS is
- * a known ceiling (B-9 research in B3 decides whether to go further).
+ * when there is no such process. Linux reads clock ticks since boot from
+ * /proc, prefixed with the boot id, so a pid reused after a reboot with equal
+ * ticks does not match. Elsewhere the start is wall-clock time: `ps` is pinned
+ * to UTC and the C locale, so a time zone change between record and reap
+ * (macOS's automatic time zone rewrites /etc/localtime) cannot turn the same
+ * process into a stranger. `ps` gives whole seconds, so a pid reused inside
+ * the same second on macOS is a known ceiling.
  */
 export function procStart(pid: number, deps: KillDeps = {}): string | undefined {
   const run = deps.spawnSync ?? spawnSync;
-  if (deps.spawnSync === undefined && process.platform === 'linux') {
+  const platform = deps.platform ?? process.platform;
+  if (deps.spawnSync === undefined && platform === 'linux') {
+    const read = deps.readFile ?? ((f: string) => readFileSync(f, 'utf8'));
     // Field 22 of /proc/<pid>/stat is the start time in clock ticks since boot: finer than ps's whole seconds, so a pid reused within a second is told apart.
+    let ticks: string | undefined;
     try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-      const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      if (rest[19]) return `proc:${rest[19]}`;
+      const stat = read(`/proc/${pid}/stat`);
+      ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
     } catch {
       return undefined; // no such process
     }
+    if (ticks) {
+      let boot = '';
+      try {
+        boot = read('/proc/sys/kernel/random/boot_id').trim();
+      } catch {
+        // No boot id (an unusual kernel): the ticks alone still tell pids apart within one boot.
+      }
+      return `proc:${boot}:${ticks}`;
+    }
   }
-  const win = (deps.platform ?? process.platform) === 'win32';
-  const r = win
-    ? run('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`], { encoding: 'utf8', windowsHide: true })
-    : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  const r =
+    platform === 'win32'
+      ? run('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`], { encoding: 'utf8', windowsHide: true })
+      : run('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' } });
   const out = r.stdout.trim();
   return r.status === 0 && out !== '' ? out : undefined;
 }

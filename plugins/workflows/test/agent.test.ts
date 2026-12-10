@@ -459,6 +459,33 @@ test('a named mode is sent as named; an omitted one as the adapter\'s least perm
   }
 });
 
+test('mode "ceiling" is sent as an empty mode, which the daemon reads as the user\'s own maximum for the agent', async () => {
+  const r = rig((_, __, sess) => {
+    sess.submit(ok());
+    sess.end();
+  });
+  try {
+    const id = r.start(one({ mode: 'ceiling' }));
+    await waitFor(() => runState(r.h, id) === 'done', 'the run');
+    const create = r.sim.of('CREATE_SESSION')[0];
+    assert.equal(create.acp_mode, '', 'not "ceiling" (no adapter has that mode), not Modes[0]');
+  } finally {
+    r.h.close();
+  }
+});
+
+test('mode "ceiling" still fails the node when the agent is unavailable, and nothing is created', async () => {
+  const r = rig(() => {}, { agents: [{ ...CLAUDE, available: false, reason: 'not installed' }] });
+  try {
+    const id = r.start(one({ mode: 'ceiling' }));
+    await waitFor(() => runState(r.h, id) === 'failed', 'the run to fail');
+    assert.match(rowOf(r.h, id, 'a')?.error ?? '', /unavailable: not installed/);
+    assert.equal(r.sim.of('CREATE_SESSION').length, 0);
+  } finally {
+    r.h.close();
+  }
+});
+
 test('a mode above the ceiling the user lowered since the run started fails the node naming the ceiling, and nothing is created', async () => {
   const r = rig(() => {});
   try {

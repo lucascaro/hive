@@ -8,7 +8,7 @@
 // the daemon. A turn ends when the transcript carries a stop reason for the
 // prompt id the ack named; the node is done when that turn submitted a result.
 
-import { type AcpAgentInfo, refusal } from '../ir/catalog.ts';
+import { type AcpAgentInfo, CEILING_MODE, refusal } from '../ir/catalog.ts';
 import { checkValue } from '../ir/resultschema.ts';
 import type { AgentNode } from '../sdk/dsl.ts';
 import type { AgentPlan, Engine, NodeContext } from './engine.ts';
@@ -141,6 +141,7 @@ class AgentRun {
     const agents = (listed?.agents ?? []) as AcpAgentInfo[];
     const why = refusal(n, agents);
     if (why) return { why };
+    if (n.mode === CEILING_MODE) return { mode: '' };
     const mode = n.mode ?? agents.find((a) => a.id === n.agent)?.modes[0]?.id;
     return mode ? { mode } : { why: `agent "${n.agent}" advertises no permission modes` };
   }
