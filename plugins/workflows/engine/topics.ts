@@ -115,6 +115,8 @@ export class Topics {
     } catch {
       return undefined; // `handle` reports what is wrong with the request
     }
+    // A retry re-prepares worktrees the run-end cleanup may still be removing: it waits for that cleanup (retryRun refuses while one is in progress).
+    if (topic === 'run.retry') await this.#engine.runEnding(str(req, 'run_id'));
     if (!ir) return undefined;
     // run.retry is refused while the engine reads the daemon (B-26), and that is what the caller is told, checked before the catalog is asked and again after
     // (which may be what failed because the connection went): a lost connection must not read as a bad workflow.

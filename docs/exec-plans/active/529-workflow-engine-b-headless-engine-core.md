@@ -2801,6 +2801,46 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     linear. **Pre-existing bug fixed alongside:** the URL-credentials pattern's
     unbounded scheme rescanned from every word boundary, so 400 KB of `a-a-…`
     took about 55 s; the scheme is now bounded to 32 characters.
+- **2026-12-10, P2 run end (branch `feature/529-p2-run-end`; B3d steps 1 and 2
+  as narrowed by the 2026-12 engine review §5/§7).** Plugin-only, no daemon or
+  wire change (B3-R7's acks and unpushed exemption were already on main), no
+  DaemonContract bump. New `engine/runend.ts`; the run-end hook is in
+  `Engine.commit` (and `#refuse`).
+  - **Order.** The cleanup waits (bounded, 30 s) for the run's stops: the
+    cancelled rows' registered stops *and* the run's agent launches still
+    settling (`#tails`), which include a failing node's own stop (its timeout,
+    its error). Then every session a row names gets `ARCHIVE_SESSION`
+    (`no_such_session` = done; `archive_busy` retried with backoff for at most
+    30 s, then logged and left). Then `REMOVE_WORKTREE {force: false,
+    delete_branch: false, workflow_run_id}` for each distinct row worktree that
+    **no** row with a session was in (so a base, merge or check-only worktree),
+    skipping failed rows' worktrees and conflicted merges. Any refusal goes to
+    `kept_worktrees` and is never retried with force.
+  - **An agent worktree is never removed by the engine**, even when its
+    session is already gone (a stop killed it after the grace): the plan's
+    "lives as long as its archived session", and the daemon already removes a
+    pristine worktree when its last session closes.
+  - **Retry.** A retry re-prepares worktrees the cleanup removes, so the two
+    must not overlap. `run.retry`'s preflight awaits the removal phase, and
+    `retryRun` refuses with the existing `recovering` code while it runs (no new
+    error code for C). Archiving does not hold a retry back: run.retry resets
+    rows, so the retry makes new sessions, and the old ones are archived anyway.
+    A run retried before its cleanup reaches the worktrees removes nothing.
+  - **Ended while disconnected (step 2, narrowed).** The run's stops are a
+    stale launch's and say nothing; the cleanup is deferred in memory and runs
+    after the reconnect's read (not inside it, so a busy archive does not hold
+    `recovering`). Before archiving, each non-done row with a recorded
+    `prompt_id`/`epoch` from the current `boot_id` gets `CANCEL_ACP` pinned to
+    them; never an unpinned cancel (a pinned one is a no-op on a later turn, so
+    no transcript read is needed). A cleanup cut short by a lost connection is
+    deferred the same way and resumes without repeating what it finished.
+  - **Cut or left (known gaps).** The fan-out bench and `acptest.FlagChatty`
+    (review). The orphan-by-principal sweep (sessions of the run's principal
+    no row names; B-26 leftovers): it can wait, per the review. The deferred
+    list is memory only: if the redials fail and the plugin exits, or the
+    plugin crashes between a run's end and its cleanup, that run's sessions
+    stay in the sidebar and a stale turn keeps running (no durable "cleaned"
+    marker; that would be a store change).
 
 ## Progress
 

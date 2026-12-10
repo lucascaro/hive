@@ -20,6 +20,7 @@ import { type KillDeps, killTree, reap, unsafeTarget } from './killtree.ts';
 import { redactCut } from './redact.ts';
 import type { Row, RunRow } from './model.ts';
 import { recoverAgents } from './durability.ts';
+import { archiveSessions, removeWorktrees, type RunEnd, runEnd } from './runend.ts';
 import { SessionFeed } from './sessions.ts';
 import { encodedSize } from './size.ts';
 import type { Store } from './store.ts';
@@ -79,6 +80,8 @@ export interface EngineOptions {
   daemonWaitMs?: number;
   /** How long recovery waits for a leftover session that is still starting or being revived to become ready, ms. A test shortens it. */
   settleWaitMs?: number;
+  /** How long run-end cleanup retries archiving a session the daemon calls busy, ms. A test shortens it. */
+  archiveWaitMs?: number;
   /** Called with every batch of events as stored, for the live push. */
   onEvents?: (runId: string, events: RunEvent[]) => void;
 }
@@ -106,6 +109,8 @@ export class EngineError extends Error {
 
 /** How long a retry waits for the launch of the same node before it. Longer than any request a launch makes. */
 const LAUNCH_WAIT_MS = 130_000;
+/** How long run-end cleanup waits for the run's stops (a cancelled turn's grace, a check's kill) before it archives. */
+const END_WAIT_MS = 30_000;
 
 /** Resolves when `p` settles (either way) or after `ms`. */
 function waitFor(p: Promise<unknown>, ms: number): Promise<void> {
@@ -157,6 +162,13 @@ export class Engine {
   readonly #orphans = new Map<string, string>();
   /** The latest agent launch of each node: a retry waits for the one before it, so a stale launch's kill cannot land after the retry re-attached its worktree. */
   readonly #tails = new Map<string, Promise<unknown>>();
+  /** How many times each run has ended in this process: a cleanup whose run was retried since leaves the worktrees alone. */
+  readonly #ends = new Map<string, number>();
+  /** Run-end worktree removals in progress: a retry of the run waits for its own (it re-prepares those worktrees). */
+  readonly #removing = new Map<string, Promise<'lost' | undefined>>();
+  /** Run-end cleanups waiting for a connection: the run ended, or its cleanup was cut short, while the daemon could not be reached. */
+  readonly #deferred = new Map<string, RunEnd>();
+  readonly #archiveWaitMs: number;
 
   constructor(o: EngineOptions) {
     this.store = o.store;
@@ -168,6 +180,7 @@ export class Engine {
     this.#pluginId = o.pluginId ?? process.env.HIVE_PLUGIN_ID ?? 'workflows';
     this.daemonWaitMs = o.daemonWaitMs ?? 15_000;
     this.settleWaitMs = o.settleWaitMs ?? 30_000;
+    this.#archiveWaitMs = o.archiveWaitMs ?? 30_000;
     this.feed.attach(o.hive);
   }
 
@@ -244,6 +257,7 @@ export class Engine {
       { key: null, node_id: null, attempt: 0, type: 'run.finished' as const, data: { state: 'failed', error } },
     ];
     this.#publish(run.run_id, this.store.commit(run.run_id, { rows, events, run: { state: 'failed', error } }));
+    this.#runEnded(runEnd(run.run_id, run.project_id, this.store.loadRows(run.run_id)), []);
   }
 
   #load(run: RunRow): Runtime {
@@ -278,15 +292,19 @@ export class Engine {
     for (const r of a.change.rows) rt.model.rows.set(r.key, r);
     if (a.change.run?.state) rt.model.state = a.change.run.state;
     this.#publish(runId, events);
+    const stopping: Promise<unknown>[] = [];
     for (const r of a.cancelled) {
       const stop = rt.stops.get(r.key);
       // The node is already cancelled; a stop that fails (EPERM) is logged, never thrown into the event loop.
-      if (stop) stop().then((res) => res === 'kept' && console.error(`workflows: could not stop ${r.key}: the operating system refused the signal`), (err: Error) => console.error(`workflows: could not stop ${r.key}: ${err.message}`));
+      if (stop) stopping.push(stop().then((res) => res === 'kept' && console.error(`workflows: could not stop ${r.key}: the operating system refused the signal`), (err: Error) => console.error(`workflows: could not stop ${r.key}: ${err.message}`)));
     }
     if (rt.model.state === 'done' || rt.model.state === 'failed' || rt.model.state === 'cancelled') {
       this.#runs.delete(runId);
       // A session set aside for a node of a run that ended is nobody's: a retry starts from new rows.
       for (const k of [...this.#orphans.keys()]) if (k.startsWith(`${runId}/`)) this.#orphans.delete(k);
+      // The agent launches still settling include a failing node's own stop (its timeout, its error): the cleanup waits for them too.
+      for (const [k, p] of this.#tails) if (k.startsWith(`${runId}/`)) stopping.push(p);
+      this.#runEnded(runEnd(runId, rt.project_id, [...rt.model.rows.values()]), stopping);
     }
     return a;
   }
@@ -532,6 +550,8 @@ export class Engine {
     this.#refuseWhileRecovering(runId, 'retrying');
     const rt = this.#rt(runId);
     if (rt.model.state !== 'failed' && rt.model.state !== 'cancelled') throw new EngineError('not_retryable', `run ${runId} is ${rt.model.state}; only a failed or cancelled run can be retried`);
+    // The retry re-prepares the worktrees the run-end cleanup is removing. run.retry's preflight waits for the removal, so a client rarely sees this.
+    if (this.#removing.has(runId)) throw new EngineError('recovering', `run ${runId} is still being cleaned up after it ended; try again in a moment`);
     const why = this.#stale(this.store.getRun(runId) as RunRow);
     if (why) throw new EngineError('invalid_ir', why);
     this.commit(runId, { t: 'run.retry' });
@@ -624,6 +644,52 @@ export class Engine {
     if (reaped === 'kept') this.commit(rt.id, { t: 'fail', key: r.key, error: `the previous attempt's process ${r.pid} is still running and could not be stopped (the operating system refused the signal); stop it by hand, then retry the run` });
     else if (reaped === 'refused') this.commit(rt.id, { t: 'fail', key: r.key, error: `the recorded process ${r.pid} for ${r.key} cannot be used; nothing was signalled` });
     else this.commit(rt.id, { t: 'interrupt', key: r.key });
+  }
+
+  // --------------------------------------------------- run end (runend.ts)
+
+  /**
+   * Archives the ended run's sessions once `waits` settle (bounded), then removes its free worktrees unless the run was retried meanwhile: a
+   * retry starts new sessions, so the old ones are archived either way, but it re-prepares the worktrees. Never throws.
+   */
+  #runEnded(job: RunEnd, waits: Promise<unknown>[]): void {
+    if (this.#stopping) return;
+    const gen = (this.#ends.get(job.run_id) ?? 0) + 1;
+    this.#ends.set(job.run_id, gen);
+    void (async () => {
+      await waitFor(Promise.allSettled(waits), END_WAIT_MS);
+      if (this.#stopping) return;
+      if (!this.#alive || (await archiveSessions(this, job, this.#archiveWaitMs)) === 'lost') return this.#defer(job);
+      // Retried since (or ended again): the worktrees are the new attempt's. Checked and claimed with nothing awaited in between, so retryRun sees the claim.
+      if (this.#stopping || this.#ends.get(job.run_id) !== gen || this.#runs.has(job.run_id)) return;
+      if (!this.#alive) return this.#defer(job);
+      const removing = removeWorktrees(this, job);
+      this.#removing.set(job.run_id, removing);
+      let res: 'lost' | undefined;
+      try {
+        res = await removing;
+      } finally {
+        this.#removing.delete(job.run_id);
+      }
+      if (res === 'lost' || !this.#alive) return this.#defer(job);
+      if (this.#stopping) return;
+      const before = this.store.getRun(job.run_id)?.kept_worktrees ?? [];
+      if (job.kept.length > 0 || before.length > 0) this.store.commit(job.run_id, { rows: [], events: [], run: { kept_worktrees: job.kept } });
+    })().catch((err: Error) => console.error(`workflows: cleaning up run ${job.run_id}: ${err.message}`));
+  }
+
+  /** The connection is down: the cleanup goes on after the reconnect, and its stops said nothing, so the recorded turns are cancelled then. */
+  #defer(job: RunEnd): void {
+    job.stale = true;
+    this.#deferred.set(job.run_id, job);
+  }
+
+  /** Settles when the run-end worktree removal of `runId` in progress (if any) is over. */
+  runEnding(runId: string): Promise<void> {
+    return (this.#removing.get(runId) ?? Promise.resolve()).then(
+      () => {},
+      () => {},
+    );
   }
 
   // ------------------------------------------- durability (B3c, durability.ts)
@@ -731,6 +797,11 @@ export class Engine {
       }
       if (this.#hive !== hive || !this.#alive) return; // lost while it was read: nothing starts on a dead socket
       for (const rt of [...this.#runs.values()]) this.drive(rt);
+      // Runs that ended while the connection was down are cleaned up now; not awaited, so a busy session does not hold cancel and retry back.
+      for (const job of [...this.#deferred.values()]) {
+        this.#deferred.delete(job.run_id);
+        this.#runEnded(job, []);
+      }
     });
   }
 

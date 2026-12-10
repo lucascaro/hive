@@ -1453,8 +1453,12 @@ has no way to push its own events to GUI clients.
   - **Fan-out.** Map copies branch from the same base. The node after a map
     runs in a merge worktree where the engine merges the copies' branches; a
     conflict fails that node and surfaces to the user.
-  - **Cleanup.** Hive's dirty-worktree refusal (`ErrWorktreeDirty`) applies
-    unchanged.
+  - **Cleanup.** When a run is done, failed or cancelled, the engine archives
+    every node session (restorable; an agent's worktree goes with it) and
+    removes, without force, the worktrees no session was in. The failing
+    node's worktree and a conflicted merge stay, branches always stay, and
+    Hive's dirty-worktree refusal (`ErrWorktreeDirty`) applies unchanged: a
+    refused worktree is listed in the run's `kept_worktrees`.
 - **Cancellation and timeouts.**
   - Cancelling a run, or a node passing `timeout_s`, sends ACP's
     `session/cancel` and waits up to 10 s for `stopReason: cancelled`, then
