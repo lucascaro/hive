@@ -40,6 +40,7 @@ import { flashStatus, reportFailure } from '../../app/dom.js';
 import {
   confirmUntrustedStart,
   maybeShowTrustNotice,
+  nextCreateReqId,
   noteUnconfirmedCreate,
 } from '../../app/folder-trust.js';
 import {
@@ -410,6 +411,7 @@ function LauncherBody({
         kind,
         orchestrator,
         allowUntrustedConfig: false,
+        reqId: 0,
       };
       const proj = appData().projects.find((x) => x.id === project);
       if (needsUntrustedConfirm(agentId, kind, proj)) {
@@ -425,7 +427,9 @@ function LauncherBody({
       }
       if (kind === 'acp') maybeShowTrustNotice(project);
       if (runsFolderConfig(agentId, kind)) {
-        noteUnconfirmedCreate(opts, agentId, agent?.name ?? '');
+        // Keyed, so a refusal names this create and no other.
+        opts.reqId = nextCreateReqId();
+        noteUnconfirmedCreate(opts.reqId, opts, agentId, agent?.name ?? '');
       }
       CreateSession(opts).catch(reportFailure('new session'));
     }

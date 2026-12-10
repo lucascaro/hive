@@ -67,6 +67,10 @@ func trustExcluded(cwd string) bool {
 	if cwd == "" || isFSRoot(cwd) {
 		return true
 	}
+	// A symlink to a root is a root ("/Volumes/Macintosh HD" is "/").
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil && isFSRoot(resolved) {
+		return true
+	}
 	home, _ := os.UserHomeDir()
 	return home != "" && agent.SamePath(cwd, home)
 }
@@ -101,6 +105,13 @@ func (r *Registry) projectFromMeta(meta ProjectMetaFile, order int) *Project {
 	switch p.FolderTrust {
 	case folderTrusted, folderUntrusted:
 	case "":
+		if r.trustAware {
+			// This state has run under explicit trust, so the field was
+			// dropped by an older daemon (a downgrade) or never written
+			// by one: not a legacy project, and not trusted.
+			p.FolderTrust = folderUntrusted
+			break
+		}
 		p.FolderTrust = folderTrustOf(!trustExcluded(p.Cwd))
 		r.trustMigrate = append(r.trustMigrate, p.ID)
 	default:
@@ -159,9 +170,33 @@ func (r *Registry) hiveFolderTrust(e *Entry, cwd string) (owned, trusted bool) {
 		return true, false
 	}
 	granted := slices.Clone(own.TrustedCommits)
+	projectCwd := own.Cwd
 	r.mu.Unlock()
-	_, ok := worktree.FromTrusted(cwd, granted)
-	return true, ok
+	return true, worktreeTrusted(projectCwd, cwd, granted)
+}
+
+// worktreeTrusted applies the provenance rule to the worktree at wtPath
+// of the project rooted at projectCwd. The worktree must belong to the
+// project's own repository: a client can hand any path as a session's
+// worktree, and another repo's history proves nothing about this one.
+// Runs git; must not hold r.mu.
+func worktreeTrusted(projectCwd, wtPath string, granted []string) bool {
+	if !sameRepo(projectCwd, wtPath) {
+		return false
+	}
+	_, ok := worktree.FromTrusted(wtPath, granted)
+	return ok
+}
+
+// sameRepo reports whether a and b share a git common dir. Either one
+// unreadable is false.
+func sameRepo(a, b string) bool {
+	ca, err := worktree.CommonDir(a)
+	if err != nil {
+		return false
+	}
+	cb, err := worktree.CommonDir(b)
+	return err == nil && agent.SamePath(ca, cb)
 }
 
 // acpTrustForTest, when set, decides folder trust in place of the real
@@ -237,8 +272,11 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 			known = true
 		}
 	}
+	projectCwd := p.Cwd
 	r.mu.Unlock()
-	if !known {
+	// Only the project's own repository: granting another repo's commit
+	// here would vouch for history this project never saw.
+	if !known || !sameRepo(projectCwd, req.Path) {
 		return ErrNotWorktree
 	}
 	base := ""
@@ -282,15 +320,21 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 // out to git, so it runs off the caller's path, under gitMu and never
 // under r.mu.
 func (r *Registry) MigrateFolderTrust() {
+	// Once this has run, a project without folder_trust is never legacy
+	// again (see projectFromMeta). The marker lives outside project.json
+	// because an older daemon rewrites that file without the field.
+	defer r.markTrustAware()
 	r.mu.Lock()
 	ids := r.trustMigrate
 	r.trustMigrate = nil
 	scan := map[string][]string{} // project id → worktree paths
+	cwds := map[string]string{}   // project id → its folder
 	for _, id := range ids {
 		p, ok := r.projects[id]
 		if !ok || !p.trusted() {
 			continue
 		}
+		cwds[id] = p.Cwd
 		for _, e := range r.entries {
 			if e.ProjectID == id && e.WorktreePath != "" && !slices.Contains(scan[id], e.WorktreePath) {
 				scan[id] = append(scan[id], e.WorktreePath)
@@ -309,7 +353,7 @@ func (r *Registry) MigrateFolderTrust() {
 				continue // gone: nothing left to warn about
 			}
 			r.gitMu.Lock()
-			_, ok := worktree.FromTrusted(path, nil)
+			ok := worktreeTrusted(cwds[id], path, nil)
 			r.gitMu.Unlock()
 			if !ok {
 				revoked[id] = append(revoked[id], path)
@@ -340,5 +384,26 @@ func (r *Registry) MigrateFolderTrust() {
 	r.mu.Unlock()
 	for _, info := range infos {
 		r.broadcastProject(wire.ProjectEventUpdated, info)
+	}
+}
+
+// trustAwareMarker is the file that says this state directory has been
+// run by a daemon with explicit folder trust. A plain file in
+// projects/, which an older daemon's loader skips (it reads only
+// directories there) and never writes.
+func trustAwareMarker(stateDir string) string {
+	return filepath.Join(ProjectsDir(stateDir), "folder-trust.json")
+}
+
+func (r *Registry) markTrustAware() {
+	r.mu.Lock()
+	done := r.trustAware
+	r.trustAware = true
+	r.mu.Unlock()
+	if done {
+		return
+	}
+	if err := writeAtomic(trustAwareMarker(r.stateDir), []byte(`{"version":1}`+"\n")); err != nil {
+		log.Printf("registry: folder trust marker: %v", err)
 	}
 }

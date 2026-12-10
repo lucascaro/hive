@@ -54,44 +54,57 @@ export async function confirmUntrustedStart(
 
 type CreateOpts = Parameters<typeof CreateSession>[0];
 
-// The last Codex or Pi create this window sent without a confirmation,
-// in a project it believed trusted. The daemon may still refuse it
-// (untrusted_folder) for a worktree the GUI cannot judge — one cut
-// from a foreign commit — and then this is what is asked about and
-// sent again. One slot: a refusal answers the create just sent, and
-// the daemon refuses before anything exists, so it arrives at once; an
-// older note is never replayed (ponytail: time-boxed, not keyed — key it
-// on req_id if CreateSession ever carries one).
-const PENDING_TTL_MS = 10_000;
-let pendingCreate: {
-  opts: CreateOpts;
-  agentId: string;
-  name: string;
-  at: number;
-} | null = null;
+// Codex and Pi creates this window sent without a confirmation, in a
+// project it believed trusted, by the req_id each carried. The daemon
+// may still refuse one (untrusted_folder, echoing that req_id) for a
+// worktree the GUI cannot judge — one cut from a foreign commit — and
+// then exactly that create is asked about and sent again. The daemon
+// removes a refused session and its new worktree, so the retry has no
+// twin. Bounded: an answered create is never refused later, and the
+// oldest notes go first.
+const MAX_PENDING = 16;
+const pendingCreates = new Map<
+  number,
+  { opts: CreateOpts; agentId: string; name: string }
+>();
+let lastReqId = 0;
+
+/** A fresh req_id for a create this window may have to retry. */
+export function nextCreateReqId(): number {
+  lastReqId += 1;
+  return lastReqId;
+}
 
 export function noteUnconfirmedCreate(
+  reqId: number,
   opts: CreateOpts,
   agentId: string,
   name: string,
 ): void {
-  pendingCreate = { opts, agentId, name, at: Date.now() };
+  pendingCreates.set(reqId, { opts, agentId, name });
+  while (pendingCreates.size > MAX_PENDING) {
+    const oldest = pendingCreates.keys().next().value;
+    if (oldest === undefined) break;
+    pendingCreates.delete(oldest);
+  }
 }
 
 /**
- * Handles an untrusted_folder refusal: asks, and on yes sends the
- * refused create again with the confirmation. False when there was no
- * create of this window's to retry.
+ * Handles an untrusted_folder refusal of the create that carried
+ * reqId: asks, and on yes sends it again with the confirmation. False
+ * when reqId is not one of this window's unconfirmed creates.
  */
-export function retryRefusedCreate(): boolean {
-  const p = pendingCreate;
-  pendingCreate = null;
-  if (!p || Date.now() - p.at > PENDING_TTL_MS) return false;
+export function retryRefusedCreate(reqId: number | undefined): boolean {
+  const p = reqId ? pendingCreates.get(reqId) : undefined;
+  if (!p || !reqId) return false;
+  pendingCreates.delete(reqId);
   confirmUntrustedStart(p.agentId, p.name, true).then((ok) => {
     if (!ok) return;
-    CreateSession({ ...p.opts, allowUntrustedConfig: true }).catch(
-      reportFailure('new session'),
-    );
+    CreateSession({
+      ...p.opts,
+      reqId: 0,
+      allowUntrustedConfig: true,
+    }).catch(reportFailure('new session'));
   });
   return true;
 }

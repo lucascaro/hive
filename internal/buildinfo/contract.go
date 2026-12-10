@@ -33,8 +33,9 @@ package buildinfo
 //	    requests a folder_trusted grant, CreateSpec and SetSessionKindReq
 //	    allow_untrusted_config, and a new TRUST_WORKTREE frame. An ACP
 //	    Codex or Pi start in an untrusted folder is refused with
-//	    untrusted_folder until confirmed; legacy projects are migrated
-//	    once at boot. An older daemon ignores every one of these, so a
+//	    untrusted_folder until confirmed, on every start (restart and
+//	    revive included), and a refused create is removed; legacy
+//	    projects and ACP sessions are migrated once at boot. An older daemon ignores every one of these, so a
 //	    GUI built against this tree would show trust it cannot enforce.
 //	44 — A restart always records the old process's exit in the state
 //	    history before the respawn's reset to idle (it was recorded only

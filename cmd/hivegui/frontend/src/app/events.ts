@@ -200,6 +200,8 @@ interface ControlError {
   project_id?: string;
   // Echoes an INSTALL_PLUGIN nonce on plugin_install_failed.
   nonce?: string;
+  // Echoes the req_id of the request this error answers.
+  req_id?: number;
 }
 
 interface PtyError {
@@ -1521,18 +1523,19 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // an untrusted project's Codex or Pi start, so this is the case it
     // cannot see: a trusted project's worktree cut from a foreign commit.
     if (e.code === 'untrusted_folder') {
-      // A refused hand-back names its session; a refused create does not.
+      // A refused create names itself by its req_id (and, refused late,
+      // also carries the session the daemon has already removed); a
+      // refused hand-back names only its session.
+      if (retryRefusedCreate(e.req_id)) return;
       const sid = e.session_id ?? '';
-      if (sid) {
+      if (!e.req_id && sid && appData().sessions.some((x) => x.id === sid)) {
         retryRefusedHandBack(sid);
         return;
       }
-      if (!retryRefusedCreate()) {
-        flashStatus(
-          "not started: this folder isn't trusted — trust it in the project's settings",
-          true,
-        );
-      }
+      flashStatus(
+        "not started: this folder isn't trusted — trust it in the project's settings",
+        true,
+      );
       return;
     }
     if (e.code === 'trust_refused') {

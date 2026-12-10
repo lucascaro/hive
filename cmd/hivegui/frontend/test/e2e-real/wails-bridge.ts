@@ -173,6 +173,7 @@ export interface CreateSessionOpts {
   kind: string;
   orchestrator: boolean;
   allowUntrustedConfig: boolean;
+  reqId: number;
 }
 export async function CreateSession(o: Partial<CreateSessionOpts> = {}) {
   // camelCase in, snake_case out: the bridge speaks the wire's
@@ -196,6 +197,7 @@ export async function CreateSession(o: Partial<CreateSessionOpts> = {}) {
     idea_id: o.ideaId || '',
     orchestrator: !!o.orchestrator,
     allow_untrusted_config: !!o.allowUntrustedConfig,
+    req_id: o.reqId || 0,
   });
 }
 // Ideas. Forwarded for real — the daemon owns them, and the fan-out

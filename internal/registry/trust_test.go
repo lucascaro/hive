@@ -378,3 +378,161 @@ func TestIsFSRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustExcludesSymlinkToRoot(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "root")
+	if err := os.Symlink(string(filepath.Separator), link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	if !trustExcluded(link) {
+		t.Errorf("trustExcluded(%q -> /) = false, want true", link)
+	}
+}
+
+// A downgrade to a daemon without explicit trust rewrites project.json
+// without folder_trust. Upgrading again must not read that as a legacy
+// project and trust it.
+func TestDowngradeUpgradeKeepsUntrusted(t *testing.T) {
+	useRealFolderTrust(t)
+	state := t.TempDir()
+	r, err := Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.MigrateFolderTrust()
+	_ = r.Close()
+	stripFolderTrust(t, state, p.ID)
+
+	r2, err := Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	if r2.ProjectTrusted(p.ID) {
+		t.Error("an untrusted project became trusted after a downgrade and upgrade")
+	}
+}
+
+// A worktree of another repository, handed in as a session's worktree,
+// is not covered by this project's trust, however clean its history.
+func TestWorktreeOfAnotherRepoIsUntrusted(t *testing.T) {
+	skipNonPosix(t)
+	useRealFolderTrust(t)
+	r := freshRegistry(t)
+	repo := repoWithOrigin(t)
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: repo, FolderTrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := repoWithOrigin(t)
+	wt := trustedWorktree(t, other, "elsewhere")
+	e, err := r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Shell: "/bin/sh", WorktreePath: wt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Kill(e.ID, true) })
+	if info(r, e.ID).WorktreePath == "" {
+		t.Skip("cross-repo worktree not adopted; nothing to judge")
+	}
+	if r.acpFolderTrusted(e, wt, false) {
+		t.Error("another repository's worktree is trusted under this project")
+	}
+	if err := r.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: wt, Trust: true}); !errors.Is(err, ErrNotWorktree) {
+		t.Errorf("granting another repository's worktree = %v, want ErrNotWorktree", err)
+	}
+}
+
+// A Codex create the daemon refuses only once its new worktree exists —
+// cut from a foreign commit the main checkout has out — leaves nothing
+// behind: not the session, not the worktree. The client's confirmed
+// retry would otherwise sit beside a dead twin.
+func TestRefusedCreateLeavesNothing(t *testing.T) {
+	skipNonPosix(t)
+	useFakeACP(t)
+	useRealFolderTrust(t)
+	r := freshRegistry(t)
+	repo := repoWithOrigin(t)
+	out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t",
+		"commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "foreign").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "branch", "pr", strings.TrimSpace(string(out)))
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: repo, FolderTrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Kind: wire.KindACP, Agent: string(agent.IDCodex), UseWorktree: true, Branch: "pr"})
+	if !errors.Is(err, ErrUntrustedFolder) {
+		t.Fatalf("codex in a worktree cut from a foreign commit = %v, want ErrUntrustedFolder", err)
+	}
+	if n := len(r.List()); n != 0 {
+		t.Errorf("a refused create left %d session(s) behind", n)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(repo, ".worktrees")); len(ents) != 0 {
+		t.Errorf("a refused create left its worktree behind: %v", ents)
+	}
+}
+
+// A Codex session that was never confirmed must not start in a folder
+// that is untrusted now, however it is started: a restart is a start.
+func TestRestartOfUnconfirmedSessionIsRefused(t *testing.T) {
+	useFakeACP(t)
+	useRealFolderTrust(t)
+	r := freshRegistry(t)
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: t.TempDir(), FolderTrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Kind: wire.KindACP, Agent: string(agent.IDCodex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Kill(e.ID, true) })
+	no := false
+	if _, err := r.UpdateProject(wire.UpdateProjectReq{ProjectID: p.ID, FolderTrusted: &no}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Restart(e.ID); !errors.Is(err, ErrUntrustedFolder) {
+		t.Errorf("restart of an unconfirmed codex session in a now-untrusted folder = %v, want ErrUntrustedFolder", err)
+	}
+}
+
+// An ACP session from before explicit trust ran with only a warning; the
+// upgrade keeps it running instead of refusing its next revive. Once
+// the state has run under explicit trust, nothing is grandfathered.
+func TestLegacyACPSessionsAreGrandfathered(t *testing.T) {
+	useFakeACP(t)
+	useRealFolderTrust(t)
+	state := t.TempDir()
+	r, err := Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: t.TempDir(), FolderTrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Kind: wire.KindACP, Agent: string(agent.IDCodex)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+
+	r2, err := Open(state) // no marker: a pre-trust state directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.mu.Lock()
+	ok := r2.entries[e.ID].UntrustedConfigOK
+	r2.mu.Unlock()
+	if !ok {
+		t.Error("a legacy ACP session was not grandfathered")
+	}
+	r2.MigrateFolderTrust()
+	_ = r2.Close()
+}

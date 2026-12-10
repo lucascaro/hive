@@ -656,6 +656,7 @@ describe('launcher branch name', () => {
       kind: '',
       orchestrator: false,
       allowUntrustedConfig: false,
+      reqId: 0,
     });
   });
 

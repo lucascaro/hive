@@ -78,7 +78,41 @@ describe('untrusted-folder confirmation', () => {
     expect(await p).toBe(false);
   });
 
-  it('a create refusal with nothing recent to retry is not answered', () => {
-    expect(mod.retryRefusedCreate()).toBe(false);
+  it('a refusal retries exactly the create whose req_id it echoes', async () => {
+    const bridge = await import('../../src/bridge.js');
+    const create = vi.mocked(bridge.CreateSession);
+    create.mockClear();
+    const base = { kind: 'acp', allowUntrustedConfig: false } as Parameters<
+      typeof bridge.CreateSession
+    >[0];
+    const a = mod.nextCreateReqId();
+    mod.noteUnconfirmedCreate(
+      a,
+      { ...base, agent: 'codex', project: 'pa', reqId: a },
+      'codex',
+      'Codex',
+    );
+    const b = mod.nextCreateReqId();
+    mod.noteUnconfirmedCreate(
+      b,
+      { ...base, agent: 'pi', project: 'pb', reqId: b },
+      'pi',
+      'Pi',
+    );
+
+    expect(mod.retryRefusedCreate(undefined)).toBe(false);
+    expect(mod.retryRefusedCreate(b + 1000)).toBe(false);
+    act(() => {
+      expect(mod.retryRefusedCreate(a)).toBe(true);
+    });
+    await act(async () => cd.resolveChoiceDialog('start'));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).toMatchObject({
+      agent: 'codex',
+      project: 'pa',
+      allowUntrustedConfig: true,
+    });
+    // Answered once: the same refusal echoed again retries nothing.
+    expect(mod.retryRefusedCreate(a)).toBe(false);
   });
 });

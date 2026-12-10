@@ -62,14 +62,19 @@ func isObjectID(s string) bool {
 }
 
 // TrustedDefaultRef is the ref a repo's trust covers by default:
-// origin/HEAD's target, else origin/main or origin/master. A local
+// origin/HEAD's target, else origin/main or origin/master, always as a
+// full refs/... name. A local
 // main or master counts only when the repo has no origin at all,
 // because a local branch can be pointed at anything. "" when none
 // resolves.
 func TrustedDefaultRef(dir string) string {
 	ctx := context.Background()
-	if out, err := git(ctx, readTimeout, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		return strings.TrimSpace(string(out))
+	// Full ref names only: a short "origin/main" resolves to a local
+	// branch refs/heads/origin/main first, which anything can point at.
+	if out, err := git(ctx, readTimeout, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
+		if ref := strings.TrimSpace(string(out)); strings.HasPrefix(ref, "refs/remotes/origin/") {
+			return ref
+		}
 	}
 	candidates := []string{"refs/remotes/origin/main", "refs/remotes/origin/master"}
 	if _, err := git(ctx, readTimeout, dir, "remote", "get-url", "origin"); err != nil {

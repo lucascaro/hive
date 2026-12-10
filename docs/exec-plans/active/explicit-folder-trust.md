@@ -171,6 +171,28 @@ can gate repo-local git exec keys on it without a git call.
   wire, daemon, ACP start, the Pi shim and four GUI surfaces.
 - **2026-12-10** — Decisions 1–9 above, made from the spec and the code
   without a product-level gap. The advisor reviewed the approach.
+- **2026-12-10** — Independent security review of PR #611. Fixed:
+  - Refs are passed to git as full `refs/remotes/...` names: a short
+    `origin/main` resolves to a local `refs/heads/origin/main` first.
+  - The Codex/Pi gate moved into `startACP`, so restart, revive and boot
+    revive enforce it too. The user's confirmation is persisted per
+    session (`untrusted_config_ok`). ACP sessions that predate explicit
+    trust are grandfathered once, as their projects are.
+  - A create refused after its entry exists (an existing local branch at
+    a foreign commit) removes the entry and the worktree it made, so the
+    GUI's confirmed retry has no dead twin.
+  - A worktree is trusted only when it shares the project's git common
+    dir, and `TRUST_WORKTREE` refuses another repository's worktree.
+  - The GUI keys its retry to the refused create's `req_id`, which the
+    daemon already echoes on every error, instead of a 10 s slot.
+  - A marker file (`projects/folder-trust.json`) written after the first
+    migration means a missing `folder_trust` is untrusted, not legacy: a
+    downgrade and upgrade no longer re-trusts a project.
+  - `trustExcluded` resolves symlinks before the root check.
+- **2026-12-10** — Open, escalated to the coordinator: the provenance
+  rule judges a branch's creation point, so a branch reset onto foreign
+  history after creation stays trusted. No sound rule that is also cheap
+  keeps an agent's own later commits trusted; options are in the PR.
 
 ## Progress
 

@@ -55,6 +55,8 @@ type MetaFile struct {
 	// ResultSchema is CreateSpec.ResultSchema; nil = none. Meaningful
 	// only for Kind "acp".
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
+	// UntrustedConfigOK is Entry.UntrustedConfigOK.
+	UntrustedConfigOK bool `json:"untrusted_config_ok,omitempty"`
 	// Orchestrator is the user's grant (spec 389) letting this session
 	// message its siblings. Persisted because it is intent, not derived
 	// state: losing it on a restart would silently break a setup.

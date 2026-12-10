@@ -77,6 +77,24 @@ func TestFromTrusted(t *testing.T) {
 	}
 }
 
+// A local branch named like the remote one must not stand in for it:
+// "origin/main" resolves to refs/heads/origin/main before the remote.
+func TestFromTrusted_LocalBranchShadowingRemote(t *testing.T) {
+	repo, _, _ := initRepoWithUpstream(t)
+	mustGit(t, repo, "fetch", "-q", "origin")
+	mustGit(t, repo, "remote", "set-head", "origin", "main")
+	evil := foreignCommit(t, repo)
+	mustGit(t, repo, "branch", "origin/main", evil)
+	if got := TrustedDefaultRef(repo); got != "refs/remotes/origin/main" {
+		t.Errorf("TrustedDefaultRef = %q, want the full remote ref", got)
+	}
+	det := filepath.Join(t.TempDir(), "det")
+	mustGit(t, repo, "worktree", "add", "-q", "--detach", det, evil)
+	if _, trusted := FromTrusted(det, nil); trusted {
+		t.Error("a local origin/main branch at a foreign commit made it trusted")
+	}
+}
+
 func TestTrustedDefaultRef_LocalOnlyWithoutOrigin(t *testing.T) {
 	repo := initRepo(t)
 	if got := TrustedDefaultRef(repo); got != "refs/heads/main" {

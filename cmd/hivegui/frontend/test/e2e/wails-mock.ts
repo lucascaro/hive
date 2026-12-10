@@ -363,6 +363,7 @@ export interface MockCreateSessionOpts {
   kind: string;
   orchestrator: boolean;
   allowUntrustedConfig: boolean;
+  reqId: number;
 }
 export async function CreateSession(o: Partial<MockCreateSessionOpts> = {}) {
   maybeFail('CreateSession');

@@ -317,6 +317,9 @@ type CreateSessionOpts struct {
 	// AllowUntrustedConfig is the user's confirmation that a Codex or
 	// Pi ACP session may start in a folder they have not trusted.
 	AllowUntrustedConfig bool `json:"allowUntrustedConfig"`
+	// ReqID, when non-zero, is echoed on the ERROR that answers this
+	// create, so the GUI can tell which of its creates was refused.
+	ReqID int `json:"reqId"`
 }
 
 // CreateSession asks the daemon to create a new session. The daemon
@@ -350,6 +353,7 @@ func (a *App) CreateSession(opts CreateSessionOpts) error {
 		Kind:                 opts.Kind,
 		Orchestrator:         opts.Orchestrator,
 		AllowUntrustedConfig: opts.AllowUntrustedConfig,
+		ReqID:                opts.ReqID,
 	})
 }
 

@@ -673,6 +673,8 @@ func (r *Registry) insertEntry(spec wire.CreateSpec, p createPlan) (*Entry, erro
 		SpawnedBy:    spec.SpawnedBy,
 		ACPMode:      spec.ACPMode,
 		ResultSchema: spec.ResultSchema,
+		// The client's confirmation; plugins are refused the field.
+		UntrustedConfigOK: spec.AllowUntrustedConfig,
 		// Set by the user's launcher; the daemon clears it on a plugin's
 		// create (daemon.go), so a spawned session never self-grants.
 		Orchestrator: spec.Orchestrator,

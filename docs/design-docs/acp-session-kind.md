@@ -151,13 +151,19 @@ metadata and reported as `ProjectInfo.folder_trusted`:
   over to a different directory. A folder that is empty, `$HOME` or a
   filesystem root is refused a grant (`trust_refused`).
 - A **legacy project** (no `folder_trust` on disk) migrates to trusted,
-  except a home or root folder; `MigrateFolderTrust` writes the answer back
-  once at daemon boot.
-- A **worktree** is trusted only when its project is and its base — the
+  except a home or root folder (symlinks resolved); `MigrateFolderTrust`
+  writes the answer back once at daemon boot, then writes
+  `projects/folder-trust.json`. From then on a missing field means
+  untrusted, so a downgrade (an older daemon drops the field) followed by
+  an upgrade cannot re-trust anything. ACP sessions that predate the
+  setting are grandfathered the same way.
+- A **worktree** is trusted only when its project is, it belongs to the
+  project's own repository (same git common dir), and its base — the
   oldest reflog entry of its branch, else `HEAD` — is reachable from the
   project's default branch (`worktree.TrustedDefaultRef`: `origin/HEAD`'s
   target, else `origin/main` / `origin/master`, local `main` / `master`
-  only without a remote) or from a commit the user granted with
+  only without a remote; always a full `refs/...` name, since a short
+  `origin/main` resolves to a local branch of that name first) or from a commit the user granted with
   `TRUST_WORKTREE`. Judged at every start, so nothing is recorded per
   worktree. One that was trusted under the old rule and fails this one is
   listed in `revoked_worktrees` until the user answers from its row.
@@ -176,7 +182,7 @@ What an untrusted folder gets:
 | Agent | Adapter (pinned) | Behaviour | What Hive does |
 |-------|------------------|-----------|----------------|
 | Claude | claude-agent-acp 0.85.1 | Defaults to `settingSources: ["user","project","local"]` (`acp-agent.js:6827`); `_meta.claudeCode.options` is spread over it (`:6718`) | Sends `settingSources: ["user"]` on `session/new` and `session/load`. Project hooks, `.mcp.json` servers and `apiKeyHelper` do not run; user settings and user-level hooks still do. A transcript notice says so. |
-| Codex | codex-acp 2.1.1 | Writes `projects[<cwd>].trust_level = "trusted"` into the session config for every session (`dist/index.js:34203`), so `.codex/` project layers always load | Nothing can hold it back, so a start in an untrusted folder is refused (`untrusted_folder`) until the client sends `allow_untrusted_config`, after asking the user. A transcript notice repeats the warning. |
+| Codex | codex-acp 2.1.1 | Writes `projects[<cwd>].trust_level = "trusted"` into the session config for every session (`dist/index.js:34203`), so `.codex/` project layers always load | Nothing can hold it back, so a start in an untrusted folder is refused (`untrusted_folder`) until the client sends `allow_untrusted_config`, after asking the user. The confirmation is stored on the session (`untrusted_config_ok`); `startACP` checks it on every start, so a restart or revive of an unconfirmed session is refused too. A create refused after its entry exists leaves neither the entry nor a worktree it made. A transcript notice repeats the warning. |
 | Pi | pi-acp 0.0.34 | No trust concept in the adapter; loads `<cwd>/.pi/` prompts and settings | Runs Pi with `--no-approve` (honoured from Pi 0.79; older Pi ignores it), and asks first like Codex. Plugins can never send `allow_untrusted_config`. |
 
 Evidence: `node scripts/acp-probe/untrusted-settings.mjs` starts the pinned

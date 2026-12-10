@@ -331,21 +331,16 @@ func (r *Registry) finishCreateACP(e *Entry, spec wire.CreateSpec, p createPlan)
 	}
 	r.mu.Unlock()
 
-	if err := r.untrustedRefusal(e, agent.ID(spec.Agent), p.cwd, spec.AllowUntrustedConfig); err != nil {
-		r.mu.Lock()
-		if cur, ok := r.entries[p.id]; ok && cur == e {
-			e.LastError = err.Error()
-			e.Phase = wire.PhaseReady
-			info := e.Info()
-			r.mu.Unlock()
-			r.broadcast(wire.SessionEventUpdated, info)
-		} else {
-			r.mu.Unlock()
-		}
-		return err
-	}
 	r.setPhase(p.id, wire.PhaseSpawning)
 	if err := r.startACP(p.id, p.cwd, ""); err != nil {
+		if errors.Is(err, ErrUntrustedFolder) {
+			// Refused, not failed: the client asks the user and sends the
+			// create again, so nothing of this attempt may remain — not
+			// the entry, and not a worktree it made.
+			r.removeEntry(p.id)
+			r.discardWorktree(p)
+			return err
+		}
 		r.setPhaseIf(p.id, wire.PhaseSpawning, wire.PhaseReady)
 		return err
 	}
@@ -378,7 +373,7 @@ func (r *Registry) startACP(id, cwd, loadID string) error {
 		r.mu.Unlock()
 		return ErrNotFound
 	}
-	agentID, requested, schema := e.Agent, e.ACPMode, e.ResultSchema
+	agentID, requested, schema, confirmed := e.Agent, e.ACPMode, e.ResultSchema, e.UntrustedConfigOK
 	r.mu.Unlock()
 
 	fail := func(err error) error {
@@ -413,6 +408,12 @@ func (r *Registry) startACP(id, cwd, loadID string) error {
 	// session/new and session/load agree, and a change of mind applies
 	// at the next restart.
 	trusted := r.acpFolderTrusted(e, cwd, def.ID == agent.IDClaude)
+	// Codex and Pi run the folder's config whatever Hive says, so only
+	// the user's confirmation lets them start there. Every start path
+	// comes through here, so a restart or revive cannot skip it.
+	if !trusted && needsUntrustedConfirm(def.ID) && !confirmed {
+		return fail(ErrUntrustedFolder)
+	}
 	as := &acpSession{spec: spec, nonce: newNonce(32), server: "hive-" + newNonce(6), tools: map[string]acp.Update{}, untrusted: !trusted}
 	as.mode, as.ceiling = acpModeFor(spec, st.ACPCeiling(def.ID), requested)
 	argv, env := acpCommand(def)
@@ -1158,6 +1159,13 @@ func (r *Registry) SetKind(id, kind string, allowUntrusted bool) error {
 		return fmt.Errorf("%w: %s", ErrACPRefused, reason)
 	} else if err := r.untrustedRefusal(e, def.ID, cwd, allowUntrusted); err != nil {
 		return err
+	} else if allowUntrusted {
+		r.mu.Lock()
+		if cur, ok := r.entries[id]; ok && cur == e {
+			e.UntrustedConfigOK = true
+			r.persistEntryLoggedLocked(e, "hand back (confirmed)")
+		}
+		r.mu.Unlock()
 	}
 
 	if err := r.persistKind(id, kind); err != nil {
@@ -1249,14 +1257,15 @@ func (r *Registry) ACPNonceForTest(id string) string {
 	return ""
 }
 
-// untrustedRefusal is ErrUntrustedFolder for a fresh Codex or Pi
-// adapter start (a create or a hand-back) in a folder the user has not
-// trusted, unless they confirmed it. Their adapters run the folder's
-// config whatever Hive decides, so the confirmation is the only say the
-// user gets. Restart and revive are not asked again: the session was
-// confirmed, or already existed, when it first started. Must not be
-// called with r.mu held.
+// untrustedRefusal is ErrUntrustedFolder for a hand-back of a Codex or
+// Pi session to ACP in a folder the user has not trusted, unless they
+// confirm it now or did for this session before. Checked before the
+// switch so a refusal leaves the session as it was; startACP enforces
+// the same rule on every start. Must not be called with r.mu held.
 func (r *Registry) untrustedRefusal(e *Entry, id agent.ID, cwd string, allow bool) error {
+	r.mu.Lock()
+	allow = allow || e.UntrustedConfigOK
+	r.mu.Unlock()
 	if allow || !needsUntrustedConfirm(id) || r.acpFolderTrusted(e, cwd, false) {
 		return nil
 	}
