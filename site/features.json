@@ -205,6 +205,11 @@
     "status": "planned"
   },
   {
+    "title": "Run multi-agent workflows",
+    "blurb": "Trust a project's workflow files, start a run from a typed form, watch it on its graph and answer its questions as they come up.",
+    "status": "planned"
+  },
+  {
     "title": "Plugins",
     "blurb": "Install automations that react to your sessions — a webhook when an agent needs you, a chat bridge, and more — from Settings → Plugins.",
     "status": "shipped",

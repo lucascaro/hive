@@ -293,7 +293,11 @@ const SWEPT = KEY_SCOPES.map((s) => s.id).filter(
     id !== 'find-box' &&
     id !== 'acp-prompt' &&
     id !== 'plugins' &&
-    id !== 'shortcut-capture',
+    id !== 'shortcut-capture' &&
+    // The Workflows scopes (spec 530) postdate the pre-478 matchers too;
+    // key-scopes.test.ts and every-shortcut.spec.ts hold them.
+    id !== 'workflow-trust' &&
+    id !== 'workflows',
 );
 
 // The approved deltas. Each returns true when this cell is one the spec
