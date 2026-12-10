@@ -46,7 +46,10 @@ const sleep = (ms: number): Promise<void> =>
 
 /**
  * Archives the run's sessions (after cancelling, for a stale run, the turns
- * its rows recorded). Returns 'lost' when the connection went before it
+ * its rows recorded). A session the user has taken over (F2: the daemon lists
+ * it as a terminal, `kind` pty) is the user's: it is neither cancelled nor
+ * archived, and the daemon is asked again before every attempt, so a takeover
+ * during the busy backoff wins too. Returns 'lost' when the connection went before it
  * finished: `job` then says what is left. `archiveWaitMs` bounds how long a
  * session the daemon calls busy (still closing after a cancel, say) is retried
  * before it is left where it is.
@@ -61,6 +64,12 @@ export async function archiveSessions(engine: Engine, job: RunEnd, archiveWaitMs
   for (const [sid, rows] of sessions) {
     if (job.done.has(sid)) continue;
     if (job.stale) {
+      const taken = await takenOver(engine, sid);
+      if (lost()) return 'lost';
+      if (taken) {
+        job.done.add(sid);
+        continue;
+      }
       // Only a turn this daemon boot started can still be running, and only the recorded one is ours to stop.
       for (const r of rows) {
         if (r.state === 'done' || !r.prompt_id || !r.epoch || !boot || r.boot_id !== boot) continue;
@@ -111,10 +120,24 @@ function lostFrom(engine: Engine): () => boolean {
   return () => engine.link !== link || engine.disconnected;
 }
 
+/**
+ * Whether the user has taken the session over: the daemon lists a session the user drives in its terminal with kind pty
+ * (an engine session is always created acp). Asked of the daemon each time; without an answer, the latest the feed heard.
+ */
+async function takenOver(engine: Engine, sid: string): Promise<boolean> {
+  const send = engine.hive.send?.bind(engine.hive);
+  const listed = send ? await engine.feed.listSessions(send, engine.daemonWaitMs) : undefined;
+  const info = listed ? listed.find((x) => x.id === sid) : engine.feed.session(sid);
+  return info !== undefined && !info.removed && info.kind === 'pty';
+}
+
 /** Archives one session, retrying a busy one with backoff for at most `waitMs`. */
-async function archive(engine: Engine, sid: string, waitMs: number, lost: () => boolean): Promise<'archived' | 'gone' | 'kept' | 'lost'> {
+async function archive(engine: Engine, sid: string, waitMs: number, lost: () => boolean): Promise<'archived' | 'gone' | 'kept' | 'taken' | 'lost'> {
   const until = Date.now() + waitMs;
   for (let delay = 250; ; delay = Math.min(delay * 2, 2_000)) {
+    const taken = await takenOver(engine, sid);
+    if (lost()) return 'lost';
+    if (taken) return 'taken';
     try {
       await engine.hive.request('ARCHIVE_SESSION', { session_id: sid }, { timeoutMs: 60_000 });
       return 'archived';

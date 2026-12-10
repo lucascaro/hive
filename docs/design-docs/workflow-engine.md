@@ -1454,7 +1454,8 @@ has no way to push its own events to GUI clients.
     runs in a merge worktree where the engine merges the copies' branches; a
     conflict fails that node and surfaces to the user.
   - **Cleanup.** When a run is done, failed or cancelled, the engine archives
-    every node session (restorable; an agent's worktree goes with it) and
+    every node session (restorable; an agent's worktree goes with it),
+    except one the user has taken over, which stays open, and
     removes, without force, the worktrees no session was in. The failing
     node's worktree and a conflicted merge stay, branches always stay, and
     Hive's dirty-worktree refusal (`ErrWorktreeDirty`) applies unchanged: a

@@ -247,7 +247,7 @@ test('a run retried before its cleanup reaches the worktrees archives the old se
 });
 
 /** A run whose check fails while the connection is down, cancelling the agent whose turn is running: its stop is a stale launch's and says nothing. */
-async function endedWhileDown(bootAfter: string) {
+async function endedWhileDown(bootAfter: string, meanwhile: (r: ReturnType<typeof rig>) => void = () => {}) {
   let fail: () => void = () => {};
   const failed = new Promise<'fail'>((res) => (fail = () => res('fail')));
   const ir = workflow('w', s.object({}), (g) => {
@@ -263,6 +263,7 @@ async function endedWhileDown(bootAfter: string) {
   const before = r.hive.requests.length;
   const hive2 = new FakeHive();
   hive2.welcome = { boot_id: bootAfter };
+  meanwhile(r);
   r.sim.attach(hive2);
   await r.h.engine.reconnect(hive2);
   return { r, before, hive2 };
@@ -347,6 +348,74 @@ test('a failing node\'s own stop finishes before its session is archived', async
     await waitFor(() => runState(r.h, r.id) === 'failed', 'the timeout', 5_000);
     await waitFor(() => endedFirst !== undefined, 'the archive');
     assert.equal(endedFirst, true, 'the timed-out turn was cancelled and had ended when the session was archived');
+  } finally {
+    r.h.close();
+  }
+});
+
+// ------------------------------------------------- a session the user took over (F2)
+
+/** The user takes the session over: the daemon lists it as a terminal session from then on. */
+const takeOver = (sess: SimSession): void => {
+  sess.cur = { ...sess.cur, kind: 'pty' };
+};
+
+test('a session the user has taken over is not archived; its siblings are', async () => {
+  let finishB: () => void = () => {};
+  const ir = workflow('w', s.object({}), (g) => {
+    g.agent('a', { agent: 'claude', prompt: 'a', output: out });
+    g.agent('b', { agent: 'claude', prompt: 'b', output: out });
+  });
+  const r = rig(ir, {
+    onPrompt: (_, __, sess) => {
+      if (sess.name.endsWith('· b')) finishB = () => finish(0, '', sess);
+      else finish(0, '', sess);
+    },
+  });
+  try {
+    await waitFor(() => rowOf(r.h, r.id, 'a')?.state === 'done' && rowOf(r.h, r.id, 'b')?.prompt_id !== undefined, 'a done and b running');
+    const a = r.sim.sessions.find((x) => x.id === rowOf(r.h, r.id, 'a')?.session_id) as SimSession;
+    takeOver(a); // after its node finished, the user carries on in a's session
+    finishB();
+    await waitFor(() => runState(r.h, r.id) === 'done', 'the run');
+    await waitFor(() => archived(r).length === 1, 'the archive');
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(archived(r), [rowOf(r.h, r.id, 'b')?.session_id]);
+    assert.equal(a.removed, false, 'the taken-over session stays open');
+    assert.deepEqual(removed(r), [], 'its worktree stays with it');
+  } finally {
+    r.h.close();
+  }
+});
+
+test('a takeover during the busy backoff wins: the session is not archived', async () => {
+  const r = rig(workflow('w', s.object({}), (g) => void g.agent('a', { agent: 'claude', prompt: 'a', output: out })), { archiveBusy: 1 });
+  const arch = r.hive.replies.ARCHIVE_SESSION;
+  r.hive.replies.ARCHIVE_SESSION = (req) => {
+    try {
+      return arch(req);
+    } catch (err) {
+      takeOver(r.sim.sessions[0]); // the user takes it over while the daemon still calls it busy
+      throw err;
+    }
+  };
+  try {
+    await waitFor(() => r.sim.of('ARCHIVE_SESSION').length === 1, 'the first archive');
+    await new Promise((res) => setTimeout(res, 600)); // past the first backoff
+    assert.equal(r.sim.of('ARCHIVE_SESSION').length, 1, 'not tried again');
+    assert.equal(r.sim.sessions[0].removed, false);
+  } finally {
+    r.h.close();
+  }
+});
+
+test('a run that ended while disconnected neither cancels nor archives a session the user took over meanwhile', async () => {
+  const { r } = await endedWhileDown('boot-1', (w) => takeOver(w.sim.sessions[0]));
+  try {
+    await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual(r.sim.of('CANCEL_ACP'), [], 'the user\'s turn is not ours to stop');
+    assert.deepEqual(r.sim.of('ARCHIVE_SESSION'), []);
+    assert.equal(r.sim.sessions[0].removed, false);
   } finally {
     r.h.close();
   }

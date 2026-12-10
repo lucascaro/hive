@@ -2834,6 +2834,13 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     them; never an unpinned cancel (a pinned one is a no-op on a later turn, so
     no transcript read is needed). A cleanup cut short by a lost connection is
     deferred the same way and resumes without repeating what it finished.
+  - **A session the user has taken over is left alone (user decision on
+    #613).** Taken over means what F2 already uses: the daemon lists the
+    session with kind `pty` (an engine session is always created `acp`). It is
+    asked of the daemon (`LIST_SESSIONS`) before every archive attempt,
+    including each retry in the busy backoff, and before a stale run's pinned
+    cancel, so a takeover at any point before the archive wins: no cancel, no
+    archive. Its worktree is never removed either, as with every session's.
   - **Cut or left (known gaps).** The fan-out bench and `acptest.FlagChatty`
     (review). The orphan-by-principal sweep (sessions of the run's principal
     no row names; B-26 leftovers): it can wait, per the review. The deferred
