@@ -562,6 +562,8 @@ Manual (per `docs/verifying-the-gui-by-hand.md`, driven by Playwright against `w
 
 - **2026-11-09:** Implementation started on `feature/530-gui-impl` (rebased on `origin/main` at `9de27450`). B2-B5 and A PR3 are not merged, so C is built and tested against the mock bridge's scripted engine (`test/e2e/workflows-engine.ts`, shared with the dom suites) and ships dark: with no `workflows` plugin (or one that is off, refused or failed) the modal shows the plugin gate and sends nothing. The real contract is the 529 plan on `origin/main` plus PR #542 (`run.nodes`, B-12; `node.get` `waiting` etc., B-13).
 
+- **2026-12-10, user decision: merged dark; entry points re-enabled in the embed phase.** The engine is not bundled yet, so PR #543 ships with every user-visible entry point removed: no ⇧⌘R / Ctrl+Shift+R default in `DEFAULT_APP_BINDINGS`, no File → Workflows… item (`menu_darwin.go`, `MENU_COMMANDS`, `menu-default-accelerators.json`), no `title` on the `workflows` command (so not in the palette or Settings → Shortcuts) and no help-overlay row, no README Keybinds row or Workflows section, `site/features.json` entry `planned`, and no changeset. The `workflows` command, the modal, its key scopes and all tests stay; tests that drove the chord bind it through `setKeymap`. The embed phase restores those entries and adds the `bump: minor` changeset.
+
 ## Open questions
 
 - **Q-B3 — `node.get` carries `session_id?`, `branch?`, `worktree?`, `error?`, `conflict?` and `waiting?` (user/B).** Raised by the switch to slim `run.nodes` rows (Dependencies). Recommendation: yes, in `node.get`. Alternative: C scans `run.events` back to the key's last `node.waiting`. Changes the `node.get` reply type and two node-detail tests, not the file list.

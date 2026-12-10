@@ -6,6 +6,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { examples } from '../../../../../plugins/workflows/tools/examples.ts';
 import { boot, prepare } from './fixtures/key-sweep.js';
 import {
+  openWorkflowsModal,
   overlayStates,
   startWorkflows,
   truthStates,
@@ -50,7 +51,7 @@ test('turn on, list, trust, review, start, live overlay, human answer, reopen fi
     startedRun: { run_id: 'run', workflow: 'ship', ir: shipIr() },
   } as never);
   // Off by default: the panel offers Turn on.
-  await page.keyboard.press('Control+Shift+KeyR');
+  await openWorkflowsModal(page);
   await expect(wf(page)).toBeVisible();
   await expect(wf(page)).toContainText('Workflows are off.');
   await wf(page).getByRole('button', { name: 'Turn on' }).click();
@@ -321,7 +322,7 @@ test('the engine absent or refused never breaks the panel', async ({
     const m = await import(/* @vite-ignore */ url);
     m.setPlugins([]);
   });
-  await page.keyboard.press('Control+Shift+KeyR');
+  await openWorkflowsModal(page);
   await expect(wf(page)).toContainText('This Hive has no workflow engine.');
   await page.keyboard.press('Escape');
   await expect(wf(page)).toBeHidden();
@@ -346,7 +347,7 @@ test('the engine absent or refused never breaks the panel', async ({
       },
     ]);
   });
-  await page.keyboard.press('Control+Shift+KeyR');
+  await openWorkflowsModal(page);
   await expect(wf(page)).toContainText('requires Node.js 26.0.0 or newer');
   await expect(wf(page).getByRole('button', { name: 'Restart' })).toBeVisible();
 });

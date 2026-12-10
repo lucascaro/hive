@@ -516,7 +516,7 @@ describe('review and start', () => {
 });
 
 describe('the toggle', () => {
-  it('menu:workflows while the modal is open closes it, from the trust view too', async () => {
+  it('the workflows command while the modal is open closes it, from the trust view too', async () => {
     await toTrust();
     expect(isOpen()).toBe(true);
     act(() => m.app.toggleWorkflows());
@@ -526,6 +526,8 @@ describe('the toggle', () => {
   it('off macOS the opener chord runs the toggle and closes, from the trust view too', async () => {
     await toTrust();
     await dialog().findByRole('button', { name: 'Trust and continue' });
+    // Unbound by default while spec 530 ships dark, so bind it here.
+    m.store.setKeymap({ other: { workflows: ['Ctrl+Shift+R'] } });
     key({ key: 'R', code: 'KeyR', ctrlKey: true, shiftKey: true });
     expect(isOpen()).toBe(false);
     expect(engine.trust).toBe('none');

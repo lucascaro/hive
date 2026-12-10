@@ -245,7 +245,8 @@ const workflowTrust: KeyScope = {
   ],
 };
 
-// ⇧⌘R (Ctrl+Shift+R elsewhere) toggles the Workflows modal. Escape goes
+// The opener's chord (none by default while spec 530 ships dark; a
+// keymap.json binding works) toggles the Workflows modal. Escape goes
 // back one view. No bare letters: its views hold text inputs.
 const workflows = modal(
   'workflows',

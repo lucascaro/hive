@@ -331,14 +331,6 @@ const APPROVED_477 = {
         e.altKey &&
         now === 'notify-when-idle' &&
         (mac ? was === 'next-attention' : was === 'jump-back'))),
-  // Spec 530: ⇧⌘R (Ctrl+Shift+R) is new, and opens Workflows.
-  W: (
-    s: string,
-    e: Ev,
-    _mac: boolean,
-    was: string | null,
-    now: string | null,
-  ) => s === 'app' && /^r$/i.test(e.key) && was === null && now === 'workflows',
   // D2: macOS ⌘F gains a keydown binding to find-in-session. The native
   // menu's ⌘F still takes the key first; the chord is in the data so the
   // menu accelerator is derived from it.
@@ -423,7 +415,7 @@ describe('key bindings vs the pre-478 matchers', () => {
   const seen: Record<
     keyof typeof APPROVED | keyof typeof APPROVED_477,
     number
-  > = { A: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0, W: 0 };
+  > = { A: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
   const unexpected: string[] = [];
 
   for (const mac of [true, false]) {
@@ -463,7 +455,6 @@ describe('key bindings vs the pre-478 matchers', () => {
     expect(seen.M).toBeGreaterThan(0);
     expect(seen.N).toBeGreaterThan(0);
     expect(seen.R).toBeGreaterThan(0);
-    expect(seen.W).toBeGreaterThan(0);
   });
 
   it('pins one representative cell per delta', () => {

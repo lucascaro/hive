@@ -507,6 +507,8 @@ describe('the Workflows scopes (spec 530)', () => {
     ]);
     runCommand.mockClear();
     // The opener chord belongs to the workflows scope behind it (toggle).
+    // Unbound by default while spec 530 ships dark, so bind it here.
+    store.setKeymap({ other: { workflows: ['Ctrl+Shift+R'] } });
     press('R', { ctrlKey: true, shiftKey: true, code: 'KeyR' });
     expect(ran()).toEqual(['workflows']);
     runCommand.mockClear();
