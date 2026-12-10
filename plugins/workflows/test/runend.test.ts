@@ -420,3 +420,85 @@ test('a run that ended while disconnected neither cancels nor archives a session
     r.h.close();
   }
 });
+
+// ------------------------------------------------- cleanups across a lost connection
+
+test('a busy backoff that outlasts a disconnect and reconnect resumes on the new connection', async () => {
+  const r = rig(workflow('w', s.object({}), (g) => void g.agent('a', { agent: 'claude', prompt: 'a', output: out })));
+  const arch = r.hive.replies.ARCHIVE_SESSION;
+  let first = true;
+  r.hive.replies.ARCHIVE_SESSION = (req) => {
+    if (!first) return arch(req);
+    first = false;
+    // The connection drops and comes back while the engine waits out the busy answer.
+    setTimeout(() => {
+      r.h.engine.disconnect();
+      const hive2 = new FakeHive();
+      r.sim.attach(hive2);
+      void r.h.engine.reconnect(hive2);
+    }, 20);
+    throw Object.assign(new Error('registry: session is busy'), { hive: { code: 'archive_busy', message: 'busy' } });
+  };
+  try {
+    await waitFor(() => r.sim.sessions[0]?.removed === true, 'the archive on the new connection', 5_000);
+  } finally {
+    r.h.close();
+  }
+});
+
+test('two attempts of one run that both end during one outage are both cleaned up, and only the latest removes worktrees', async () => {
+  const failC: (() => void)[] = [];
+  const ir = workflow('w', s.object({}), (g) => {
+    g.agent('a', { agent: 'claude', prompt: 'a', output: out });
+    g.check('base', { argv: ['true'], timeoutSec: 5 });
+    g.check('c', { argv: ['false'], timeoutSec: 5 });
+  });
+  const r = rig(ir, {
+    onPrompt: () => {},
+    archiveWaitMs: 10_000,
+    check: (key) => {
+      if (key !== 'c') return 'ok';
+      return new Promise<'fail'>((res) => failC.push(() => res('fail')));
+    },
+  });
+  r.hive.replies.CANCEL_ACP = (req) => {
+    const sess = r.sim.sessions.find((x) => x.id === req.session_id);
+    setTimeout(() => sess?.end('cancelled'), 20);
+    return { was_busy: true };
+  };
+  const arch = r.hive.replies.ARCHIVE_SESSION;
+  let s1Busy = true;
+  r.hive.replies.ARCHIVE_SESSION = (req) => {
+    if (req.session_id === 's1' && s1Busy) throw Object.assign(new Error('busy'), { hive: { code: 'archive_busy', message: 'busy' } });
+    return arch(req);
+  };
+  try {
+    // Attempt 1 fails; its agent's session stays busy, so its cleanup sits in the backoff.
+    await waitFor(() => rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && failC.length === 1, 'attempt 1 running');
+    failC[0]();
+    await waitFor(() => runState(r.h, r.id) === 'failed' && r.sim.of('ARCHIVE_SESSION').length >= 1, 'attempt 1 to end');
+    r.h.engine.retryRun(r.id); // allowed: only the worktree removal holds a retry back
+    await waitFor(() => rowOf(r.h, r.id, 'a')?.session_id !== 's1' && rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && failC.length === 2, 'attempt 2 running');
+    const s2 = rowOf(r.h, r.id, 'a')?.session_id as string;
+    r.h.engine.disconnect();
+    failC[1](); // attempt 2 ends while the connection is down
+    await waitFor(() => runState(r.h, r.id) === 'failed', 'attempt 2 to end');
+    await new Promise((res) => setTimeout(res, 600)); // attempt 1's backoff notices the lost connection and defers too
+    const removedBefore = r.sim.of('REMOVE_WORKTREE').length;
+    s1Busy = false;
+    const hive2 = new FakeHive();
+    r.sim.attach(hive2);
+    await r.h.engine.reconnect(hive2);
+    await waitFor(() => r.sim.sessions.every((x) => x.removed), "both attempts' sessions archived", 5_000);
+    assert.ok(r.sim.of('CANCEL_ACP').some((q) => q.session_id === s2 && q.prompt_id !== undefined), "attempt 2's turn was cancelled, pinned");
+    await waitFor(() => r.sim.of('REMOVE_WORKTREE').length > removedBefore, 'the removal');
+    await new Promise((res) => setTimeout(res, 50));
+    assert.deepEqual(
+      r.sim.of('REMOVE_WORKTREE').slice(removedBefore).map((q) => q.path),
+      [pathOf(r, 'base')],
+      'once, by the latest end',
+    );
+  } finally {
+    r.h.close();
+  }
+});

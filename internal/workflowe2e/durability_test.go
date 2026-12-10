@@ -74,21 +74,21 @@ func (f *fixture) hiveSession(key string) wire.SessionInfo {
 }
 
 // sessionsNamed counts node key's sessions, live or archived: a finished run archives its sessions (B3d).
-// ListArchived skips a record whose session is still live, so a session being archived is counted once.
+// Counted by id: a session archived between the two reads is in both.
 func (f *fixture) sessionsNamed(key string) int {
 	reg := f.d.Registry()
-	n := 0
+	ids := map[string]bool{}
 	for _, s := range reg.List() {
 		if strings.HasSuffix(s.Name, " · "+key) {
-			n++
+			ids[s.ID] = true
 		}
 	}
 	for _, a := range reg.ListArchived() {
 		if strings.HasSuffix(a.Name, " · "+key) {
-			n++
+			ids[a.SessionID] = true
 		}
 	}
-	return n
+	return len(ids)
 }
 
 // submitFor submits the running turn's result for node key, as the agent's submit tool would.

@@ -30,6 +30,8 @@ export interface RunEnd {
   done: Set<string>;
   /** Worktrees the daemon refused to remove. */
   kept: string[];
+  /** Which end of the run this is (set when its cleanup first starts): worktrees are removed only for the latest. */
+  gen?: number;
 }
 
 export function runEnd(run_id: string, project_id: string, rows: Row[]): RunEnd {

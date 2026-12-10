@@ -167,7 +167,7 @@ export class Engine {
   /** Run-end worktree removals in progress: a retry of the run waits for its own (it re-prepares those worktrees). */
   readonly #removing = new Map<string, Promise<'lost' | undefined>>();
   /** Run-end cleanups waiting for a connection: the run ended, or its cleanup was cut short, while the daemon could not be reached. */
-  readonly #deferred = new Map<string, RunEnd>();
+  readonly #deferred = new Set<RunEnd>();
   readonly #archiveWaitMs: number;
 
   constructor(o: EngineOptions) {
@@ -654,8 +654,12 @@ export class Engine {
    */
   #runEnded(job: RunEnd, waits: Promise<unknown>[]): void {
     if (this.#stopping) return;
-    const gen = (this.#ends.get(job.run_id) ?? 0) + 1;
-    this.#ends.set(job.run_id, gen);
+    // A cleanup resumed after a lost connection keeps the end it was for: one a retry has since superseded only archives.
+    if (job.gen === undefined) {
+      job.gen = (this.#ends.get(job.run_id) ?? 0) + 1;
+      this.#ends.set(job.run_id, job.gen);
+    }
+    const gen = job.gen;
     void (async () => {
       await waitFor(Promise.allSettled(waits), END_WAIT_MS);
       if (this.#stopping) return;
@@ -681,7 +685,19 @@ export class Engine {
   /** The connection is down: the cleanup goes on after the reconnect, and its stops said nothing, so the recorded turns are cancelled then. */
   #defer(job: RunEnd): void {
     job.stale = true;
-    this.#deferred.set(job.run_id, job);
+    // Every ended attempt keeps its own job: a retry's new rows do not name the old attempt's sessions.
+    this.#deferred.add(job);
+    // The connection may already be back and read (a busy archive's backoff can outlast a reconnect): nothing else would pick it up.
+    // While a pass still holds the engine, its end flushes (a reconnect is serialized behind the startup read).
+    if (this.#alive && this.#holds === 0) this.#flushDeferred();
+  }
+
+  /** Starts the cleanups that waited for a connection. Not awaited, so a busy session does not hold cancel and retry back. */
+  #flushDeferred(): void {
+    for (const job of [...this.#deferred]) {
+      this.#deferred.delete(job);
+      this.#runEnded(job, []);
+    }
   }
 
   /** Settles when the run-end worktree removal of `runId` in progress (if any) is over. */
@@ -797,11 +813,8 @@ export class Engine {
       }
       if (this.#hive !== hive || !this.#alive) return; // lost while it was read: nothing starts on a dead socket
       for (const rt of [...this.#runs.values()]) this.drive(rt);
-      // Runs that ended while the connection was down are cleaned up now; not awaited, so a busy session does not hold cancel and retry back.
-      for (const job of [...this.#deferred.values()]) {
-        this.#deferred.delete(job.run_id);
-        this.#runEnded(job, []);
-      }
+      // Runs that ended while the connection was down are cleaned up now.
+      this.#flushDeferred();
     });
   }
 

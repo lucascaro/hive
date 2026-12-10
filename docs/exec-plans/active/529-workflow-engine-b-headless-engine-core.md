@@ -2841,6 +2841,16 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     including each retry in the busy backoff, and before a stale run's pinned
     cancel, so a takeover at any point before the archive wins: no cancel, no
     archive. Its worktree is never removed either, as with every session's.
+    Remaining window: a takeover that lands between the `LIST_SESSIONS`
+    answer and the `ARCHIVE_SESSION` still archives (the daemon's archive does
+    not refuse a pty session). Closing it needs an expected-kind condition on
+    `ARCHIVE_SESSION`, enforced by the daemon: a wire change and a
+    `DaemonContract` bump, left for a decision.
+  - **Deferred cleanups (review on #613).** Every ended attempt keeps its own
+    deferred job (a retry's rows no longer name the old attempt's sessions),
+    and a job keeps the end generation it started with, so only the latest end
+    removes worktrees. A job that loses the connection after the reconnect has
+    already flushed (a busy backoff outlasting it) restarts at once.
   - **Cut or left (known gaps).** The fan-out bench and `acptest.FlagChatty`
     (review). The orphan-by-principal sweep (sessions of the run's principal
     no row names; B-26 leftovers): it can wait, per the review. The deferred
