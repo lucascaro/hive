@@ -163,7 +163,7 @@ export async function answerRevokedWorktree(
     detail: path,
     bullets: [
       "It was cut from a commit outside the project's default branch, so its agent hooks and MCP servers no longer run.",
-      'Trusting it also trusts any worktree cut from the same commit.',
+      'Trusting it also trusts any worktree cut from that commit or its history.',
     ],
     choices: [
       { label: 'Keep untrusted', value: 'keep' },
