@@ -7,6 +7,7 @@ package workflowe2e
 import (
 	"os"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func TestCleanup_CommittedRunWorktreeNotRefusedAsUnpushed(t *testing.T) {
 		tc.submit(map[string]any{"summary": "ok"})
 	})
 	// Two agents into one check: the check runs in a merge worktree whose branch holds a merge commit nobody pushed.
-	run := f.startRun(pid, ir("merge", []any{agentNode("a", "p", nil), agentNode("b", "p", nil), check("c", "git", "status")}, edge("a", "c"), edge("b", "c")))
+	run := f.startRun(pid, ir("merge", []any{agentNode("a", "p", nil), agentNode("b", "p", nil), check("c", f.nodeScript("")...)}, edge("a", "c"), edge("b", "c")))
 	f.waitRun(run, "done", wait)
 	wt, _ := f.nodeInfo(run, "c")["worktree"].(string)
 	if wt == "" {
@@ -89,7 +90,7 @@ func TestCleanup_RemovesCleanKeepsDirty(t *testing.T) {
 	f := newFixture(t)
 	pid, _ := f.project()
 	// Two checks, each in a base worktree of its own: one leaves an untracked file behind.
-	run := f.startRun(pid, ir("dirty", []any{check("clean", "git", "status"), check("dirty", f.nodeScript("require('fs').writeFileSync('left.txt','x')")...)}))
+	run := f.startRun(pid, ir("dirty", []any{check("clean", f.nodeScript("")...), check("dirty", f.nodeScript("require('fs').writeFileSync('left.txt','x')")...)}))
 	f.waitRun(run, "done", wait)
 	clean, _ := f.nodeInfo(run, "clean")["worktree"].(string)
 	dirty, _ := f.nodeInfo(run, "dirty")["worktree"].(string)
@@ -107,5 +108,46 @@ func TestCleanup_RemovesCleanKeepsDirty(t *testing.T) {
 	}
 	if !gone(clean) {
 		t.Errorf("the clean worktree %s was not removed", clean)
+	}
+}
+
+func TestRunRetry_AfterArchive_CreatesInSameWorktree(t *testing.T) {
+	f, dir := newAgentFixture(t, acptest.FlagGate)
+	pid, _ := f.project()
+	var mu sync.Mutex
+	turns := 0
+	sawWip := false
+	f.onTurns(dir, func(tc *turn) {
+		mu.Lock()
+		turns++
+		n := turns
+		if n > 1 {
+			sawWip = tc.exists("wip.txt")
+		}
+		mu.Unlock()
+		if n == 1 {
+			tc.write("wip.txt", "half done")
+			tc.submitEnvelope(map[string]any{"status": "error", "summary": "no"})
+			return
+		}
+		tc.submit(map[string]any{"summary": "ok"})
+	})
+	run := f.startRun(pid, ir("again", []any{agentNode("a", "p", nil)}))
+	f.waitRun(run, "failed", wait)
+	first := f.nodeInfo(run, "a")
+	f.eventually(30*time.Second, "the failed run's session to be archived", func() bool { return f.runSessions(run) == 0 })
+	f.ok("run.retry", map[string]any{"run_id": run})
+	f.waitRun(run, "done", wait)
+	now := f.nodeInfo(run, "a")
+	if now["worktree"] != first["worktree"] {
+		t.Errorf("the retry ran in %v, want the archived attempt's worktree %v", now["worktree"], first["worktree"])
+	}
+	if now["session_id"] == first["session_id"] {
+		t.Errorf("the retry reused session %v, want a fresh one beside the archived one", now["session_id"])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawWip {
+		t.Error("the retry did not see the failed attempt's work in its worktree")
 	}
 }
