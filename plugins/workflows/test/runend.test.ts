@@ -447,18 +447,21 @@ test('a busy backoff that outlasts a disconnect and reconnect resumes on the new
 });
 
 test('two attempts of one run that both end during one outage are both cleaned up, and only the latest removes worktrees', async () => {
+  // Attempt 1: c fails while d is still running (cancelled). Attempt 2: c passes and d fails. So the latest end removes c's
+  // worktree and keeps d's, where attempt 1's rows would keep c's and remove d's.
   const failC: (() => void)[] = [];
+  const failD: (() => void)[] = [];
   const ir = workflow('w', s.object({}), (g) => {
     g.agent('a', { agent: 'claude', prompt: 'a', output: out });
-    g.check('base', { argv: ['true'], timeoutSec: 5 });
     g.check('c', { argv: ['false'], timeoutSec: 5 });
+    g.check('d', { argv: ['false'], timeoutSec: 5 });
   });
   const r = rig(ir, {
     onPrompt: () => {},
     archiveWaitMs: 10_000,
     check: (key) => {
-      if (key !== 'c') return 'ok';
-      return new Promise<'fail'>((res) => failC.push(() => res('fail')));
+      if (key === 'c' && failC.length === 1) return 'ok';
+      return new Promise<'fail'>((res) => (key === 'c' ? failC : failD).push(() => res('fail')));
     },
   });
   r.hive.replies.CANCEL_ACP = (req) => {
@@ -474,14 +477,14 @@ test('two attempts of one run that both end during one outage are both cleaned u
   };
   try {
     // Attempt 1 fails; its agent's session stays busy, so its cleanup sits in the backoff.
-    await waitFor(() => rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && failC.length === 1, 'attempt 1 running');
+    await waitFor(() => rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && failC.length === 1 && failD.length === 1, 'attempt 1 running');
     failC[0]();
     await waitFor(() => runState(r.h, r.id) === 'failed' && r.sim.of('ARCHIVE_SESSION').length >= 1, 'attempt 1 to end');
     r.h.engine.retryRun(r.id); // allowed: only the worktree removal holds a retry back
-    await waitFor(() => rowOf(r.h, r.id, 'a')?.session_id !== 's1' && rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && failC.length === 2, 'attempt 2 running');
+    await waitFor(() => rowOf(r.h, r.id, 'a')?.session_id !== 's1' && rowOf(r.h, r.id, 'a')?.prompt_id !== undefined && rowOf(r.h, r.id, 'c')?.state === 'done' && failD.length === 2, 'attempt 2 running');
     const s2 = rowOf(r.h, r.id, 'a')?.session_id as string;
     r.h.engine.disconnect();
-    failC[1](); // attempt 2 ends while the connection is down
+    failD[1](); // attempt 2 ends while the connection is down
     await waitFor(() => runState(r.h, r.id) === 'failed', 'attempt 2 to end');
     await new Promise((res) => setTimeout(res, 600)); // attempt 1's backoff notices the lost connection and defers too
     const removedBefore = r.sim.of('REMOVE_WORKTREE').length;
@@ -495,8 +498,8 @@ test('two attempts of one run that both end during one outage are both cleaned u
     await new Promise((res) => setTimeout(res, 50));
     assert.deepEqual(
       r.sim.of('REMOVE_WORKTREE').slice(removedBefore).map((q) => q.path),
-      [pathOf(r, 'base')],
-      'once, by the latest end',
+      [pathOf(r, 'c')],
+      "once, by the latest end, with its rows: c passed, d's failing worktree is kept",
     );
   } finally {
     r.h.close();

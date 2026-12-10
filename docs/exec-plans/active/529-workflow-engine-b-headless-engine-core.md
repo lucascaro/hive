@@ -1506,6 +1506,11 @@ change is B3-R7's.
   persisted raw in the 0600 `runs.db` (B-5).
 - `//go:embed all:plan-review all:workflows` in `plugins/embed.go`. The
   builtin arrives disabled.
+- `ARCHIVE_SESSION` gains an expected-kind guard, so the daemon refuses to
+  archive a session that became `pty`. It rides this phase's (P4 embed)
+  DaemonContract bump. This closes the P2 takeover window: run end checks for
+  a takeover with `LIST_SESSIONS` just before it archives, but a takeover
+  between that answer and the archive still loses the terminal.
 - Docs:
   - `DESIGN.md`: the Plugins bullet adds the workflow engine plugin, and the
     persistence line names `runs.db` under its carve-out;
@@ -2844,8 +2849,8 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     Remaining window: a takeover that lands between the `LIST_SESSIONS`
     answer and the `ARCHIVE_SESSION` still archives (the daemon's archive does
     not refuse a pty session). Closing it needs an expected-kind condition on
-    `ARCHIVE_SESSION`, enforced by the daemon: a wire change and a
-    `DaemonContract` bump, left for a decision.
+    `ARCHIVE_SESSION`, enforced by the daemon: a wire change. Decided: not in
+    P2; it is a P4 (embed) item under B5 and rides P4's `DaemonContract` bump.
   - **Deferred cleanups (review on #613).** Every ended attempt keeps its own
     deferred job (a retry's rows no longer name the old attempt's sessions),
     and a job keeps the end generation it started with, so only the latest end
