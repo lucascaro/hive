@@ -82,6 +82,12 @@ type ProjectMetaFile struct {
 	// RunWorktreeHooks: absent (false) in every project.json written
 	// before the setting existed.
 	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
+	// FolderTrust: "trusted" or "untrusted". Absent in a project.json
+	// written before explicit folder trust, which load() migrates (see
+	// trust.go) and writes back with the field set.
+	FolderTrust      string   `json:"folder_trust,omitempty"`
+	TrustedCommits   []string `json:"trusted_commits,omitempty"`
+	RevokedWorktrees []string `json:"revoked_worktrees,omitempty"`
 }
 
 // ProjectIndexFile is what we write to projects/index.json.

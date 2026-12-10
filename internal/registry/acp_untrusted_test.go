@@ -6,6 +6,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,8 +115,8 @@ func hasNotice(t *testing.T, r *Registry, id string) bool {
 
 func TestTrustedClaudeFolderKeepsProjectSettings(t *testing.T) {
 	cases := map[string]func(t *testing.T, r *Registry, state, proj string){
-		"registered Hive project": func(t *testing.T, r *Registry, _, proj string) {
-			if _, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: proj}); err != nil {
+		"trusted Hive project": func(t *testing.T, r *Registry, _, proj string) {
+			if _, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: proj, FolderTrusted: true}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -144,7 +145,42 @@ func TestTrustedClaudeFolderKeepsProjectSettings(t *testing.T) {
 	}
 }
 
-func TestHiveKnowsFolderIsExact(t *testing.T) {
+// A Hive project folder is Hive's to decide, and the project's setting
+// decides it, even over Claude's own store (spec explicit-folder-trust).
+func TestUntrustedProjectOverridesClaudeStore(t *testing.T) {
+	dir := useFakeACP(t)
+	state := useRealFolderTrust(t)
+	r := freshRegistry(t)
+	proj, _ := filepath.EvalSymlinks(hostileProject(t))
+	b := `{"projects":{"` + filepath.ToSlash(proj) + `":{"hasTrustDialogAccepted":true}}}`
+	if err := os.WriteFile(state, []byte(b), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: proj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := createACP(t, r, wire.CreateSpec{Name: "a", ProjectID: p.ID, Cwd: proj})
+	if metas := metaLines(dir); len(metas) != 1 || !strings.Contains(metas[0], userOnly) {
+		t.Fatalf("_meta = %q, want user-only sources in an untrusted project", metas)
+	}
+	if !hasNotice(t, r, e.ID) {
+		t.Error("an untrusted project left no notice")
+	}
+	// Granting trust applies at the next start.
+	yes := true
+	if _, err := r.UpdateProject(wire.UpdateProjectReq{ProjectID: p.ID, FolderTrusted: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Restart(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if metas := metaLines(dir); len(metas) != 2 || !strings.HasSuffix(metas[1], " none") {
+		t.Fatalf("after the grant _meta = %q, want none", metas)
+	}
+}
+
+func TestHiveFolderTrustIsExact(t *testing.T) {
 	useRealFolderTrust(t)
 	r := freshRegistry(t)
 	parent := t.TempDir()
@@ -156,11 +192,11 @@ func TestHiveKnowsFolderIsExact(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: proj}); err != nil {
+	if _, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: proj, FolderTrusted: true}); err != nil {
 		t.Fatal(err)
 	}
 	// A project rooted at the home directory (the daemon's default project
-	// often is) must not vouch for every clone beneath it.
+	// often is) never vouches for anything, nor for clones beneath it.
 	home, _ := os.UserHomeDir()
 	if _, err := r.CreateProject(wire.CreateProjectReq{Name: "home", Cwd: home}); err != nil {
 		t.Fatal(err)
@@ -184,18 +220,22 @@ func TestHiveKnowsFolderIsExact(t *testing.T) {
 		filepath.Join(wt, "sub"):   false,
 		filepath.Join(parent, "x"): false,
 	} {
-		if got := r.hiveKnowsFolder(we, cwd); got != want {
-			t.Errorf("worktree hiveKnowsFolder(%s) = %v, want %v", cwd, got, want)
+		owned, trusted := r.hiveFolderTrust(we, cwd)
+		if owned != want {
+			t.Errorf("worktree hiveFolderTrust(%s) owned = %v, want %v", cwd, owned, want)
+		}
+		if trusted {
+			t.Errorf("worktree of an untrusted project trusted at %s", cwd)
 		}
 	}
-	if got := r.hiveKnowsFolder(&Entry{ProjectID: "nope", WorktreePath: wt}, wt); got {
+	if owned, _ := r.hiveFolderTrust(&Entry{ProjectID: "nope", WorktreePath: wt}, wt); owned {
 		t.Error("unknown project vouched for its worktree")
 	}
 	// A project rooted at the filesystem root never vouches for anything.
 	if _, err := r.CreateProject(wire.CreateProjectReq{Name: "root", Cwd: string(filepath.Separator)}); err != nil {
 		t.Fatal(err)
 	}
-	if r.hiveKnowsFolder(&Entry{}, filepath.Join(parent, "x")) {
+	if owned, _ := r.hiveFolderTrust(&Entry{}, filepath.Join(parent, "x")); owned {
 		t.Error("filesystem-root project vouched for a folder")
 	}
 	e := &Entry{}
@@ -204,9 +244,10 @@ func TestHiveKnowsFolderIsExact(t *testing.T) {
 		other:                             false, // sibling sharing a prefix
 		child:                             false, // under a project, not a project
 		filepath.Join(home, "some-clone"): false, // under a home-rooted project
+		home:                              false, // excluded, falls back to Claude's store
 	} {
-		if got := r.hiveKnowsFolder(e, cwd); got != want {
-			t.Errorf("hiveKnowsFolder(%s) = %v, want %v", cwd, got, want)
+		if _, got := r.hiveFolderTrust(e, cwd); got != want {
+			t.Errorf("hiveFolderTrust(%s) trusted = %v, want %v", cwd, got, want)
 		}
 	}
 }
@@ -242,7 +283,15 @@ func TestOtherAgentsWarnInsteadOfRestricting(t *testing.T) {
 				useSettings(t, withCeiling(map[string]string{"pi": agent.ACPModeUnattended}))
 			}
 			r := freshRegistry(t)
-			e, err := r.Create(context.Background(), wire.CreateSpec{Name: "a", Kind: wire.KindACP, Agent: string(id), Cwd: t.TempDir()})
+			cwd := t.TempDir()
+			// Unconfirmed: refused before anything starts.
+			if _, err := r.Create(context.Background(), wire.CreateSpec{Name: "a", Kind: wire.KindACP, Agent: string(id), Cwd: cwd}); !errors.Is(err, ErrUntrustedFolder) {
+				t.Fatalf("unconfirmed create in an untrusted folder = %v, want ErrUntrustedFolder", err)
+			}
+			if len(r.List()) != 0 {
+				t.Fatal("a refused create left a session behind")
+			}
+			e, err := r.Create(context.Background(), wire.CreateSpec{Name: "a", Kind: wire.KindACP, Agent: string(id), Cwd: cwd, AllowUntrustedConfig: true})
 			if err != nil {
 				t.Fatal(err)
 			}

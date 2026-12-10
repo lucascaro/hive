@@ -278,6 +278,17 @@ type Project struct {
 	// RunWorktreeHooks opts the project in to the repo's own git hooks
 	// on the worktree-creating `git worktree add` (see worktree.WithHooks).
 	RunWorktreeHooks bool
+	// FolderTrust is folderTrusted or folderUntrusted (see trust.go).
+	// Never empty after load: a project written before the setting
+	// existed is resolved by migration.
+	FolderTrust string
+	// TrustedCommits are worktree base commits the user trusted with
+	// TRUST_WORKTREE. A worktree cut from any commit reachable from one
+	// of them inherits the project's trust.
+	TrustedCommits []string
+	// RevokedWorktrees are worktree paths migration found failing the
+	// provenance rule, until the user answers TRUST_WORKTREE for each.
+	RevokedWorktrees []string
 }
 
 // Info renders the project as a wire.ProjectInfo.
@@ -295,6 +306,8 @@ func (p *Project) Info() wire.ProjectInfo {
 		// it while SetWorktreeLabel writes to it.
 		WorktreeLabels:   maps.Clone(p.WorktreeLabels),
 		RunWorktreeHooks: p.RunWorktreeHooks,
+		FolderTrusted:    p.trusted(),
+		RevokedWorktrees: slices.Clone(p.RevokedWorktrees),
 	}
 }
 
@@ -592,6 +605,11 @@ type Registry struct {
 	// classifier is the Laya classifier loop's state (spec 458). See
 	// classify.go.
 	classifier classifierState
+
+	// trustMigrate lists the projects load() resolved from a
+	// project.json written before explicit folder trust; drained by
+	// MigrateFolderTrust. Guarded by r.mu.
+	trustMigrate []string
 }
 
 // Phase reports the entry's current lifecycle phase (wire.Phase*), or
@@ -1386,11 +1404,7 @@ func (r *Registry) load() error {
 		}
 		// Index position wins over meta.Order — see the session
 		// loader below for why the per-entity copy is advisory.
-		r.projects[meta.ID] = &Project{
-			ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
-			Order: len(r.projectOrder), Created: meta.Created,
-			WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
-		}
+		r.projects[meta.ID] = r.projectFromMeta(meta, len(r.projectOrder))
 		r.projectOrder = append(r.projectOrder, meta.ID)
 		pseen[meta.ID] = true
 	}
@@ -1404,11 +1418,7 @@ func (r *Registry) load() error {
 				continue
 			}
 			meta.Order = len(r.projectOrder)
-			r.projects[meta.ID] = &Project{
-				ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
-				Order: meta.Order, Created: meta.Created,
-				WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
-			}
+			r.projects[meta.ID] = r.projectFromMeta(meta, meta.Order)
 			r.projectOrder = append(r.projectOrder, meta.ID)
 		}
 	}
@@ -2405,6 +2415,8 @@ func (r *Registry) persistProjectLocked(p *Project) error {
 		ID: p.ID, Name: p.Name, Color: p.Color, Cwd: p.Cwd,
 		Order: p.Order, Created: p.Created,
 		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
+		FolderTrust: p.FolderTrust, TrustedCommits: p.TrustedCommits,
+		RevokedWorktrees: p.RevokedWorktrees,
 	})
 }
 

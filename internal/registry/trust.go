@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Lucas Caro
+// See LICENSE and ADDITIONAL-TERMS.md.
+
+package registry
+
+import (
+	"errors"
+	"log"
+	"os"
+	"slices"
+
+	"github.com/lucascaro/hive/internal/agent"
+	"github.com/lucascaro/hive/internal/wire"
+	"github.com/lucascaro/hive/internal/worktree"
+)
+
+// Folder trust (spec explicit-folder-trust). Whether a folder's own
+// agent config may run — Claude's .claude hooks, .mcp.json servers and
+// apiKeyHelper, Codex's and Pi's folder config — is a per-project
+// setting the user chooses, off by default. A worktree inherits it only
+// when the commit it was cut from is reachable from the project's
+// default ref or from a commit the user granted (worktree.FromTrusted).
+//
+// ACP sessions are why this exists: Claude's PTY asks before it trusts
+// a folder, an ACP session never does, so the daemon decides. The same
+// setting gates repo-local git config the daemon would otherwise run
+// (spec repo-local-git-exec-keys), through ProjectTrusted.
+
+const (
+	folderTrusted   = "trusted"
+	folderUntrusted = "untrusted"
+	// maxTrustedCommits bounds Project.TrustedCommits; the oldest grant
+	// is dropped first. ponytail: a cap, not a policy — a user granting
+	// hundreds of worktrees has outgrown per-commit grants.
+	maxTrustedCommits = 256
+)
+
+var (
+	// ErrTrustRefused: a grant on a folder Hive will not trust (empty,
+	// $HOME, a filesystem root), where trust would cover every repo
+	// beneath it.
+	ErrTrustRefused = errors.New("registry: Hive does not trust a home or root folder; give the project its own repository folder")
+	// ErrUntrustedFolder: a Codex or Pi ACP start in an untrusted folder
+	// without the user's confirmation. Their adapters run the folder's
+	// config whatever Hive decides.
+	ErrUntrustedFolder = errors.New("registry: this folder isn't trusted, and this agent runs its config anyway; confirm to start it")
+	// ErrNotWorktree: TRUST_WORKTREE named a path that is not one of
+	// the project's worktrees.
+	ErrNotWorktree = errors.New("registry: not a worktree of this project")
+)
+
+func folderTrustOf(on bool) string {
+	if on {
+		return folderTrusted
+	}
+	return folderUntrusted
+}
+
+// trustExcluded reports a project folder trust can never cover: none,
+// $HOME (where the default project is usually rooted) or a filesystem
+// root. Trusting one would trust every clone beneath it under the
+// worktree rule, and an ACP session's exact-match rule would make it
+// look narrower than it is.
+func trustExcluded(cwd string) bool {
+	if cwd == "" || isFSRoot(cwd) {
+		return true
+	}
+	home, _ := os.UserHomeDir()
+	return home != "" && agent.SamePath(cwd, home)
+}
+
+func isFSRoot(p string) bool {
+	return p == "/" || (len(p) == 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
+}
+
+// trusted reports whether the project's folder is trusted. Caller
+// holds r.mu.
+func (p *Project) trusted() bool {
+	return p.FolderTrust == folderTrusted && !trustExcluded(p.Cwd)
+}
+
+// projectFromMeta builds a loaded project. A project.json without
+// folder_trust predates the setting: it keeps the trust it had (Hive
+// trusted every registered folder but the excluded ones), and is
+// queued for MigrateFolderTrust, which checks its worktrees and writes
+// the field back.
+func (r *Registry) projectFromMeta(meta ProjectMetaFile, order int) *Project {
+	p := &Project{
+		ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
+		Order: order, Created: meta.Created,
+		WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
+		FolderTrust: meta.FolderTrust, TrustedCommits: meta.TrustedCommits,
+		RevokedWorktrees: meta.RevokedWorktrees,
+	}
+	switch p.FolderTrust {
+	case folderTrusted, folderUntrusted:
+	case "":
+		p.FolderTrust = folderTrustOf(!trustExcluded(p.Cwd))
+		r.trustMigrate = append(r.trustMigrate, p.ID)
+	default:
+		// A value this build does not know: the safe reading.
+		p.FolderTrust = folderUntrusted
+	}
+	return p
+}
+
+// ProjectTrusted reports whether the user trusts project id's folder.
+// It reads persisted state only and runs no git, so it is cheap enough
+// to ask before every daemon git call. Git config is shared by a
+// repo's main checkout and all its worktrees, so this — not a
+// worktree's provenance — is the gate for repo-local git config.
+// Unknown ids are untrusted. Must not be called with r.mu held.
+func (r *Registry) ProjectTrusted(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.projects[id]
+	return ok && p.trusted()
+}
+
+// hiveFolderTrust decides cwd for entry e from Hive's own state. owned
+// is true when cwd is a folder Hive answers for — exactly a project's
+// folder (the entry's own project first), or the entry's own worktree —
+// and then trusted is the user's setting, with the worktree also
+// passing the provenance rule. Anything else is not owned, and the
+// caller may fall back to the agent's own trust store. Exact matches
+// only: an ancestor match would trust every clone under a project
+// rooted high up. Runs git for a worktree; must not hold r.mu.
+func (r *Registry) hiveFolderTrust(e *Entry, cwd string) (owned, trusted bool) {
+	r.mu.Lock()
+	own := r.projects[e.ProjectID]
+	candidates := make([]*Project, 0, len(r.projects))
+	if own != nil {
+		candidates = append(candidates, own)
+	}
+	for _, p := range r.projects {
+		if p != own {
+			candidates = append(candidates, p)
+		}
+	}
+	for _, p := range candidates {
+		if !trustExcluded(p.Cwd) && agent.SamePath(p.Cwd, cwd) {
+			t := p.trusted()
+			r.mu.Unlock()
+			return true, t
+		}
+	}
+	if own == nil || e.WorktreePath == "" || !agent.SamePath(e.WorktreePath, cwd) {
+		r.mu.Unlock()
+		return false, false
+	}
+	if !own.trusted() {
+		r.mu.Unlock()
+		return true, false
+	}
+	granted := slices.Clone(own.TrustedCommits)
+	r.mu.Unlock()
+	_, ok := worktree.FromTrusted(cwd, granted)
+	return true, ok
+}
+
+// acpTrustForTest, when set, decides folder trust in place of the real
+// check, so the many tests that drive a fake adapter in a temp dir do not
+// each have to register it as a trusted project.
+var acpTrustForTest func(cwd string) bool
+
+// acpFolderTrusted reports whether e may run cwd's project-scoped agent
+// config. For a folder Hive answers for, the project's setting decides.
+// Otherwise claudeStore lets Claude's own trust store (~/.claude.json)
+// vouch for it, which is meaningful only for Claude. Re-evaluated at
+// every start, never cached: a grant or a revocation applies on the
+// next start. Must not be called with r.mu held.
+func (r *Registry) acpFolderTrusted(e *Entry, cwd string, claudeStore bool) bool {
+	if acpTrustForTest != nil {
+		return acpTrustForTest(cwd)
+	}
+	if owned, trusted := r.hiveFolderTrust(e, cwd); owned {
+		return trusted
+	}
+	if claudeStore {
+		if home, err := os.UserHomeDir(); err == nil && agent.ClaudeFolderTrusted(agent.ClaudeStatePath(home), cwd) {
+			return true
+		}
+	}
+	return false
+}
+
+// createTrusted is the cheap check a create makes before anything
+// exists: whether the new session's project is trusted. Not the final
+// word — a worktree's provenance is judged when the adapter starts.
+func (r *Registry) createTrusted(p createPlan) bool {
+	if acpTrustForTest != nil {
+		return acpTrustForTest(p.cwd)
+	}
+	return r.ProjectTrusted(p.projectID)
+}
+
+// needsUntrustedConfirm reports an agent whose ACP adapter runs a
+// folder's config whatever Hive decides, so starting it in an
+// untrusted folder takes the user's confirmation. Codex's adapter
+// marks every cwd trusted; Pi honours --no-approve only from 0.79 on,
+// and Hive cannot tell which Pi is installed.
+func needsUntrustedConfirm(id agent.ID) bool {
+	return id == agent.IDCodex || id == agent.IDPi
+}
+
+// TrustWorktree records the user's answer for a worktree of project
+// projectID. trust records the worktree's base commit as one the
+// project trusts, so it and any worktree cut from that commit inherit
+// the project's trust. Either answer clears path from the project's
+// RevokedWorktrees. path must be a session's worktree in the project
+// or one migration listed.
+func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
+	r.mu.Lock()
+	p, ok := r.projects[req.ProjectID]
+	if !ok {
+		r.mu.Unlock()
+		return ErrProjectNotFound
+	}
+	known := slices.Contains(p.RevokedWorktrees, req.Path)
+	for _, e := range r.entries {
+		if e.ProjectID == p.ID && e.WorktreePath != "" && e.WorktreePath == req.Path {
+			known = true
+		}
+	}
+	r.mu.Unlock()
+	if !known {
+		return ErrNotWorktree
+	}
+	base := ""
+	if req.Trust {
+		r.gitMu.Lock()
+		base = worktree.BaseCommit(req.Path)
+		r.gitMu.Unlock()
+		if base == "" {
+			return ErrNotWorktree
+		}
+	}
+
+	r.mu.Lock()
+	if cur, ok := r.projects[req.ProjectID]; !ok || cur != p {
+		r.mu.Unlock()
+		return ErrProjectNotFound
+	}
+	p.RevokedWorktrees = slices.DeleteFunc(slices.Clone(p.RevokedWorktrees), func(s string) bool { return s == req.Path })
+	if base != "" && !slices.Contains(p.TrustedCommits, base) {
+		p.TrustedCommits = append(slices.Clone(p.TrustedCommits), base)
+		if n := len(p.TrustedCommits); n > maxTrustedCommits {
+			p.TrustedCommits = p.TrustedCommits[n-maxTrustedCommits:]
+		}
+	}
+	if len(p.RevokedWorktrees) == 0 {
+		p.RevokedWorktrees = nil
+	}
+	err := r.persistProjectLocked(p)
+	info := p.Info()
+	r.mu.Unlock()
+	r.broadcastProject(wire.ProjectEventUpdated, info)
+	return err
+}
+
+// MigrateFolderTrust finishes what load() started for projects written
+// before explicit folder trust. Every worktree session of a migrated
+// trusted project is checked against the provenance rule; one that
+// fails had trust it now loses, so it is listed in RevokedWorktrees for
+// its row to show once. Then project.json is written with folder_trust
+// set, so migration never runs twice. A daemon boot chore: it shells
+// out to git, so it runs off the caller's path, under gitMu and never
+// under r.mu.
+func (r *Registry) MigrateFolderTrust() {
+	r.mu.Lock()
+	ids := r.trustMigrate
+	r.trustMigrate = nil
+	scan := map[string][]string{} // project id → worktree paths
+	for _, id := range ids {
+		p, ok := r.projects[id]
+		if !ok || !p.trusted() {
+			continue
+		}
+		for _, e := range r.entries {
+			if e.ProjectID == id && e.WorktreePath != "" && !slices.Contains(scan[id], e.WorktreePath) {
+				scan[id] = append(scan[id], e.WorktreePath)
+			}
+		}
+	}
+	r.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+
+	revoked := map[string][]string{}
+	for id, paths := range scan {
+		for _, path := range paths {
+			if _, err := os.Stat(path); err != nil {
+				continue // gone: nothing left to warn about
+			}
+			r.gitMu.Lock()
+			_, ok := worktree.FromTrusted(path, nil)
+			r.gitMu.Unlock()
+			if !ok {
+				revoked[id] = append(revoked[id], path)
+			}
+		}
+	}
+
+	r.mu.Lock()
+	var infos []wire.ProjectInfo
+	for _, id := range ids {
+		p, ok := r.projects[id]
+		if !ok {
+			continue
+		}
+		for _, path := range revoked[id] {
+			if !slices.Contains(p.RevokedWorktrees, path) {
+				p.RevokedWorktrees = append(p.RevokedWorktrees, path)
+			}
+		}
+		if err := r.persistProjectLocked(p); err != nil {
+			log.Printf("registry: folder trust migration for project %s: %v", id, err)
+		}
+		if len(revoked[id]) > 0 {
+			log.Printf("registry: folder trust migration: project %s keeps its trust; %d worktree(s) lose it: %v", id, len(revoked[id]), revoked[id])
+		}
+		infos = append(infos, p.Info())
+	}
+	r.mu.Unlock()
+	for _, info := range infos {
+		r.broadcastProject(wire.ProjectEventUpdated, info)
+	}
+}

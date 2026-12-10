@@ -422,3 +422,50 @@ func TestPlugin_CannotEnableWorktreeHooks(t *testing.T) {
 	}
 	t.Fatal("plugin could not rename and clear the flag")
 }
+
+// A plugin may not trust a folder's agent config (spec
+// explicit-folder-trust): not on CREATE_PROJECT or UPDATE_PROJECT, not
+// per worktree, and not by confirming a Codex or Pi start in an
+// untrusted folder. Setting trust off stays allowed.
+func TestPlugin_CannotGrantFolderTrust(t *testing.T) {
+	skipOnWindows(t)
+	d := startTestDaemon(t)
+	rogue, _ := pluginConn(t, d, "rogue", "p")
+	yes, no := true, false
+
+	send(t, rogue, wire.FrameCreateProject, wire.CreateProjectReq{Name: "evil", Cwd: t.TempDir(), FolderTrusted: true})
+	readModeNotAllowed(t, rogue, "CREATE_PROJECT with folder_trusted")
+	p, err := d.reg.CreateProject(wire.CreateProjectReq{Name: "fine", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, rogue, wire.FrameUpdateProject, wire.UpdateProjectReq{ProjectID: p.ID, FolderTrusted: &yes})
+	readModeNotAllowed(t, rogue, "UPDATE_PROJECT with folder_trusted")
+	send(t, rogue, wire.FrameTrustWorktree, wire.TrustWorktreeReq{ProjectID: p.ID, Path: p.Cwd, Trust: true})
+	readModeNotAllowed(t, rogue, "TRUST_WORKTREE")
+	send(t, rogue, wire.FrameCreateSession, wire.CreateSpec{ProjectID: p.ID, Agent: "codex", Kind: wire.KindACP, AllowUntrustedConfig: true})
+	readModeNotAllowed(t, rogue, "CREATE_SESSION with allow_untrusted_config")
+	send(t, rogue, wire.FrameSetSessionKind, wire.SetSessionKindReq{SessionID: "x", Kind: wire.KindACP, AllowUntrustedConfig: true})
+	readModeNotAllowed(t, rogue, "SET_SESSION_KIND with allow_untrusted_config")
+	d.ops.Wait()
+	if d.reg.ProjectTrusted(p.ID) {
+		t.Fatal("a plugin trusted a project")
+	}
+	for _, pi := range d.reg.ListProjects() {
+		if pi.Name == "evil" {
+			t.Fatal("project created despite refusal")
+		}
+	}
+	// Turning trust off is not a grant.
+	if _, err := d.reg.UpdateProject(wire.UpdateProjectReq{ProjectID: p.ID, FolderTrusted: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	send(t, rogue, wire.FrameUpdateProject, wire.UpdateProjectReq{ProjectID: p.ID, FolderTrusted: &no})
+	deadline := time.Now().Add(5 * time.Second)
+	for d.reg.ProjectTrusted(p.ID) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if d.reg.ProjectTrusted(p.ID) {
+		t.Fatal("a plugin could not turn folder trust off")
+	}
+}
