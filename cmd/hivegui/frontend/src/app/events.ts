@@ -1059,8 +1059,6 @@ export function wireDaemonEvents(injected: EventsDeps) {
   EventsOn('session:restored', (jsonStr: string) => {
     try {
       const ev = JSON.parse(jsonStr);
-      // Spec 608: an unarchive, from any window, leaves the archived list.
-      refreshArchived();
       // An unarchive this window asked for reports on the status line;
       // everything else is a ⌘Z reopen and uses the undo banner.
       if (!onUnarchived(ev)) onSessionRestored(ev);
@@ -1088,6 +1086,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
       maybeAskWorktreeChoice(ev.session);
     }
     if (ev.kind === 'added') {
+      // Spec 608: an unarchive in ANY window arrives everywhere as an
+      // `added` session; session:restored and the fresh archived:list go
+      // only to the window that asked. So this is where every other
+      // window learns its Archived section shrank. A brand-new session
+      // costs one redundant list.
+      refreshArchived();
       addSession(ev.session);
       deps.switchTo(ev.session.id);
       return;
@@ -1150,7 +1154,8 @@ export function wireDaemonEvents(injected: EventsDeps) {
     }
     if (ev.kind === 'removed') {
       // Spec 608: the session may have been archived, possibly from
-      // another window that got the only archived:list reply. A close
+      // another window that got the only archived:list reply (the daemon
+      // answers archive/unarchive to the asking window only). A close
       // costs one redundant list.
       refreshArchived();
       // A parked session can be killed from another window (or by this

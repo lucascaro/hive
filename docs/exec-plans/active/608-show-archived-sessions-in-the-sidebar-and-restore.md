@@ -17,7 +17,7 @@ Spec 518 shipped archive, but archived sessions are reachable only through a pal
 ### Relevant code
 
 - **Wire.** `internal/wire/control.go:550-559` defines `ArchivedSessionInfo{session_id, name, color, agent, project_id, project_name, worktree_branch, archived_at}`. The TS mirror is `F/app/state.ts:187-196`.
-- **Daemon.** `internal/daemon/daemon.go:1973,1993,2020,2031,2057` answers list, archive, unarchive and delete with `archived:list`, written **only to the requesting connection**. Other windows don't hear it. The live session's removal is broadcast as a `session:event` `removed`, and an unarchive as `session:restored`.
+- **Daemon.** `internal/daemon/daemon.go:1973,1993,2020,2031,2057` answers list, archive, unarchive and delete with `archived:list`, written **only to the requesting connection**. Other windows don't hear it. The live session's removal is broadcast as a `session:event` `removed`. An unarchive reaches other windows only as a broadcast `session:event` `added`: `session:restored` goes to the asking window alone (`daemon.go:2023`). This was corrected at review iteration 1; the first draft said `session:restored` was broadcast.
 - **Frontend data.**
   - `F/app/events.ts:1039` handles `archived:list` by calling `onArchivedList` (`F/app/archive.ts:71`), which calls `setArchived` (`F/store/store.ts:1403`). The slice is `archived` (store.ts:153, "newest first").
   - The only fetch is `refreshArchived()` (`F/app/archive.ts:37`), called from `openArchivedSessions` (`F/app/modals/archived-sessions.ts:29-33`). **Nothing fetches at boot.**
@@ -198,6 +198,7 @@ Then check visually through the Wails mock (the memory rule): the section sits a
 - **2026-12-10**: Operator approved the plan. proposed records: none — no direction-setting decision.
 - **2026-12-10**: Deviation from the plan: `ArchivedSection` is portalled from `App.tsx` straight into `#archived-sessions-sidebar`, rather than through a new `archivedEl` prop on `Sidebar`. Why: it shares no state with `Sidebar`, so the prop, the `SidebarProps` change and the `sidebar-harness` change were dead weight. The dom test mounts the component directly, and `app-root.test.tsx` checks the portal target exists in `index.html`. The `:empty` CSS rule hides the container instead of a `.hidden` toggle.
 - **2026-12-10**: Adding the binding needed three existing tables that pin the command and key lists updated: `commands.test.ts`, a new approved delta `AR` in `keymap-parity.test.ts`, and a row delta in `shortcut-labels-parity.test.ts`. Six dom tests' bridge mocks gained `ListArchivedSessions`, because session events now refetch the list.
+- **2026-12-10**: Review iteration 1 found that `session:restored` is not broadcast. Other windows now refetch on `session:event` `added` instead, and the redundant refetch on `session:restored` is gone. "No archived sessions" now shows only when the section is opened, not when it is closed. Operator approved applying both.
 - **2026-12-10**: The plan stop used an inline chat draft, not plan-html. Why: the operator's standing instruction is to keep cost down.
 
 ## Progress
@@ -206,5 +207,7 @@ Then check visually through the Wails mock (the memory rule): the section sits a
 - **2026-12-10**: Implemented and opened PR #612. All local checks green: build, vet x3, biome, typecheck, ui-lint, test.sh (all layers), e2e-real (36).
 
 ## PR convergence ledger
+
+- **2026-12-10 iter 1**: verdict REQUEST_CHANGES; mergeable MERGEABLE; findings_hash 66a2563c8508d18f76bc986bc24c549d125450c946fc519a62e9f662fea2d711; threads_open 0; action escalated:risky-fix-needs-human-decision; head_sha e4e7dd67.
 
 ## Open questions

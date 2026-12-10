@@ -8,8 +8,9 @@
 // asked, so every window keeps its sidebar Archived section current by
 // asking again. This drives the REAL handlers wireDaemonEvents registers
 // and pins which events ask: a session-list snapshot (boot, reconnect),
-// a session leaving (archived, maybe from another window), a restore
-// (unarchived), and opening the section. A plain update does not.
+// a session leaving (archived, maybe from another window), a session
+// arriving (unarchived, maybe from another window), and opening the
+// section. A plain update does not.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
 const handlers = new Map<string, (...a: unknown[]) => void>();
@@ -151,9 +152,16 @@ describe('archived list refetch (spec 608)', () => {
     expect(listCalls()).toBe(1);
   });
 
-  it('a restored session asks for the archived list', () => {
-    deliver('session:restored', { session_id: 's1' });
+  it('an added session asks for the archived list', () => {
+    // An unarchive in another window reaches this one only as `added`:
+    // session:restored and archived:list go to the asking window alone.
+    deliver('session:event', { kind: 'added', session: SESSION });
     expect(listCalls()).toBe(1);
+  });
+
+  it('session:restored alone does not (the asker already got the list)', () => {
+    deliver('session:restored', { session_id: 's1' });
+    expect(listCalls()).toBe(0);
   });
 
   it('an updated session does not', () => {
@@ -175,9 +183,12 @@ describe('archived list refetch (spec 608)', () => {
     expect(listCalls()).toBe(1);
   });
 
-  it('with nothing archived the toggle says so on the status line', () => {
+  it('opening with nothing archived says so; closing says nothing', () => {
     archive.toggleShowArchived();
     expect(flashStatus).toHaveBeenCalledWith('No archived sessions');
+    flashStatus.mockClear();
+    archive.toggleShowArchived();
+    expect(flashStatus).not.toHaveBeenCalled();
   });
 
   it('the open state survives a reload of the store', () => {

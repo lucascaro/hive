@@ -45,7 +45,10 @@ export function refreshArchived(): void {
 export function toggleShowArchived(): void {
   const on = !appData().showArchived;
   setShowArchived(on);
-  if (on) refreshArchived();
+  if (!on) return;
+  refreshArchived();
+  // The list is fetched at boot and on every session that leaves or
+  // arrives, so it is current enough to say this before the reply lands.
   if (appData().archived.length === 0) flashStatus('No archived sessions');
 }
 
