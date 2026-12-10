@@ -2,17 +2,18 @@
 issue: null
 title: "Make agent folder trust an explicit choice"
 type: bug
-complexity: M
+complexity: L
 priority: P1
-stage: PLAN
+stage: IMPLEMENT
 ---
 
 # Make agent folder trust an explicit choice
 
 - **Issue:** —
 - **Type:** bug
-- **Complexity:** M
+- **Complexity:** L
 - **Priority:** P1
+- **Exec plan:** [docs/exec-plans/active/explicit-folder-trust.md](../exec-plans/active/explicit-folder-trust.md)
 - **Roadmap:** [expert-review-roadmap](../exec-plans/active/expert-review-roadmap.md)
 
 ## Problem

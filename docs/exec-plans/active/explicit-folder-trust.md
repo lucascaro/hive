@@ -1,0 +1,177 @@
+# Make agent folder trust an explicit choice
+
+- **Spec:** [docs/product-specs/explicit-folder-trust.md](../../product-specs/explicit-folder-trust.md)
+- **Issue:** —
+- **Stage:** IMPLEMENT
+- **Status:** active
+- **Branch:** feature/explicit-folder-trust
+
+## Summary
+
+Folder trust stops being "Hive knows this folder" and becomes a per-project
+setting the user chooses, default off. The registry answers "is this
+project trusted?" from persisted state alone, so the follow-up
+([repo-local-git-exec-keys](../../product-specs/repo-local-git-exec-keys.md))
+can gate repo-local git exec keys on it without a git call.
+
+## Research
+
+- `hiveKnowsFolder` (`internal/registry/acp_trust_folder.go`) has one caller,
+  `acpFolderTrusted`, called once per `startACP`. It trusts a cwd that equals
+  any project folder (skipping empty, `$HOME` and FS roots), or the entry's
+  own worktree. For Claude, `~/.claude.json` trust is checked first.
+- **Codex** (`@agentclientprotocol/codex-acp@2.1.1`, `dist/index.js:34203`):
+  `createSessionConfig` overwrites `projects` with `{[cwd]: {trust_level:
+  "trusted"}}` for every session root. No flag or config can undo it.
+- **Pi**: pi 0.79.0 (2026-06-08) added project trust. `--no-approve` "ignores
+  trust-gated project-local configuration and resources" (`docs/cli.md`), and
+  a command-line override wins over extensions and saved decisions
+  (`docs/security.md`). In RPC mode with no override or saved decision, pi
+  already skips project resources unless `defaultProjectTrust` is `always`.
+  Before 0.79, pi accepts any unknown long flag as an extension flag
+  (`dist/cli/args.js:169`, 0.78.1) and loads `.pi/` unconditionally, so the
+  flag fails open on an old pi and Hive cannot tell which pi is installed.
+  pi-acp 0.0.34 still reads `.pi/settings.json` and `.pi/prompts` itself
+  (data only, no execution), and context files (`AGENTS.md`, `CLAUDE.md`)
+  load regardless of trust.
+- `RunWorktreeHooks` (#593) is the lock-step template for a per-project
+  setting: persist, `Project`, `Info()`, `CreateProjectReq`,
+  `UpdateProjectReq` `*bool`, a separate GUI setter, plugin refusal arms, the
+  editor checkbox, both mock bridges.
+- Worktrees: `git worktree add -b <branch> <path> <base>` writes a reflog entry
+  `branch: Created from <base>` for the new branch
+  (`core.logAllRefUpdates` defaults on), so the oldest reflog entry of a
+  worktree's branch is the commit it was cut from. That is the base the
+  provenance rule needs, and it exists for worktrees created before this
+  change too.
+
+## Decisions
+
+1. **Persisted shape.** `project.json` gains `folder_trust`: `"trusted"`,
+   `"untrusted"`, or absent. Absent means a project written before this change,
+   and it loads as trusted unless its folder is empty, `$HOME` or a filesystem
+   root, the folders `hiveKnowsFolder` never trusted. The first load after
+   the upgrade writes the resolved value back, so migration runs once. Every
+   new project writes an explicit value. The daemon refuses a grant on an
+   empty, `$HOME` or root folder. Changing a project's folder resets it to
+   untrusted unless the same request sets trust.
+2. **API for the git layer.** `Registry.ProjectTrusted(projectID) bool` reads
+   persisted state under `r.mu` and runs no git command. Git config is shared
+   by a repo's main checkout and its worktrees, so project trust is the right
+   gate for repo-local git keys. The follow-up threads it through ctx the way
+   `hooksCtx` → `worktree.WithHooks` does today.
+3. **Worktree provenance.** At every ACP start, a worktree session's folder
+   is trusted when its project is trusted and the worktree's base is
+   reachable from the project's default ref (`origin/HEAD`'s target, else the
+   local default branch), or from a commit the user granted. The base is the
+   oldest reflog entry of the worktree's branch, or `HEAD` when detached or
+   the reflog is gone. The check is computed when needed, so no worktree
+   records are added.
+   - *Why reflog, not a recorded base:* a record would cover only worktrees
+     Hive creates after this change. The reflog also covers adopted and
+     pre-existing worktrees.
+   - *Agent-writable `.git`:* a process that can rewrite the reflog or move
+     `origin/<default>` can already edit the trusted checkout's own
+     `.claude/` files, so this adds no new capability. The rule targets
+     content authored elsewhere: a fetched fork or PR commit.
+   - The default ref is resolved at check time, not pinned when trust is
+     granted. Recorded as a deviation from the spec's wording.
+4. **Re-grant a worktree.** `TRUST_WORKTREE{project_id, path, trust}`. With
+   `trust: true`, the worktree's base commit is added to the project's
+   `trusted_commits`, so any worktree cut from it is trusted. Either answer
+   clears that path's migration notice.
+5. **Migration notice.** On first load after the upgrade, every
+   migrated-trusted project's worktree sessions are checked in the
+   background, off `r.mu`. Worktrees that fail the rule are listed in
+   `revoked_worktrees`, which is persisted and sent on `ProjectInfo`. Their
+   rows show a "Trust revoked" button until it is answered.
+6. **Claude store.** For a folder Hive owns (a non-excluded project folder or
+   the entry's worktree), Hive's setting is authoritative and
+   `~/.claude.json` is not consulted. Other folders, and excluded ones like a
+   `$HOME`-rooted default project, keep the Claude-store fallback, so their
+   effective trust is unchanged.
+7. **Codex and Pi need a confirmation.** Hive enforces this, not the GUI. In
+   an untrusted folder, a Codex or Pi ACP start from `CREATE_SESSION` or
+   `SET_SESSION_KIND(acp)` is refused (`untrusted_folder`) unless the request
+   carries `allow_untrusted_config: true`. Plugins are refused that field.
+   Restart and revive don't ask again: the session was confirmed, or already
+   existed, when it started. Pi also gets `--no-approve` through a second
+   shim, so pi 0.79 or later loads none of the folder's config. Pi still
+   needs the confirmation, because an older pi ignores the flag and Hive
+   cannot tell the version. The confirmation copy says so. A follow-up can
+   drop the confirmation behind a `pi --version` probe.
+8. **Once-per-project notice.** Only for ACP sessions; PTY agents show their
+   own trust dialogs. When the GUI starts an ACP session in an untrusted
+   project, an info banner appears with `Trust folder` and dismiss. It is shown
+   once per project, remembered in `localStorage` (`hive.trustNoticeShown`).
+   The per-start transcript notice stays.
+9. **Plugins** are refused `folder_trusted: true` on CREATE and UPDATE
+   PROJECT, the whole `TRUST_WORKTREE` frame, and `allow_untrusted_config`.
+
+## Steps
+
+1. Registry: fields, persistence, migration, `ProjectTrusted`, `FolderTrusted`
+   (replaces `hiveKnowsFolder`), `TrustWorktree`, background revoke scan.
+2. Worktree package: `BranchBase(wtPath)` and `IsAncestorCommit`, both through
+   `gitCmd`.
+3. Wire: `ProjectInfo.folder_trusted`, `revoked_worktrees`;
+   `CreateProjectReq.folder_trusted`; `UpdateProjectReq.folder_trusted`;
+   `CreateSpec.allow_untrusted_config`; `SetSessionKindReq.allow_untrusted_config`;
+   `TRUST_WORKTREE` frame and `TrustWorktreeReq`; `untrusted_folder` code.
+4. Daemon: dispatch `TRUST_WORKTREE` (off the read loop, since it runs git),
+   map the error code, plugin refusals.
+5. ACP: gate in `finishCreateACP` and `SetKind`; Pi shim variant; Claude
+   authority rule; notice wording.
+6. GUI: `App.CreateProject(…, folderTrusted)`, `SetProjectFolderTrust`,
+   `TrustWorktree`, `CreateSessionOpts.AllowUntrustedConfig`,
+   `SetSessionKind(…, allowUntrusted)`; ProjectEditor checkbox; launcher
+   confirmation (ChoiceDialog, `[enter]`/`[esc]`); trust banner; revoked
+   button on session rows and worktree groups; both mock bridges.
+7. `hived-ws-bridge` and `internal/wire/testclient` pass the JSON through
+   unchanged. Grep for anything they build by hand.
+8. DaemonContract bump, changeset, DESIGN.md (persistence rule), README,
+   `docs/plugins.md` refusal table, `acp-session-kind.md` trust section.
+
+## Tests
+
+- Registry: new project untrusted; legacy project migrates trusted and writes
+  the field back; a legacy `$HOME` project stays untrusted; grant refused on
+  `$HOME`; a cwd change resets trust; `ProjectTrusted` round-trips a reopen.
+- Provenance: a real git repo with `origin`; a worktree from `origin/main` is
+  trusted; a worktree from a foreign commit (fetched from a second repo) is
+  untrusted; after `TrustWorktree` it is trusted; a migration scan lists the
+  foreign one in `revoked_worktrees`.
+- ACP via the acp fake: untrusted Claude sends `settingSources ["user"]` and a
+  trusted one does not, through the real trust path, not the test seam. An
+  untrusted Codex create without the ack is refused with `untrusted_folder`;
+  with the ack it starts. Pi gets the `--no-approve` shim.
+- Daemon: plugin refusals for each new field and frame.
+- DOM: ProjectEditor trust checkbox (create and edit); the launcher
+  confirmation shows `[enter]`/`[esc]` hints and sends the ack; the revoked
+  button.
+- e2e (mock): the trust checkbox persists through the editor.
+
+## Risks
+
+- Old pi (<0.79) ignores `--no-approve`; covered by the confirmation.
+- Codex cannot be enforced at all; covered by the confirmation.
+- A local default branch counts as a trusted ref only when the repo has no
+  `origin`.
+- Downgrade then upgrade: an older daemon that rewrites a project's
+  `project.json` (rename, recolour) drops `folder_trust`, and the next
+  upgrade migrates it to trusted again. Accepted: downgrades are rare and
+  the field is only lost on a project edit made under the old build.
+- Reflog expiry (90 days by default) on an old worktree branch falls back to
+  `HEAD`, so an old worktree with unmerged commits reads as untrusted until
+  re-granted.
+
+## Decision log
+
+- **2026-12-10** — Complexity M → L: the setting touches registry,
+  wire, daemon, ACP start, the Pi shim and four GUI surfaces.
+- **2026-12-10** — Decisions 1–9 above, made from the spec and the code
+  without a product-level gap. The advisor reviewed the approach.
+
+## Progress
+
+## PR convergence ledger
