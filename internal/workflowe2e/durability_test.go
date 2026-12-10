@@ -73,14 +73,22 @@ func (f *fixture) hiveSession(key string) wire.SessionInfo {
 	return found
 }
 
+// sessionsNamed counts node key's sessions, live or archived: a finished run archives its sessions (B3d).
+// Counted by id: a session archived between the two reads is in both.
 func (f *fixture) sessionsNamed(key string) int {
-	n := 0
-	for _, s := range f.d.Registry().List() {
+	reg := f.d.Registry()
+	ids := map[string]bool{}
+	for _, s := range reg.List() {
 		if strings.HasSuffix(s.Name, " · "+key) {
-			n++
+			ids[s.ID] = true
 		}
 	}
-	return n
+	for _, a := range reg.ListArchived() {
+		if strings.HasSuffix(a.Name, " · "+key) {
+			ids[a.SessionID] = true
+		}
+	}
+	return len(ids)
 }
 
 // submitFor submits the running turn's result for node key, as the agent's submit tool would.
@@ -228,8 +236,8 @@ func TestDurability_HivedRestart_RevivedSessionReprompted(t *testing.T) {
 	if state, attempt := f.nodeState(run, "a"); state != "done" || attempt != 2 {
 		t.Errorf("node a = %s attempt %d, want done attempt 2", state, attempt)
 	}
-	if got := f.hiveSession("a").ID; got != first {
-		t.Errorf("session = %s, want the revived %s", got, first)
+	if got := f.nodeInfo(run, "a")["session_id"]; got != first {
+		t.Errorf("session = %v, want the revived %s", got, first)
 	}
 	turns := userTurns(t, dir)
 	if len(turns) == 0 || !strings.HasPrefix(turns[len(turns)-1], interruptedPrompt) || !strings.Contains(turns[len(turns)-1], "do it") {
@@ -262,12 +270,13 @@ func freshAfterRestart(t *testing.T, flag string) {
 	if state, attempt := f.nodeState(run, "a"); state != "done" || attempt != 2 {
 		t.Errorf("node a = %s attempt %d, want done attempt 2", state, attempt)
 	}
-	now := f.hiveSession("a")
-	if now.ID == first.ID {
-		t.Errorf("session = %s, want a fresh one: the old conversation could not be loaded", now.ID)
+	// The run is done, so its session is archived: the node's row says which one it ran in, and where.
+	now := f.nodeInfo(run, "a")
+	if now["session_id"] == first.ID {
+		t.Errorf("session = %v, want a fresh one: the old conversation could not be loaded", now["session_id"])
 	}
-	if now.WorktreePath != wt {
-		t.Errorf("fresh session works in %s, want the interrupted attempt's worktree %s", now.WorktreePath, wt)
+	if now["worktree"] != wt {
+		t.Errorf("fresh session works in %v, want the interrupted attempt's worktree %s", now["worktree"], wt)
 	}
 	if _, err := os.Stat(filepath.Join(wt, "wip.txt")); err != nil {
 		t.Errorf("the interrupted attempt's work in %s was not kept: %v", wt, err)

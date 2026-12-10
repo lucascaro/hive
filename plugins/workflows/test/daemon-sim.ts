@@ -167,6 +167,10 @@ export interface SimOptions {
   holdCreate?: Promise<void>;
   /** Drop the PROMPT_ACP ack (the daemon starts the turn; the reply never comes). */
   dropPromptAck?: (turn: number) => boolean;
+  /** Answer this many ARCHIVE_SESSIONs `archive_busy` before archiving. */
+  archiveBusy?: number;
+  /** Refuse REMOVE_WORKTREE of these paths as dirty. */
+  dirty?: (path: string) => boolean;
 }
 
 const hiveError = (code: string, message: string): Error => Object.assign(new Error(message), { hive: { code, message } });
@@ -181,6 +185,7 @@ export function simulate(hive: FakeHive, o: SimOptions): Sim {
   };
   const replyMs = Number(process.env.HIVE_SIM_REPLY_MS ?? 0) || 0;
   let held = o.holdCreate;
+  let busy = o.archiveBusy ?? 0;
   let nSessions = 0;
   let worktree = 0;
   const paths = new Map<string, string>();
@@ -211,6 +216,22 @@ export function simulate(hive: FakeHive, o: SimOptions): Sim {
         s.removed = true;
         s.hive.emit('SESSION_EVENT', { kind: 'removed', session: s.info() });
       }
+      return {};
+    };
+    // Archiving stops the session (it leaves the sidebar), as KILL does, and keeps its worktree.
+    h.replies.ARCHIVE_SESSION = (req) => {
+      const s = sim.sessions.find((x) => x.id === req.session_id && !x.removed);
+      if (!s) throw hiveError('no_such_session', 'that session no longer exists');
+      if (busy > 0) {
+        busy--;
+        throw hiveError('archive_busy', 'registry: session is busy');
+      }
+      s.removed = true;
+      s.hive.emit('SESSION_EVENT', { kind: 'removed', session: s.info() });
+      return { session_id: s.id };
+    };
+    h.replies.REMOVE_WORKTREE = (req) => {
+      if (o.dirty?.(req.path as string)) throw hiveError('worktree_dirty', 'worktree has uncommitted changes');
       return {};
     };
     h.replies.RESTART_SESSION = (req) => {
