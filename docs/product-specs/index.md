@@ -40,6 +40,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 
 | Issue | Title | PR | Shipped | Spec |
 |-------|-------|----|---------|------|
+| #608 | Show archived sessions in the sidebar and restore them from there | #612 | 2026-12-10 | [608-show-archived-sessions-in-the-sidebar-and-restore](608-show-archived-sessions-in-the-sidebar-and-restore.md) |
 | #597 | Open plain-text file:// links in a session | #598 | 2026-12-02 | [597-open-plain-text-file-links-in-a-session](597-open-plain-text-file-links-in-a-session.md) |
 | #586 | Show commit and edit age on every row in the Worktrees panel | #587 | 2026-11-30 | [586-show-commit-and-edit-age-on-every-row-in-the-workt](586-show-commit-and-edit-age-on-every-row-in-the-workt.md) |
 | #580 | Keep the new-session launcher inside the window when its project is near the bottom | #581 | 2026-11-25 | [580-keep-the-new-session-launcher-inside-the-window-wh](580-keep-the-new-session-launcher-inside-the-window-wh.md) |
