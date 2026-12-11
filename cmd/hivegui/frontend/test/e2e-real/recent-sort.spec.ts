@@ -67,11 +67,9 @@ test('typing moves a session to the top of the Recent list; focus does not', asy
     .toEqual(['recent-c', 'recent-b', 'recent-a']);
 
   // Focus alone moves nothing.
-  const bottom = page
-    .locator('.hv-session-row')
-    .filter({
-      has: page.locator('.hv-session-row__name', { hasText: 'recent-a' }),
-    });
+  const bottom = page.locator('.hv-session-row').filter({
+    has: page.locator('.hv-session-row__name', { hasText: 'recent-a' }),
+  });
   await bottom.click();
   await page.waitForTimeout(500);
   expect(await ownOrder(page)).toEqual(['recent-c', 'recent-b', 'recent-a']);
