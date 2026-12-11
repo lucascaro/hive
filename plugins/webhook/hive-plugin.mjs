@@ -129,6 +129,7 @@ export const Frame = Object.freeze({
   PINS_CHANGED: 0x62,
   SET_DICTATION: 0x63,
   DICTATION: 0x64,
+  NOTE_INTERACTION: 0x65,
 });
 
 const frameName = new Map(Object.entries(Frame).map(([k, v]) => [v, k]));
@@ -293,6 +294,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {string} [title]
  * @property {boolean} [needs_attention]
  * @property {number} [focused_at] Unix ms of the last GUI focus report (spec 553)
+ * @property {number} [last_interaction] Unix ms of the user's last interaction: typing, a delivered message, a prompt or an answer (spec 609)
  * @property {boolean} [notify_when_idle]
  * @property {boolean} [orchestrator] the user let this session message its siblings (spec 389)
  * @property {''|'working'|'waiting_input'|'waiting_permission'|'exited'|'error'} [state]

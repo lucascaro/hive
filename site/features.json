@@ -304,5 +304,11 @@
     "blurb": "An Archived section at the bottom of the sidebar (⇧⌘A) lists the sessions you put away, newest first, and brings any one back with a click.",
     "status": "shipped",
     "since": "Unreleased"
+  },
+  {
+    "title": "Sort the sidebar by recent use",
+    "blurb": "Press ⇧⌘R to list every session across projects by when you last worked in it, newest first, under Today, Yesterday and older headings.",
+    "status": "shipped",
+    "since": "Unreleased"
   }
 ]

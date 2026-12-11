@@ -373,8 +373,14 @@ The work splits in two.
 - 2026-12-11 — Assumption: the GUI reports typing through a control frame; the daemon stamps with its own clock (attach stream carries focus-in/out bytes, so stamping there would bump on focus).
 - 2026-12-11 — Plan approved by operator (chat).
 - proposed records: none — the direction-setting decision (recency = user interaction only) is already proposed as docs/decisions/20261210-session-recency-means-user-interaction-never-agent.md.
+- 2026-12-11 — The stamp is Unix ms in an `int64` (wire `last_interaction`), not `time.Time`: mirrors `focused_at`, compares without parsing in JS, and `omitempty` drops it for a never-touched session.
+- 2026-12-11 — The sidebar's sort button runs the command through `command-registry` rather than importing `sidebar-sort`: that chain reaches `grid-layout.ts`, which builds a ResizeObserver at import time and broke every jsdom suite that mounts the sidebar.
 
 ## Progress
+
+- 2026-12-11 — Daemon side committed (f36ab081): stamp, NOTE_INTERACTION, callers, DaemonContract 45.
+- 2026-12-11 — GUI committed (48f5e42e): Recent mode, day buckets, numbering, grid snapshot, typing reports; unit, DOM, mock e2e and real-daemon e2e specs green.
+- 2026-12-11 — Docs: README, changeset, features.json, DESIGN.md, plugins doc + SDK mirrors.
 
 ## Second opinion
 

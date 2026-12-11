@@ -441,10 +441,11 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌃⌥Space | Dictate into a session from any app (system-wide, opens the capture box — see [The menu bar](#the-menu-bar-macos); Ctrl+Shift+Space on Windows, while a Hive window is open) |
 | ⇧⌘M | Message the active session: a note sent to it — through the agent's own inbox for Claude Code and Pi, otherwise typed when it is quiet (queued if it is working) |
 | ⌥⌘B | Notify me once when the active session stops working (Ctrl+Alt+Shift+B on Windows and Linux) |
-| ⌘1–9 | Jump to nth session |
+| ⌘1–9 | Jump to the nth session shown in the sidebar (minimized sessions are skipped) |
 | ⌘= / ⌘- / ⌘0 | Font size up / down / reset |
 | ⌘S | Toggle sidebar |
 | ⇧⌘A | Show or hide the sidebar's Archived section (Ctrl+Alt+Shift+A on Windows and Linux) |
+| ⇧⌘R | Sort the sidebar by project or by recent use (Ctrl+Alt+Shift+R on Windows and Linux) |
 | ⌘J / ⇧⌘J | Agent activity: the inspector panel beside the terminal (single view) or the activity grid (grid) / go to the activity grid from any view. Ctrl+Shift+J / Ctrl+Alt+Shift+J on Windows and Linux, where Ctrl+J is the terminal's newline |
 | ⌘F | Find in the active session. On a normal shell it searches the terminal's scrollback and highlights in place; on a full-screen agent (Claude, Pi), where the terminal keeps no scrollback, it searches that session's transcript on disk instead — so it finds text that scrolled away long ago. Search runs bottom-up: the first match is the most recent, Enter steps to older ones, Shift+Enter to newer. Ctrl+Shift+F on Windows and Linux, where Ctrl+F is the shell's forward-char |
 | ⌘-click / ⇧⌘-click | On a file path or a `file://` URL in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
@@ -456,6 +457,8 @@ in that overlay and beside their commands in the palette, and can never
 take one of the shortcuts above.
 
 Archiving a session has no default key: run **Archive Session** from the command palette. **⇧⌘A** opens the **Archived** section at the bottom of the sidebar, which lists archived sessions newest first, each with a **Restore** button; it starts closed and remembers whether you left it open. Archiving stops the focused session but keeps its worktree and a record that never expires (unlike a close, whose ⌘Z undo lasts 20 closes or 7 days); **Archived Sessions…** (palette) lists them all, with a filter, and brings any one back.
+
+**⇧⌘R** (or the clock button in the sidebar header) switches the sidebar to **Recent**: one list across every project, newest first, grouped under Today, Yesterday, Last 7 days and Older, each row naming its project. A session moves up when you interact with it — typing, a message delivered to it, a prompt, or answering it — never because its agent printed something or because you looked at it. Drag-to-reorder is off in Recent, ⌘1–9 follow the list, and an open grid keeps the order it opened with. The choice is remembered.
 
 ### When a session ends
 
