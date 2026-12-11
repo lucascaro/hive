@@ -376,13 +376,25 @@ func TestExecKeyOverrides(t *testing.T) {
 		"-c", "credential.https://h.example.helper=global-url-helper",
 		"-c", "filter.x.clean=",
 	}
-	if !slices.Equal(got[:len(want)], want) {
-		t.Fatalf("overrides:\n got %q\nwant %q + recursion switches", got, want)
-	}
-	if !slices.Contains(got, "submodule.recurse=false") {
-		t.Errorf("no submodule recursion switches in %q", got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("overrides:\n got %q\nwant %q", got, want)
 	}
 	if n := execKeyOverrides(parseConfigList([]byte("global\x00core.sshcommand\nx\x00local\x00user.name\ny\x00"))); len(n.cfg) != 0 {
 		t.Errorf("a repo that sets no exec key got overrides %q", n.cfg)
+	}
+}
+
+// Every untrusted call keeps fetch and push out of submodules, even one
+// whose parent sets no exec key.
+func TestUntrustedCallsNeverRecurseIntoSubmodules(t *testing.T) {
+	e := newExecEnv(t)
+	cmd, err := gitCmd(context.Background(), e.repo, "fetch", "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"fetch.recurseSubmodules=false", "submodule.recurse=false", "push.recurseSubmodules=no"} {
+		if !slices.Contains(cmd.Args, want) {
+			t.Errorf("args lack %s: %q", want, cmd.Args)
+		}
 	}
 }

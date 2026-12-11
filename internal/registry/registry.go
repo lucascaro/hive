@@ -546,9 +546,7 @@ type Registry struct {
 	projects     map[string]*Project
 	projectOrder []string
 
-	// wtTrust caches worktree provenance verdicts for repoConfigTrusted;
 	// unregTrust withdraws this registry from worktree's trust authority.
-	wtTrust    wtVerdicts
 	unregTrust func()
 
 	// ideas is the whole idea inventory, keyed by id. No order slice:

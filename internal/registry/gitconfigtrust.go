@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/worktree"
@@ -32,21 +30,6 @@ import (
 // worktree's calls still read config an agent in an untrusted sibling may
 // have written; the untrusted sibling's own calls are the guarded ones.
 // The guarantee is per call, not per repo. See the exec plan.
-
-// worktreeTrustTTL bounds how long a worktree's provenance verdict is
-// reused. The check runs several git commands, and the gate asks on every
-// git call. Project trust is never cached.
-const worktreeTrustTTL = 5 * time.Second
-
-type wtVerdict struct {
-	ok bool
-	at time.Time
-}
-
-type wtVerdicts struct {
-	mu sync.Mutex
-	m  map[string]wtVerdict
-}
 
 // repoConfigTrusted reports whether git run in dir may use that repo's
 // own exec-capable config. Registered with the worktree package in Open;
@@ -86,30 +69,11 @@ func (r *Registry) repoConfigTrusted(dir string) bool {
 		if !c.trusted {
 			return false
 		}
-		if isWorktree && !r.worktreeVerdict(c.cwd, dir, c.granted) {
+		if isWorktree && !worktreeTrusted(c.cwd, dir, c.granted) {
 			return false
 		}
 	}
 	return matched
-}
-
-// worktreeVerdict is worktreeTrusted with a short cache.
-func (r *Registry) worktreeVerdict(projectCwd, wtPath string, granted []string) bool {
-	v := &r.wtTrust
-	v.mu.Lock()
-	if c, ok := v.m[wtPath]; ok && time.Since(c.at) < worktreeTrustTTL {
-		v.mu.Unlock()
-		return c.ok
-	}
-	v.mu.Unlock()
-	ok := worktreeTrusted(projectCwd, wtPath, granted)
-	v.mu.Lock()
-	if v.m == nil {
-		v.m = map[string]wtVerdict{}
-	}
-	v.m[wtPath] = wtVerdict{ok, time.Now()}
-	v.mu.Unlock()
-	return ok
 }
 
 // fsRepoRoot walks up from dir to the first folder holding a .git entry,

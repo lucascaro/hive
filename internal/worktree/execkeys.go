@@ -29,7 +29,9 @@ import (
 // ...) are found by listing the config just before the command runs, so an
 // agent that flips a key on and off in a loop can slip one in between the
 // two. Submodule configs (.git/modules/*) are not listed at all; the
-// recursion switches below keep git out of them.
+// recursion switches below keep fetch and push out of them, but `git
+// status` still inspects an initialized submodule with that submodule's own
+// config (a clean filter there runs). Known gap; see the exec plan.
 
 // execKeyRule says what a config key does to the daemon.
 type execKeyRule struct {
@@ -142,8 +144,10 @@ func execKeyRuleFor(key string) (execKeyRule, bool) {
 	return execKeyRule{}, false
 }
 
-// untrustedRecursion keeps git out of submodules, whose own config
-// (.git/modules/*/config) the listing cannot see.
+// untrustedRecursion keeps fetch and push out of submodules, whose own
+// config (.git/modules/*/config) the listing cannot see. Added to every
+// untrusted call: a parent that sets fetch.recurseSubmodules=true needs no
+// exec key of its own to reach a submodule's.
 var untrustedRecursion = []string{
 	"-c", "fetch.recurseSubmodules=false",
 	"-c", "submodule.recurse=false",
@@ -239,9 +243,6 @@ func execKeyOverrides(entries []configEntry) execOverrides {
 			}
 			set(g.key, v)
 		}
-	}
-	if len(o.cfg) > 0 {
-		o.cfg = append(o.cfg, untrustedRecursion...)
 	}
 	return o
 }

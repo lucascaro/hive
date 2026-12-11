@@ -126,7 +126,9 @@ func untrustedOverrides(ctx context.Context, dir string) (execOverrides, error) 
 	if err != nil {
 		return execOverrides{}, err
 	}
-	return execKeyOverrides(parseConfigList(out)), nil
+	o := execKeyOverrides(parseConfigList(out))
+	o.cfg = append(o.cfg, untrustedRecursion...)
+	return o, nil
 }
 
 // pipeGrace is how long a git is given to release its output pipes,

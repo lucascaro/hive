@@ -46,14 +46,15 @@ trusted repo nothing changes: git behaves as the user's own.
   trusted (`Project.trusted()`: not `$HOME`, not a filesystem root) and, for a
   worktree (a session's `WorktreePath` or anything under `<root>/.worktrees`),
   `worktreeTrusted` also passes. A worktree whose agent config left the trusted
-  history is untrusted for git too, even in a trusted project. The provenance
-  verdict is cached for 5 s per worktree (it costs several git processes and
-  the gate asks per call). Project trust is never cached. The match is by path,
+  history is untrusted for git too, even in a trusted project. Nothing is
+  cached: provenance is re-checked on every call (several git processes), so a
+  checkout or edit that leaves trusted history takes effect on the next call.
+  The match is by path,
   no git run: exact project cwd, its repo root found by walking up to `.git`,
   a session's worktree, or `<root>/.worktrees/*`. A project whose cwd is itself
   a linked worktree does not match its main root, so it is untrusted: fail
   closed.
-- **Recursion switches.** An untrusted call that overrides anything also sets
+- **Recursion switches.** Every untrusted call sets
   `fetch.recurseSubmodules=false`, `submodule.recurse=false` and
   `push.recurseSubmodules=no`: a submodule's own config (`.git/modules/*`) is
   not in the listing.
@@ -99,8 +100,15 @@ by a trap: its config keys are classified, not fired.
 - **Required filters fail closed.** A planted `filter.x.required=true` with a
   blanked clean command makes `add` fail instead of staging unfiltered content.
 - **Per-call cost.** An untrusted call costs one extra `git config --list`; a
-  trusted worktree call costs one provenance check per 5 s.
-- Submodule configs are only kept out of by the recursion switches.
+  call in a trusted project's worktree costs a provenance check.
+- **Submodule status (open).** The recursion switches keep fetch and push out
+  of submodules, but `git status` (`UncommittedStatus`) still inspects an
+  initialized submodule with that submodule's own config, so a clean filter
+  planted in `.git/modules/*/config` runs. `--ignore-submodules=dirty` stops it
+  but hides submodule changes from the deletion safety check. Needs a safe
+  per-submodule inspection; left as a follow-up.
+- Hive pins a repo's `remote.<n>.uploadpack/receivepack` to git's defaults even
+  when the user's global config sets one (git cannot override them).
 
 ## Files
 

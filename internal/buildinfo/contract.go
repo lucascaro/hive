@@ -32,7 +32,9 @@ package buildinfo
 //	    repo-local-git-exec-keys). For a project or worktree the user has
 //	    not trusted, the daemon's git ignores the repo's ssh command,
 //	    credential helpers, filter and merge drivers and the other exec
-//	    keys, and uses the user's global values instead. A GUI built
+//	    keys, and uses the user's global values instead (a repo's
+//	    remote.<n>.uploadpack/receivepack and core.gitProxy are pinned to
+//	    git's defaults, since git ignores a later override of them). A GUI built
 //	    against this tree tells the user that trusting a folder lets its
 //	    git config run; an older daemon runs that config regardless.
 //	45 — Explicit per-project folder trust (spec explicit-folder-trust).
