@@ -36,6 +36,7 @@ func TestEmbedded_BundledWorkflowRunsEndToEnd(t *testing.T) {
 	if err := f.c.SendPluginMessage(pluginID, "test.start-run", body); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(500 * time.Millisecond) // the engine handles messages concurrently; give a wrongly enabled seam time to start its run
 	if runs, _ := f.ok("runs.list", nil)["runs"].([]any); len(runs) != 0 {
 		t.Fatalf("the embedded plugin started a run from test.start-run: %v", runs)
 	}

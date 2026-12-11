@@ -361,6 +361,19 @@ func needsAttention(state string) bool {
 func (e *Entry) Alive() bool { return e.sess != nil || e.acp != nil }
 
 // isACP reports whether the entry is an ACP session.
+// archiveGuardLocked is the archive caller's condition, checked under r.mu
+// next to the removal: the session is still the kind the caller listed, and
+// is not mid kind switch. r.mu must be held.
+func archiveGuardLocked(e *Entry, archive bool, expectedKind string) error {
+	if expectedKind != "" && kindOrPTY(e.Kind) != expectedKind {
+		return ErrKindMismatch
+	}
+	if archive && e.switching {
+		return ErrArchiveBusy
+	}
+	return nil
+}
+
 func kindOrPTY(k string) string {
 	if k == "" {
 		return wire.KindPTY
@@ -1931,15 +1944,9 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool, expected
 		r.mu.Unlock()
 		return ErrNotFound
 	}
-	// The archive guard runs under the same lock as the removal below, so
-	// a takeover cannot land between the check and the kill.
-	if expectedKind != "" && kindOrPTY(e.Kind) != expectedKind {
+	if err := archiveGuardLocked(e, archive, expectedKind); err != nil {
 		r.mu.Unlock()
-		return ErrKindMismatch
-	}
-	if archive && e.switching {
-		r.mu.Unlock()
-		return ErrArchiveBusy
+		return err
 	}
 	// Whatever happens below, the question is moot — and it must not
 	// survive on a snapshot a client could still act on.
@@ -2027,6 +2034,13 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool, expected
 	if !ok {
 		r.mu.Unlock()
 		return ErrNotFound
+	}
+	// Asked again: the lock was released since the first check, and a
+	// takeover that started in that gap must still win.
+	if err := archiveGuardLocked(e, archive, expectedKind); err != nil {
+		r.mu.Unlock()
+		r.setPhase(id, wire.PhaseReady)
+		return err
 	}
 	// Record the close before anything is destroyed — in memory or on
 	// disk — so a crash anywhere below still leaves an undoable trace.

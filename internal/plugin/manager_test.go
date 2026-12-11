@@ -483,7 +483,7 @@ func TestPluginEnv_DropsSessionIdentity(t *testing.T) {
 // HIVE_WF_* is the workflows plugin's test seam (test.start-run, pauses). A
 // daemon launched with it set must not hand it to any plugin.
 func TestPluginEnv_DropsWorkflowSeam(t *testing.T) {
-	got := pluginEnv([]string{"KEEP=1", "HIVE_WF_TEST_SEAM=1", "HIVE_WF_TEST_PAUSE=after-create:1", "HIVE_WF_CANCEL_GRACE_MS=1"})
+	got := pluginEnv([]string{"KEEP=1", "HIVE_WF_TEST_SEAM=1", "HIVE_WF_TEST_PAUSE=after-create:1", "HIVE_WF_CANCEL_GRACE_MS=1", "hive_wf_test_seam=1"})
 	if !slices.Equal(got, []string{"KEEP=1"}) {
 		t.Fatalf("env = %v, want only KEEP=1", got)
 	}
