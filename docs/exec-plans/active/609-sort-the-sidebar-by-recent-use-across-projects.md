@@ -3,7 +3,7 @@
 - **Spec:** [docs/product-specs/609-sort-the-sidebar-by-recent-use-across-projects.md](../../product-specs/609-sort-the-sidebar-by-recent-use-across-projects.md)
 - **Issue:** #609
 - **Status:** active
-- **PR:** —
+- **PR:** #618
 - **Branch:** feature/609-sort-the-sidebar-by-recent-use-across-projects
 
 ## Summary

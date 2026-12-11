@@ -4,7 +4,8 @@ title: Sort the sidebar by recent use across projects
 type: enhancement
 complexity: L
 priority: P2
-stage: IMPLEMENT
+pr: 618
+stage: REVIEW
 ---
 
 # Sort the sidebar by recent use across projects
