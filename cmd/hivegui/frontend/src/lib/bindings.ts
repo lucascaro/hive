@@ -140,6 +140,7 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
   { keys: 'Mod+Shift+T', command: 'new-session-worktree' },
   { keys: 'Mod+Shift+Backspace', command: 'delete-project' },
   { keys: 'Mod+E', command: 'worktrees' },
+  { keys: 'Mod+Shift+R', command: 'workflows' },
   { keys: 'Mod+I', command: 'quick-idea' },
   { keys: 'Mod+Shift+I', command: 'idea-inbox' },
   // Session messaging (spec 338).

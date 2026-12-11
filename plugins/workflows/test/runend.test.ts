@@ -276,7 +276,7 @@ test('a run that ended while the connection was down cancels its recorded turn, 
     await waitFor(() => r.sim.sessions[0].removed, 'the archive');
     const cancels = r.sim.of('CANCEL_ACP');
     assert.deepEqual(cancels, [{ session_id: 's1', prompt_id: 10, epoch: 1 }], 'one cancel, pinned to the recorded turn');
-    assert.deepEqual(r.sim.of('ARCHIVE_SESSION'), [{ session_id: 's1' }]);
+    assert.deepEqual(r.sim.of('ARCHIVE_SESSION'), [{ session_id: 's1', expected_kind: 'acp' }]);
     const order = hive2.requests.map((q) => q.name);
     assert.ok(order.indexOf('CANCEL_ACP') < order.indexOf('ARCHIVE_SESSION'), 'cancelled, then archived');
   } finally {
@@ -383,6 +383,26 @@ test('a session the user has taken over is not archived; its siblings are', asyn
     assert.deepEqual(archived(r), [rowOf(r.h, r.id, 'b')?.session_id]);
     assert.equal(a.removed, false, 'the taken-over session stays open');
     assert.deepEqual(removed(r), [], 'its worktree stays with it');
+  } finally {
+    r.h.close();
+  }
+});
+
+test('a takeover between the LIST and the ARCHIVE is refused by the daemon guard', async () => {
+  const r = rig(workflow('w', s.object({}), (g) => void g.agent('a', { agent: 'claude', prompt: 'a', output: out })));
+  const arch = r.hive.replies.ARCHIVE_SESSION;
+  const seen: unknown[] = [];
+  r.hive.replies.ARCHIVE_SESSION = (req) => {
+    seen.push(req.expected_kind);
+    takeOver(r.sim.sessions[0]); // lands after the engine's LIST answered acp
+    return arch(req);
+  };
+  try {
+    await waitFor(() => seen.length > 0, 'the archive request');
+    await waitFor(() => runState(r.h, r.id) === 'done', 'the run');
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(seen, ['acp'], 'the archive names the expected kind and is not retried');
+    assert.equal(r.sim.sessions[0].removed, false, 'the taken-over session stays open');
   } finally {
     r.h.close();
   }

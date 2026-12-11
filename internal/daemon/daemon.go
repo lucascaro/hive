@@ -1977,12 +1977,14 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			return false
 		}
 		d.runOp(func() {
-			if err := d.reg.Archive(req.SessionID); err != nil {
+			if err := d.reg.Archive(req.SessionID, req.ExpectedKind); err != nil {
 				switch {
 				case errors.Is(err, registry.ErrNotFound):
 					ops.sendError("no_such_session", "that session no longer exists")
 				case errors.Is(err, registry.ErrArchiveBusy):
 					ops.sendError("archive_busy", err.Error())
+				case errors.Is(err, registry.ErrKindMismatch):
+					ops.sendError("kind_mismatch", err.Error())
 				default:
 					ops.sendError("archive_failed", err.Error())
 				}

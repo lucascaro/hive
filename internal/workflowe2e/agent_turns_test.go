@@ -144,7 +144,7 @@ func TestPermission_WaitEmitsNodeResumedAfterAnswer(t *testing.T) {
 
 func TestCancel_WaitsForCancelledThenKills(t *testing.T) {
 	// The plugin is its own process: the 10 s grace is shortened through its environment, honoured only with the test seam on.
-	t.Setenv("HIVE_WF_CANCEL_GRACE_MS", "300")
+	t.Setenv("WFE2E_HIVE_WF_CANCEL_GRACE_MS", "300")
 	f, dir := newAgentFixture(t, acptest.FlagGate, acptest.FlagSlowCancel)
 	pid, _ := f.project()
 	// The agent has work in progress when it is stopped: an unforced kill would refuse, and the work must survive the forced one.

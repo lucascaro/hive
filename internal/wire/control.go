@@ -533,6 +533,11 @@ type ArchiveSessionReq struct {
 	// ReqID asks for an ACK{req_id, session_id} after the ARCHIVED
 	// refresh. A request without one is answered exactly as before.
 	ReqID int `json:"req_id,omitempty"`
+	// ExpectedKind, when set (KindACP or KindPTY), makes the daemon refuse
+	// with kind_mismatch if the session's kind differs at archive time: a
+	// plugin that listed it as acp must not archive a terminal the user
+	// has since taken over.
+	ExpectedKind string `json:"expected_kind,omitempty"`
 }
 
 // ListArchivedReq is the LIST_ARCHIVED payload.

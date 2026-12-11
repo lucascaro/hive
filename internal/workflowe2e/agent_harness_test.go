@@ -76,6 +76,11 @@ func fakeLoginShell() (cleanup func()) {
 // whose store (and turn gates) live in the returned directory. The routing is
 // process-wide, so these tests never run in parallel.
 func newAgentFixture(t *testing.T, flags ...string) (*fixture, string) {
+	return newAgentFixtureFrom(t, false, flags...)
+}
+
+// newAgentFixtureFrom is newAgentFixture, optionally running the embedded plugin (see newFixtureFrom).
+func newAgentFixtureFrom(t *testing.T, embedded bool, flags ...string) (*fixture, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the workflow engine e2e needs POSIX process groups and git config isolation")
@@ -86,7 +91,7 @@ func newAgentFixture(t *testing.T, flags ...string) (*fixture, string) {
 		return []string{os.Args[0]}, append(acp.AdapterEnv(os.Environ(), ""), acptest.Env(dir, flags...)...)
 	})
 	t.Cleanup(restore)
-	return newFixture(t), dir
+	return newFixtureFrom(t, embedded), dir
 }
 
 // ---------------------------------------------------------------- turn gates

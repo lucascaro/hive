@@ -130,7 +130,8 @@ Installing an id that is already installed is refused; remove it first.
 
 Some plugins ship inside Hive. Today that is **Plan review**
 ([plugins/plan-review](../plugins/plan-review)), which shows an agent's
-plan in the app before it runs. `hived` writes a bundled plugin into its
+plan in the app before it runs, and **Workflows** ([plugins/workflows](../plugins/workflows),
+see [Workflows](#workflows)), which runs multi-agent workflows. `hived` writes a bundled plugin into its
 state dir on every start, so it always matches the Hive you run, and
 lists it with `"source": "builtin"` and `"builtin": true`. It starts
 disabled like any other plugin. It can be enabled and disabled (the app
@@ -138,6 +139,29 @@ does not ask for trust first: it is part of Hive), but not removed, and
 installing another plugin under its id is refused. A bundled plugin is
 written against this document only; it uses nothing a third-party
 plugin cannot.
+
+### Workflows
+
+The bundled Workflows plugin (`plugins/workflows`) runs typed multi-agent
+workflows: three bundled ones today (`plan-implement-verify`,
+`review-loop`, `fan-out-then-verify`), started from the app's Workflows
+window (File → Workflows…). It is off until the user turns it on, needs
+Node 26 or newer, and keeps every run in a 0600 `runs.db` in its data
+directory. Its topics ride `PLUGIN_MESSAGE` to the app: `workflows.list`,
+`run.start`, `runs.list`, `run.get`, `run.nodes`, `node.get`, `run.events`,
+`run.cancel`, `run.retry` and `human.answer`, plus `run.event` pushes. The
+event schema, the IR and the engine's design are in
+[workflow-engine.md](design-docs/workflow-engine.md).
+
+- **Trust.** A workflow's agents run with the user's access, at the
+  permission mode the user set for that agent in Settings, never above it.
+  A secret an agent prints is stored raw in `runs.db`.
+- **Run end.** Its node sessions are archived (with `expected_kind: "acp"`,
+  so a session the user took over is kept) and worktrees nothing used are
+  removed; branches are always kept.
+- **Test seam.** `test.start-run` and the pause points exist only when the
+  daemon's environment carries `HIVE_WF_*`, which `hived` strips from every
+  plugin, so the shipped plugin cannot be given them.
 
 ## Lifecycle
 
@@ -171,7 +195,9 @@ would, after a daemon restart, run twice. The SDK does this for you.
 
 Everything else in the environment is inherited from the daemon —
 anything secret you exported in the shell that started Hive included —
-except Hive's own `HIVE_SESSION_ID` and `HIVE_PLUGIN_*` variables, and
+except Hive's own `HIVE_SESSION_ID`, `HIVE_SESSION_TOKEN` and `HIVE_PLUGIN_*`
+variables, every `HIVE_WF_*` variable (the Workflows plugin's test seam: a
+plugin never inherits one, so none can turn it on), and
 `PATH`, which is the PATH Hive found your command on (the daemon's own,
 or your login shell's when the daemon has none; see
 [Node.js](#nodejs)).
@@ -274,7 +300,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `RESTART_SESSION` | `RestartSessionReq` | `SESSION_EVENT`; with a `req_id`, also `ACK` once the restart succeeded |
 | `RESTORE_SESSION` | `RestoreSessionReq` | `SESSION_RESTORED`, `CLOSED` |
 | `LIST_CLOSED` | `ListClosedReq` | `CLOSED` |
-| `ARCHIVE_SESSION` | `ArchiveSessionReq` | `SESSION_EVENT` (removed), `ARCHIVED`; with a `req_id`, also `ACK` carrying the `session_id` |
+| `ARCHIVE_SESSION` | `ArchiveSessionReq` | `SESSION_EVENT` (removed), `ARCHIVED`; with a `req_id`, also `ACK` carrying the `session_id`. `expected_kind` (`acp` or `pty`) makes the daemon refuse with `kind_mismatch` when the session's kind differs, so a plugin that listed a session as `acp` never archives a terminal the user has since taken over; a session mid kind switch is `archive_busy` |
 | `LIST_ARCHIVED` | `ListArchivedReq` | `ARCHIVED` |
 | `UNARCHIVE_SESSION` | `UnarchiveSessionReq` | `SESSION_RESTORED`, `ARCHIVED` |
 | `DELETE_ARCHIVED` | `DeleteArchivedReq` | `ARCHIVED` |

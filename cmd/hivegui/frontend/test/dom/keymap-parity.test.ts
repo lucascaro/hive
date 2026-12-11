@@ -372,6 +372,20 @@ const APPROVED_477 = {
         (e.shiftKey && /^k$/i.test(e.key)
           ? was === 'command-palette' && now === 'duplicate-session-choose-tool'
           : false))),
+  // W (spec 530, embed phase): ⇧⌘R (⇧Ctrl+R) is new and opens Workflows;
+  // the pre-478 matchers did not know the chord.
+  W: (
+    s: string,
+    e: Ev,
+    _mac: boolean,
+    was: string | null,
+    now: string | null,
+  ) =>
+    s === 'app' &&
+    e.shiftKey &&
+    /^r$/i.test(e.key) &&
+    was === null &&
+    now === 'workflows',
   // H (spec 553): macOS ⌃⌥Space names dictate-hud, the menu bar's
   // system-wide dictation chord. The OS takes it before the webview in a
   // real build; a copy that does arrive declines to the terminal.
@@ -430,7 +444,7 @@ describe('key bindings vs the pre-478 matchers', () => {
   const seen: Record<
     keyof typeof APPROVED | keyof typeof APPROVED_477,
     number
-  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
+  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0, W: 0 };
   const unexpected: string[] = [];
 
   for (const mac of [true, false]) {
@@ -471,6 +485,7 @@ describe('key bindings vs the pre-478 matchers', () => {
     expect(seen.M).toBeGreaterThan(0);
     expect(seen.N).toBeGreaterThan(0);
     expect(seen.R).toBeGreaterThan(0);
+    expect(seen.W).toBeGreaterThan(0);
   });
 
   it('pins one representative cell per delta', () => {

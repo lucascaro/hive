@@ -361,6 +361,13 @@ func needsAttention(state string) bool {
 func (e *Entry) Alive() bool { return e.sess != nil || e.acp != nil }
 
 // isACP reports whether the entry is an ACP session.
+func kindOrPTY(k string) string {
+	if k == "" {
+		return wire.KindPTY
+	}
+	return k
+}
+
 func (e *Entry) isACP() bool { return e.Kind == wire.KindACP }
 
 // Session returns the live session, or nil.
@@ -1872,7 +1879,7 @@ func (r *Registry) sessionGoneLocked(e *Entry) {
 // returns ErrWorktreeDirty without modifying any state. Callers can
 // retry with force=true after confirming with the user.
 func (r *Registry) Kill(id string, force bool) error {
-	return r.kill(id, force, false, false)
+	return r.kill(id, force, false, false, "")
 }
 
 // KillAndRemoveWorktree closes the session AND deletes its worktree,
@@ -1881,7 +1888,7 @@ func (r *Registry) Kill(id string, force bool) error {
 // the user asked for exactly that in the close dialog — the ordinary
 // Kill deliberately keeps anything holding work.
 func (r *Registry) KillAndRemoveWorktree(id string, force bool) error {
-	return r.kill(id, force, true, false)
+	return r.kill(id, force, true, false, "")
 }
 
 // testHookKillTeardown, when set by a test, runs during kill's
@@ -1897,7 +1904,7 @@ func SetKillTeardownHookForTest(fn func(id string)) { testHookKillTeardown = fn 
 // archive record replaces the tombstone, the worktree is never disposed,
 // tombstone retention is not run, and a failed record write aborts
 // before any teardown (the record is the only copy).
-func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
+func (r *Registry) kill(id string, force, removeWorktree, archive bool, expectedKind string) error {
 	// A session parked on a worktree-setup question can be killed from
 	// under the dialog. Its worktree (if the add half-succeeded) is not
 	// on the entry yet, so the cleanup below cannot see it, and its
@@ -1923,6 +1930,16 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool) error {
 	if !ok {
 		r.mu.Unlock()
 		return ErrNotFound
+	}
+	// The archive guard runs under the same lock as the removal below, so
+	// a takeover cannot land between the check and the kill.
+	if expectedKind != "" && kindOrPTY(e.Kind) != expectedKind {
+		r.mu.Unlock()
+		return ErrKindMismatch
+	}
+	if archive && e.switching {
+		r.mu.Unlock()
+		return ErrArchiveBusy
 	}
 	// Whatever happens below, the question is moot — and it must not
 	// survive on a snapshot a client could still act on.

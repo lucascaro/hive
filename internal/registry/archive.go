@@ -19,6 +19,10 @@ import (
 // ErrArchiveBusy is returned by Archive for a session that is mid
 // create, parked on a worktree question, or already being torn down.
 // Archiving it would have to abandon that work half-done.
+// ErrKindMismatch is returned by Archive when the session's kind is not the
+// one the caller expected (it was taken over, or switched, since).
+var ErrKindMismatch = errors.New("registry: session kind changed since it was listed")
+
 var ErrArchiveBusy = errors.New("registry: session is busy and cannot be archived yet")
 
 // ArchivedDir holds one durable record per archived session. It is a
@@ -77,7 +81,7 @@ func (r *Registry) writeArchiveLocked(e *Entry) error {
 // It is not a Close: no dirty-worktree check (the worktree is not
 // touched), no tombstone, no retention. A session that is mid-create,
 // parked or already closing is refused before any state changes.
-func (r *Registry) Archive(id string) error {
+func (r *Registry) Archive(id, expectedKind string) error {
 	r.parkedMu.Lock()
 	_, parked := r.parked[id]
 	r.parkedMu.Unlock()
@@ -88,7 +92,7 @@ func (r *Registry) Archive(id string) error {
 		r.mu.Unlock()
 		return ErrNotFound
 	}
-	busy := parked || e.pendingChoice != nil || e.awaitingChoice
+	busy := parked || e.pendingChoice != nil || e.awaitingChoice || e.switching
 	switch e.Phase {
 	case wire.PhaseStarting, wire.PhaseFetching, wire.PhaseWorktree, wire.PhaseSpawning,
 		wire.PhaseChecking, wire.PhaseClosing, wire.PhaseRestarting, wire.PhaseReviving:
@@ -98,7 +102,7 @@ func (r *Registry) Archive(id string) error {
 	if busy {
 		return ErrArchiveBusy
 	}
-	return r.kill(id, true, false, true)
+	return r.kill(id, true, false, true, expectedKind)
 }
 
 // ListArchived returns every archived session, newest first. A record

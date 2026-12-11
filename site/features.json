@@ -206,8 +206,9 @@
   },
   {
     "title": "Run multi-agent workflows",
-    "blurb": "Trust a project's workflow files, start a run from a typed form, watch it on its graph and answer its questions as they come up.",
-    "status": "planned"
+    "blurb": "Start a bundled multi-agent workflow from a typed form, watch it on its graph and answer its questions as they come up.",
+    "status": "shipped",
+    "since": "Unreleased"
   },
   {
     "title": "Plugins",

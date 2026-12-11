@@ -278,7 +278,7 @@ func TestRemoveWorktree_ArchivedHolderStillInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.reg.Archive(e.ID); err != nil {
+	if err := d.reg.Archive(e.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := pluginConn(t, d, "wf", "wf")
@@ -289,5 +289,20 @@ func TestRemoveWorktree_ArchivedHolderStillInUse(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("worktree removed from under an archived session: %v", err)
+	}
+}
+
+func TestArchiveSession_ExpectedKindMismatchRefused(t *testing.T) {
+	d, _ := startDaemonInRepo(t)
+	id := r7Archivable(t, d) // a pty session
+	c := controlConn(t, d)
+
+	send(t, c, wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ReqID: 71, ExpectedKind: wire.KindACP})
+	e := readFrameWhere(t, c, "ERROR", isAckOrError)
+	if e.ft != wire.FrameError || e.err(t).Code != "kind_mismatch" || e.err(t).ReqID != 71 {
+		t.Fatalf("got %v %s, want kind_mismatch echoing 71", e.ft, e.payload)
+	}
+	if d.reg.Get(id) == nil {
+		t.Fatal("session archived despite the mismatch")
 	}
 }

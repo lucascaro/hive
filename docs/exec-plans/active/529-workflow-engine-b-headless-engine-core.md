@@ -2897,6 +2897,46 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     until user `.ts` workflows return in P5.
   - **Still dark.** None of the five entry points #543 removed is back.
 
+- **2026-12-10, P4 embed (branch `feat/workflow-engine-p4`; review §5/§7).**
+  One `DaemonContract` bump (44 to 45); `wire.PROTOCOL_VERSION` is untouched.
+  - **Embedding.** `plugins/embed.go` adds the plugin file by file
+    (`hive-plugin.json`, `main.mjs`, the SDK copy, `package.json`, README,
+    `engine/`, `ir/`, `sdk/`, `bundled/`), not `all:workflows` as B5 wrote:
+    that would ship `test/` (about half the tree) and the dev tools.
+    `plugins/embed_test.go` fails if an embedded file imports one that is not
+    embedded. It arrives disabled, like `plan-review`; the modal's "Turn on"
+    button and Settings → Plugins enable it.
+  - **F1.** `pluginEnv` drops every `HIVE_WF_*` variable, so a plugin neither
+    inherits nor forges the test seam (`TestPluginEnv_DropsWorkflowSeam`). The
+    e2e harness needed the seam, so it sets `WFE2E_HIVE_WF_*` instead and its
+    local plugin copy (never the shipped one) gets a one-line shim mapping
+    them back.
+  - **`ARCHIVE_SESSION` expected kind.** `ArchiveSessionReq.expected_kind`
+    (`acp`/`pty`, empty = no guard). `Registry.Archive(id, expectedKind)`
+    passes it to `kill`, which checks it under the same `r.mu` hold that
+    removes the entry, so no takeover lands between check and kill (the
+    LIST_SESSIONS window P2 left). A mismatch is `kind_mismatch`; a session
+    mid kind switch (`e.switching`) is now `archive_busy`. `runend.ts` always
+    sends `expected_kind: "acp"` and treats `kind_mismatch` as `taken`. The GUI
+    and `hived-ws-bridge` build the same struct and send no guard, so neither
+    needed a code change; `testclient` gained `ArchiveSessionExpecting`.
+  - **Entry points back.** File → Workflows… and ⇧⌘R (Ctrl+Shift+R elsewhere)
+    in `bindings.ts`, `menu_darwin.go`, `menu-default-accelerators.json`, a
+    `shortcuts.ts` help row, the `workflows` palette title, the README
+    Keybinds row, `site/features.json` `shipped` with `since: "Unreleased"`,
+    and the `bump: minor` changeset. The parity tests take the new chord as an
+    approved delta (W) and the help row as spec 530's delta.
+  - **E2E.** `internal/workflowe2e/embedded_test.go` runs the plugin hived
+    ships (materialized by the daemon, no seam) against `acptest`:
+    `workflows.list` offers the three bundled workflows, `test.start-run`
+    does nothing, and a `review-loop` run started with `run.start` ends
+    `done` with its sessions archived (spec criterion 2).
+  - **Not done here.** The `seq` contract test (B5) and `agent.usage` wiring
+    are not in this PR. The two prerequisites review §7.5 puts before P4,
+    `explicit-folder-trust` and `repo-local-git-exec-keys`, were not merged
+    when this branch was cut (their specs are at PLAN and TRIAGE): hold the
+    merge until they land or the user waives them.
+
 ## Progress
 
 - **2026-10-25:** Research complete. Plan drafted against A at `7410f6b7`.
