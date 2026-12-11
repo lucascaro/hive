@@ -107,7 +107,7 @@ func TestTakeoverHandBackLosesNoTurn(t *testing.T) {
 	sid := agentSessionID(r, e.ID)
 	before, _ := r.AcpTranscript(e.ID)
 
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatalf("take over: %v", err)
 	}
 	waitFor(t, "terminal alive", func() bool { return info(r, e.ID).Alive })
@@ -118,7 +118,7 @@ func TestTakeoverHandBackLosesNoTurn(t *testing.T) {
 		t.Fatalf("terminal argv = %q, want claude --resume %s", got, sid)
 	}
 
-	if err := r.SetKind(e.ID, wire.KindACP); err != nil {
+	if err := r.SetKind(e.ID, wire.KindACP, false); err != nil {
 		t.Fatalf("hand back: %v", err)
 	}
 	waitFor(t, "acp alive", func() bool { return info(r, e.ID).Alive && info(r, e.ID).Kind == wire.KindACP })
@@ -159,7 +159,7 @@ func TestTakeoverRefusedWithoutTranscript(t *testing.T) {
 	cli := useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "a"})
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrTakeoverRefused) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrTakeoverRefused) {
 		t.Fatalf("SetKind = %v, want ErrTakeoverRefused", err)
 	}
 	if in := info(r, e.ID); in.Kind != wire.KindACP || !in.Alive || persistedKind(t, r, e.ID) != wire.KindACP {
@@ -178,7 +178,7 @@ func TestTakeoverCodexLikeNeedsOnlySessionID(t *testing.T) {
 	cli := useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "c", Agent: string(agent.IDCodex)})
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatalf("SetKind = %v", err)
 	}
 	if got := cli.calls(); len(got) != 1 || !slices.Equal(got[0], []string{"codex", "resume", agentSessionID(r, e.ID)}) {
@@ -193,10 +193,10 @@ func TestHandBackWriterLockedClearErrorAndRevertsToPTY(t *testing.T) {
 	cli := useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "c", Agent: string(agent.IDCodex)})
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
-	err := r.SetKind(e.ID, wire.KindACP)
+	err := r.SetKind(e.ID, wire.KindACP, false)
 	if !errors.Is(err, ErrACPWriterLocked) || !strings.Contains(err.Error(), "Codex") {
 		t.Fatalf("hand-back = %v, want ErrACPWriterLocked naming Codex", err)
 	}
@@ -215,7 +215,7 @@ func TestKindFlipPersisted(t *testing.T) {
 	useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "a"})
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := r.stateDir
@@ -228,10 +228,10 @@ func TestKindFlipPersisted(t *testing.T) {
 	if k := info(r2, e.ID).Kind; k != "" {
 		t.Errorf("reloaded kind = %q, want a terminal", k)
 	}
-	if err := r2.SetKind(e.ID, "bogus"); !errors.Is(err, ErrBadKind) {
+	if err := r2.SetKind(e.ID, "bogus", false); !errors.Is(err, ErrBadKind) {
 		t.Errorf("SetKind(bogus) = %v, want ErrBadKind", err)
 	}
-	if err := r2.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r2.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Errorf("SetKind to the current kind = %v, want a no-op", err)
 	}
 }
@@ -247,7 +247,7 @@ func TestTakeoverWhileWorkingRejected(t *testing.T) {
 	if err := r.PromptACP(e.ID, "one", wire.OriginUser); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrACPBusy) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrACPBusy) {
 		t.Errorf("SetKind mid-turn = %v, want ErrACPBusy", err)
 	}
 }
@@ -264,7 +264,7 @@ func TestTakeoverPiUnmappedRefused(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "p", Agent: string(agent.IDPi)})
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrTakeoverRefused) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrTakeoverRefused) {
 		t.Fatalf("SetKind = %v, want ErrTakeoverRefused", err)
 	}
 	if n := len(cli.calls()); n != 0 {
@@ -284,7 +284,7 @@ func TestTakeoverPiResolvesSessionMap(t *testing.T) {
 	e := createACP(t, r, wire.CreateSpec{Name: "p", Agent: string(agent.IDPi)})
 	sid := agentSessionID(r, e.ID)
 	writePiMap(t, home, sid, sid)
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatalf("SetKind = %v", err)
 	}
 	if got := cli.calls(); len(got) != 1 || !slices.Equal(got[0][:3], []string{"pi", "--session-id", sid}) {
@@ -294,7 +294,7 @@ func TestTakeoverPiResolvesSessionMap(t *testing.T) {
 
 func TestSetKindUnknownSession(t *testing.T) {
 	r := freshRegistry(t)
-	if err := r.SetKind("nope", wire.KindPTY); !errors.Is(err, ErrNotFound) {
+	if err := r.SetKind("nope", wire.KindPTY, false); !errors.Is(err, ErrNotFound) {
 		t.Errorf("SetKind(unknown) = %v, want ErrNotFound", err)
 	}
 }
@@ -313,7 +313,7 @@ func TestTakeoverPiMappedToOtherIDRefused(t *testing.T) {
 	e := createACP(t, r, wire.CreateSpec{Name: "p", Agent: string(agent.IDPi)})
 	sid := agentSessionID(r, e.ID)
 	writePiMap(t, home, sid, "other-id")
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrTakeoverRefused) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrTakeoverRefused) {
 		t.Fatalf("SetKind = %v, want ErrTakeoverRefused", err)
 	}
 	if in := info(r, e.ID); in.Kind != wire.KindACP || persistedKind(t, r, e.ID) != wire.KindACP {
@@ -356,7 +356,7 @@ func TestSwitchInProgressRefusesSwitchAndPrompt(t *testing.T) {
 	r.mu.Lock()
 	r.entries[e.ID].switching = true
 	r.mu.Unlock()
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrACPBusy) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrACPBusy) {
 		t.Errorf("SetKind during a switch = %v, want ErrACPBusy", err)
 	}
 	if err := r.PromptACP(e.ID, "hi", wire.OriginUser); !errors.Is(err, ErrACPBusy) {
@@ -369,7 +369,7 @@ func TestSwitchInProgressRefusesSwitchAndPrompt(t *testing.T) {
 		t.Errorf("a refused switch spawned %d terminals", n)
 	}
 	// The flag is released when a switch ends, refused or not.
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
 	r.mu.Lock()
@@ -391,7 +391,7 @@ func TestTakeoverWithPendingPermissionRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "permission", func() bool { return info(r, e.ID).State == wire.StateWaitingPermission })
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrACPBusy) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrACPBusy) {
 		t.Errorf("SetKind with a pending permission = %v, want ErrACPBusy", err)
 	}
 }
@@ -404,10 +404,10 @@ func TestHandBackLoadFailsRevertsToPTY(t *testing.T) {
 	cli := useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "a"})
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
-	err := r.SetKind(e.ID, wire.KindACP)
+	err := r.SetKind(e.ID, wire.KindACP, false)
 	if err == nil || errors.Is(err, ErrACPWriterLocked) || !strings.Contains(err.Error(), "session/load") {
 		t.Fatalf("hand-back = %v, want the load error, not a writer lock", err)
 	}
@@ -427,11 +427,11 @@ func TestHandBackRevertRestartFailureReported(t *testing.T) {
 	cli := useFakeCLI(t, "", nil)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "a"})
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
 	cli.failFromLaunch(2)
-	err := r.SetKind(e.ID, wire.KindACP)
+	err := r.SetKind(e.ID, wire.KindACP, false)
 	if err == nil || !strings.Contains(err.Error(), "session/load") || !strings.Contains(err.Error(), "fake CLI: not found") {
 		t.Fatalf("hand-back = %v, want both the load and the restart failure", err)
 	}
@@ -449,7 +449,7 @@ func TestTakeoverLaunchFailsRevertsToACP(t *testing.T) {
 	cli.failFromLaunch(1)
 	r := freshRegistry(t)
 	e := createACP(t, r, wire.CreateSpec{Name: "a"})
-	if err := r.SetKind(e.ID, wire.KindPTY); err == nil || !strings.Contains(err.Error(), "fake CLI: not found") {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err == nil || !strings.Contains(err.Error(), "fake CLI: not found") {
 		t.Fatalf("takeover = %v, want the launch error", err)
 	}
 	waitFor(t, "acp back", func() bool { return info(r, e.ID).Alive })
@@ -467,7 +467,7 @@ func TestTakeoverRefusedWithoutSessionID(t *testing.T) {
 	r.mu.Lock()
 	r.entries[e.ID].AgentSessionID = ""
 	r.mu.Unlock()
-	if err := r.SetKind(e.ID, wire.KindPTY); !errors.Is(err, ErrTakeoverRefused) {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); !errors.Is(err, ErrTakeoverRefused) {
 		t.Errorf("SetKind = %v, want ErrTakeoverRefused", err)
 	}
 }
@@ -482,7 +482,7 @@ func TestHandBackRefusedForAgentWithoutACP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Kill(e.ID, true) })
-	if err := r.SetKind(e.ID, wire.KindACP); !errors.Is(err, ErrBadKind) {
+	if err := r.SetKind(e.ID, wire.KindACP, false); !errors.Is(err, ErrBadKind) {
 		t.Errorf("SetKind = %v, want ErrBadKind", err)
 	}
 }
@@ -501,11 +501,11 @@ func TestHandBackRefusedBySettings(t *testing.T) {
 	e := createACP(t, r, wire.CreateSpec{Name: "p", Agent: string(agent.IDPi)})
 	sid := agentSessionID(r, e.ID)
 	writePiMap(t, home, sid, sid)
-	if err := r.SetKind(e.ID, wire.KindPTY); err != nil {
+	if err := r.SetKind(e.ID, wire.KindPTY, false); err != nil {
 		t.Fatal(err)
 	}
 	useSettings(t, withCeiling(map[string]string{"pi": agent.ACPModeOff}))
-	if err := r.SetKind(e.ID, wire.KindACP); !errors.Is(err, ErrACPRefused) {
+	if err := r.SetKind(e.ID, wire.KindACP, false); !errors.Is(err, ErrACPRefused) {
 		t.Errorf("SetKind = %v, want ErrACPRefused", err)
 	}
 	if n := len(cli.calls()); n != 1 {
@@ -544,8 +544,8 @@ func TestKindSwitchAndRestartNeverReportDead(t *testing.T) {
 		kind string
 	}{
 		{"restart", func() error { return r.Restart(e.ID) }, wire.KindACP},
-		{"take over", func() error { return r.SetKind(e.ID, wire.KindPTY) }, ""},
-		{"hand back", func() error { return r.SetKind(e.ID, wire.KindACP) }, wire.KindACP},
+		{"take over", func() error { return r.SetKind(e.ID, wire.KindPTY, false) }, ""},
+		{"hand back", func() error { return r.SetKind(e.ID, wire.KindACP, false) }, wire.KindACP},
 	} {
 		if err := step.run(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)

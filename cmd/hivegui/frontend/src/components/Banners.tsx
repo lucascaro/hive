@@ -23,6 +23,7 @@ import {
   openDownloadUrl,
   restartHive,
 } from '../app/banners.js';
+import { dismissTrustNotice, trustNoticeProject } from '../app/folder-trust.js';
 import { openBuildLog } from '../app/modals/build-log.js';
 import { openWaitingWorkflow } from '../app/workflows.js';
 import { dismissUndoBanner, undoLastClose } from '../app/undo-close.js';
@@ -39,6 +40,16 @@ export function Banners(): ReactNode {
         data={banners['undo-close']}
         actions={[{ id: 'undo', label: 'Undo', onClick: undoLastClose }]}
         onDismiss={dismissUndoBanner}
+      />
+      <Banner
+        slot="folder-trust"
+        kind="info"
+        id="folder-trust-banner"
+        data={banners['folder-trust']}
+        actions={[
+          { id: 'trust', label: 'Trust folder', onClick: trustNoticeProject },
+        ]}
+        onDismiss={dismissTrustNotice}
       />
       <Banner
         slot="daemon"

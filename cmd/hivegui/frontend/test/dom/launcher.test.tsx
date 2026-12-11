@@ -20,10 +20,10 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
-import { resetStore } from '../../src/store/store.js';
+import { appStore, resetStore } from '../../src/store/store.js';
 // Type-only: erased, so the generated module is never resolved at runtime.
 import type { main } from '../../wailsjs/go/models';
-import type { SessionInfo } from '../../src/app/state';
+import type { ProjectInfo, SessionInfo } from '../../src/app/state';
 import { ORCHESTRATOR_GRANT_HINT } from '../../src/lib/orchestrator.js';
 import { isMac } from '../../src/lib/platform.js';
 import { hiveStateView as state } from '../../src/store/store.js';
@@ -212,7 +212,12 @@ async function open(
   await settleAgents();
 }
 
+let resolveChoiceDialog: typeof import('../../src/app/modals/choice-dialog.js')['resolveChoiceDialog'];
+
 beforeAll(async () => {
+  ({ resolveChoiceDialog } = await import(
+    '../../src/app/modals/choice-dialog.js'
+  ));
   document.body.innerHTML = MARKUP;
   // jsdom has no layout, so Element.scrollIntoView is undefined and
   // highlightLauncherSelection would throw on every render.
@@ -650,6 +655,8 @@ describe('launcher branch name', () => {
       ideaId: '',
       kind: '',
       orchestrator: false,
+      allowUntrustedConfig: false,
+      reqId: 0,
     });
   });
 
@@ -1181,6 +1188,70 @@ describe('launcher session kind', () => {
     act(() => closeLauncher());
     await openACP();
     expect(radio('pty').checked).toBe(true);
+  });
+
+  // Spec explicit-folder-trust: Codex's adapter runs a folder's config
+  // whatever Hive says, so an untrusted project asks first.
+  describe('untrusted folder', () => {
+    const CODEX_ACP = [
+      { ...AGENTS[0] },
+      { ...AGENTS[1], acp: true, acpAvailable: true },
+      { ...AGENTS[2], acp: true, acpAvailable: true },
+    ] as main.AgentInfo[];
+    async function openUntrusted(trusted: boolean) {
+      appStore.setState({
+        projects: [
+          {
+            id: 'p1',
+            name: 'Repo',
+            color: '',
+            cwd: '/r',
+            order: 0,
+            folder_trusted: trusted,
+          },
+        ] as ProjectInfo[],
+      });
+      await openWith(() => openLauncher('p1'));
+      await settleAgents(CODEX_ACP);
+      fireEvent.click(radio('acp'));
+    }
+    const dialog = () => appStore.getState().choiceDialog?.spec;
+
+    it('asks before Codex starts, Enter-default Start anyway, and sends the confirmation', async () => {
+      await openUntrusted(false);
+      fireEvent.click(row('Codex CLI') as HTMLElement);
+      expect(createSession).not.toHaveBeenCalled();
+      expect(dialog()?.defaultValue).toBe('start');
+      expect(dialog()?.choices.map((c) => c.value)).toEqual([
+        'cancel',
+        'start',
+      ]);
+      await act(async () => resolveChoiceDialog('start'));
+      expect(sent().allowUntrustedConfig).toBe(true);
+      expect(sent().kind).toBe('acp');
+    });
+
+    it('starts nothing when cancelled', async () => {
+      await openUntrusted(false);
+      fireEvent.click(row('Codex CLI') as HTMLElement);
+      await act(async () => resolveChoiceDialog('cancel'));
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('does not ask in a trusted project, or for Claude', async () => {
+      await openUntrusted(true);
+      fireEvent.click(row('Codex CLI') as HTMLElement);
+      expect(dialog()).toBeUndefined();
+      expect(sent().allowUntrustedConfig).toBe(false);
+
+      createSession.mockClear();
+      await openUntrusted(false);
+      fireEvent.click(row('Claude') as HTMLElement);
+      expect(dialog()).toBeUndefined();
+      expect(sent().allowUntrustedConfig).toBe(false);
+      // Claude in an untrusted folder: told once, by banner.
+      expect(appStore.getState().banners['folder-trust'].visible).toBe(true);
+    });
   });
 
   it('launches kind acp for an agent that can run it', async () => {

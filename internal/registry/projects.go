@@ -312,9 +312,14 @@ func (r *Registry) CreateProject(req wire.CreateProjectReq) (*Project, error) {
 		color = pickColor(r.lastProjectColor)
 		r.lastProjectColor = color
 	}
+	if req.FolderTrusted && trustExcluded(req.Cwd) {
+		r.mu.Unlock()
+		return nil, ErrTrustRefused
+	}
 	p := &Project{
 		ID: id, Name: name, Color: color, Cwd: req.Cwd,
 		RunWorktreeHooks: req.RunWorktreeHooks,
+		FolderTrust:      folderTrustOf(req.FolderTrusted),
 		Created:          time.Now().UTC(),
 	}
 	r.projects[id] = p
@@ -465,14 +470,30 @@ func (r *Registry) UpdateProject(req wire.UpdateProjectReq) (*Project, error) {
 		r.mu.Unlock()
 		return nil, ErrProjectNotFound
 	}
+	newCwd := p.Cwd
+	if req.Cwd != nil {
+		newCwd = *req.Cwd
+	}
+	if req.FolderTrusted != nil && *req.FolderTrusted && trustExcluded(newCwd) {
+		r.mu.Unlock()
+		return p, ErrTrustRefused
+	}
 	if req.Name != nil {
 		p.Name = *req.Name
 	}
 	if req.Color != nil {
 		p.Color = *req.Color
 	}
-	if req.Cwd != nil {
+	if req.Cwd != nil && *req.Cwd != p.Cwd {
+		// Trust was given to a folder, not to the project's name: a new
+		// folder starts untrusted unless this request trusts it too, and
+		// grants and questions about the old folder's worktrees go.
 		p.Cwd = *req.Cwd
+		p.FolderTrust = folderUntrusted
+		p.TrustedCommits, p.RevokedWorktrees, p.RevokedHeads = nil, nil, nil
+	}
+	if req.FolderTrusted != nil {
+		p.FolderTrust = folderTrustOf(*req.FolderTrusted)
 	}
 	if req.RunWorktreeHooks != nil {
 		p.RunWorktreeHooks = *req.RunWorktreeHooks

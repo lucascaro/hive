@@ -83,7 +83,14 @@ func ensureFile(dst, content string, perm os.FileMode) error {
 // submit_result tool (F5 in acp-workflows.md). It runs the `pi` on the
 // adapter's PATH, the login shell's. Errors when the extension itself
 // is missing: a shim loading nothing would hide that.
-func PiACPShim(stateDir string) (string, error) {
+//
+// untrusted writes a second shim that also passes --no-approve, so a
+// folder the user has not trusted gets none of its project-local Pi
+// config (pi 0.79 and later; an older pi takes it as an extension flag
+// and ignores it, which is why Hive still asks before such a start).
+// Trusted passes nothing: pi's own rule, which in RPC mode skips
+// project config it was never told to trust, is left as it was.
+func PiACPShim(stateDir string, untrusted bool) (string, error) {
 	if stateDir == "" {
 		return "", fmt.Errorf("no state dir")
 	}
@@ -91,9 +98,13 @@ func PiACPShim(stateDir string) (string, error) {
 	if _, err := os.Stat(ext); err != nil {
 		return "", err
 	}
-	name, body := "pi-acp-shim", "#!/bin/sh\n# Written by hived (spec 496): pi-acp runs this in place of pi.\nexec pi -e "+shQuote(ext)+" \"$@\"\n"
+	name, flag := "pi-acp-shim", ""
+	if untrusted {
+		name, flag = "pi-acp-shim-untrusted", "--no-approve "
+	}
+	body := "#!/bin/sh\n# Written by hived (spec 496): pi-acp runs this in place of pi.\nexec pi " + flag + "-e " + shQuote(ext) + " \"$@\"\n"
 	if runtime.GOOS == "windows" {
-		name, body = "pi-acp-shim.cmd", "@pi -e \""+ext+"\" %*\r\n"
+		name, body = name+".cmd", "@pi "+flag+"-e \""+ext+"\" %*\r\n"
 	}
 	dst := filepath.Join(stateDir, "pi", name)
 	return dst, ensureFile(dst, body, 0o700)

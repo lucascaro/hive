@@ -367,9 +367,12 @@ export interface MockCreateSessionOpts {
   ideaId: string;
   kind: string;
   orchestrator: boolean;
+  allowUntrustedConfig: boolean;
+  reqId: number;
 }
 export async function CreateSession(o: Partial<MockCreateSessionOpts> = {}) {
   maybeFail('CreateSession');
+  bridgeCalls.push({ method: 'CreateSession', args: [o] });
   const agentID = o.agent ?? '';
   const projectID = o.project ?? '';
   const name = o.name ?? '';
@@ -776,9 +779,16 @@ const bridgeCalls: { method: string; args: unknown[] }[] = [];
 
 // Takeover / hand-back (spec 496): flips the kind the way the daemon's
 // restart announces it.
-export async function SetSessionKind(id: string, kind: string) {
+export async function SetSessionKind(
+  id: string,
+  kind: string,
+  allowUntrusted = false,
+) {
   maybeFail('SetSessionKind');
-  bridgeCalls.push({ method: 'SetSessionKind', args: [id, kind] });
+  bridgeCalls.push({
+    method: 'SetSessionKind',
+    args: [id, kind, allowUntrusted],
+  });
   const s = state.sessions.find((x) => x.id === id);
   if (!s) return '';
   if (kind === 'acp') s.kind = 'acp';
@@ -950,6 +960,7 @@ export async function CreateProject(
   color: string,
   cwd: string,
   runWorktreeHooks = false,
+  folderTrusted = false,
 ) {
   maybeFail('CreateProject');
   // Monotonic for the same reason as nextSessionSeq — a length-derived
@@ -963,6 +974,7 @@ export async function CreateProject(
     color: color || '#0af',
     cwd: cwd || '',
     run_worktree_hooks: runWorktreeHooks,
+    folder_trusted: folderTrusted,
     order: state.projects.length,
     created: new Date().toISOString(),
   };
@@ -1044,6 +1056,31 @@ export async function UpdateProject(
   if (name) p.name = name;
   if (color) p.color = color;
   if (cwd) p.cwd = cwd;
+  emit('project:event', JSON.stringify({ kind: 'updated', project: p }));
+  return '';
+}
+
+export async function SetProjectFolderTrust(id: string, on: boolean) {
+  maybeFail('SetProjectFolderTrust');
+  bridgeCalls.push({ method: 'SetProjectFolderTrust', args: [id, on] });
+  const p = state.projects.find((x) => x.id === id);
+  if (!p) return '';
+  p.folder_trusted = on;
+  emit('project:event', JSON.stringify({ kind: 'updated', project: p }));
+  return '';
+}
+
+export async function TrustWorktree(
+  id: string,
+  path: string,
+  trust: boolean,
+  head: string,
+) {
+  maybeFail('TrustWorktree');
+  bridgeCalls.push({ method: 'TrustWorktree', args: [id, path, trust, head] });
+  const p = state.projects.find((x) => x.id === id);
+  if (!p) return '';
+  p.revoked_worktrees = (p.revoked_worktrees ?? []).filter((x) => x !== path);
   emit('project:event', JSON.stringify({ kind: 'updated', project: p }));
   return '';
 }

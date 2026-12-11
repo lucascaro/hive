@@ -78,6 +78,12 @@ type CreateSpec struct {
 	// in the same project (spec 389). Honoured only from the user's own
 	// control connection: a plugin's create has it cleared.
 	Orchestrator bool `json:"orchestrator,omitempty"`
+	// AllowUntrustedConfig is the user's confirmation that a Codex or Pi
+	// ACP session may start in a folder they have not trusted. Their
+	// adapters run the folder's own config whatever Hive decides, so
+	// without it the daemon refuses with ErrCodeUntrustedFolder. A
+	// plugin may not send it (mode_not_allowed).
+	AllowUntrustedConfig bool `json:"allow_untrusted_config,omitempty"`
 	// Branch is an optional branch name for the worktree. When empty,
 	// a random adjective-noun is generated.
 	Branch string `json:"branch,omitempty"`
@@ -988,6 +994,23 @@ type ProjectInfo struct {
 	// this project. Off by default: they run as the daemon, outside any
 	// agent sandbox.
 	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
+	// FolderTrusted: the user trusts this folder's agent config (Claude
+	// hooks, .mcp.json servers, apiKeyHelper; Codex, Pi and Gemini
+	// folder config). Off by default for a new project. A worktree
+	// inherits it only when its agent config, as it is on disk, equals
+	// that of a trusted commit: its merge-base with the project's
+	// default ref, or a commit the user granted (TRUST_WORKTREE) that
+	// HEAD descends from.
+	FolderTrusted bool `json:"folder_trusted,omitempty"`
+	// RevokedWorktrees lists worktree paths that were trusted before
+	// explicit folder trust and failed that rule when the project was
+	// migrated. Each is shown once, on its row, until the user answers
+	// TRUST_WORKTREE for it.
+	RevokedWorktrees []string `json:"revoked_worktrees,omitempty"`
+	// RevokedHeads maps a RevokedWorktrees path to the commit the daemon
+	// last saw checked out there: what the question shows, and what a
+	// TRUST_WORKTREE grant must name.
+	RevokedHeads map[string]string `json:"revoked_heads,omitempty"`
 }
 
 // ListProjectsReq is the LIST_PROJECTS payload (currently empty).
@@ -1006,6 +1029,8 @@ type CreateProjectReq struct {
 	Cwd   string `json:"cwd,omitempty"`
 	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
 	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
+	// FolderTrusted: see ProjectInfo.FolderTrusted.
+	FolderTrusted bool `json:"folder_trusted,omitempty"`
 }
 
 // KillProjectReq is the KILL_PROJECT payload. KillSessions=true kills
@@ -1031,6 +1056,10 @@ type UpdateProjectReq struct {
 	Order     *int    `json:"order,omitempty"`
 	// RunWorktreeHooks: see ProjectInfo.RunWorktreeHooks.
 	RunWorktreeHooks *bool `json:"run_worktree_hooks,omitempty"`
+	// FolderTrusted: see ProjectInfo.FolderTrusted. A Cwd change without
+	// it resets the project to untrusted: trust was given to a folder,
+	// not to the project's name.
+	FolderTrusted *bool `json:"folder_trusted,omitempty"`
 }
 
 // ProjectEventKind enumerates the kinds carried by PROJECT_EVENT.
@@ -1532,6 +1561,15 @@ const (
 	// ErrCodeWorktreeLabelTooLong is returned when a worktree group's
 	// name exceeds MaxWorktreeLabel. Rejected, never truncated.
 	ErrCodeWorktreeLabelTooLong = "worktree_label_too_long"
+	// ErrCodeUntrustedFolder refuses a Codex or Pi ACP start in a folder
+	// the user has not trusted, when the request did not carry
+	// allow_untrusted_config: their adapters run the folder's own
+	// config whatever Hive says, so the user confirms first.
+	ErrCodeUntrustedFolder = "untrusted_folder"
+	// ErrCodeTrustRefused refuses a folder-trust grant Hive will not
+	// record: a project with no folder, or one rooted at $HOME or a
+	// filesystem root, where trust would cover every repo beneath it.
+	ErrCodeTrustRefused = "trust_refused"
 	// ErrCodeIdeaTooLong is returned when an idea's text exceeds
 	// MaxIdeaText. Rejected rather than truncated: a silently
 	// half-saved note is worse than one the user is told to shorten.
@@ -1761,6 +1799,23 @@ type SetWorktreeLabelReq struct {
 	ProjectID string `json:"project_id"`
 	Path      string `json:"path"`
 	Label     string `json:"label"`
+}
+
+// TrustWorktreeReq is the TRUST_WORKTREE payload: the user's answer to
+// a worktree whose folder trust the provenance rule withheld. Trust
+// true records Head, the commit the user was shown, as one the project
+// trusts: it and its descendants are trusted while their agent config
+// equals Head's. The daemon refuses the grant when Head is no longer
+// what is checked out, and updates ProjectInfo.RevokedHeads so the
+// question can be asked again. False keeps the worktree untrusted.
+// Either accepted answer clears the path from
+// ProjectInfo.RevokedWorktrees. There is no reply frame:
+// PROJECT_EVENT(updated) carries the result.
+type TrustWorktreeReq struct {
+	ProjectID string `json:"project_id"`
+	Path      string `json:"path"`
+	Trust     bool   `json:"trust"`
+	Head      string `json:"head,omitempty"`
 }
 
 // DeleteBranchReq removes a local branch that has no worktree. Force

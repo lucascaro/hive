@@ -698,6 +698,12 @@ func (c *Client) SetWorktreeLabel(req wire.SetWorktreeLabelReq) error {
 	return c.cli.WriteJSON(wire.FrameSetWorktreeLabel, req)
 }
 
+// TrustWorktree sends TRUST_WORKTREE. There is no reply frame: the
+// result is the PROJECT_EVENT(updated) that follows.
+func (c *Client) TrustWorktree(req wire.TrustWorktreeReq) error {
+	return c.cli.WriteJSON(wire.FrameTrustWorktree, req)
+}
+
 // AwaitWorktrees consumes frames until a WORKTREES snapshot arrives.
 // An ERROR frame is returned as an error carrying its code, so a
 // refusal surfaces as a failed assertion rather than a timeout.

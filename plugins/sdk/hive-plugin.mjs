@@ -129,6 +129,7 @@ export const Frame = Object.freeze({
   PINS_CHANGED: 0x62,
   SET_DICTATION: 0x63,
   DICTATION: 0x64,
+  TRUST_WORKTREE: 0x65,
 });
 
 const frameName = new Map(Object.entries(Frame).map(([k, v]) => [v, k]));
@@ -325,6 +326,9 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {string} [created]
  * @property {Record<string, string>} [worktree_labels]
  * @property {boolean} [run_worktree_hooks]
+ * @property {boolean} [folder_trusted]
+ * @property {string[]} [revoked_worktrees]
+ * @property {Record<string, string>} [revoked_heads]
  */
 
 /**

@@ -196,6 +196,9 @@ type AnswerPermissionReq struct {
 type SetSessionKindReq struct {
 	SessionID string `json:"session_id"`
 	Kind      string `json:"kind"`
+	// AllowUntrustedConfig: see CreateSpec.AllowUntrustedConfig. Read
+	// only on a hand-back (Kind == KindACP).
+	AllowUntrustedConfig bool `json:"allow_untrusted_config,omitempty"`
 }
 
 // Error codes for ACP sessions.

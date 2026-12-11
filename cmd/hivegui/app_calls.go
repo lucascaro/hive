@@ -314,6 +314,12 @@ type CreateSessionOpts struct {
 	// Orchestrator grants the new session leave to message its siblings
 	// (spec 389): the launcher's "May direct other sessions".
 	Orchestrator bool `json:"orchestrator"`
+	// AllowUntrustedConfig is the user's confirmation that a Codex or
+	// Pi ACP session may start in a folder they have not trusted.
+	AllowUntrustedConfig bool `json:"allowUntrustedConfig"`
+	// ReqID, when non-zero, is echoed on the ERROR that answers this
+	// create, so the GUI can tell which of its creates was refused.
+	ReqID int `json:"reqId"`
 }
 
 // CreateSession asks the daemon to create a new session. The daemon
@@ -346,6 +352,8 @@ func (a *App) CreateSession(opts CreateSessionOpts) error {
 		IdeaID:               opts.IdeaID,
 		Kind:                 opts.Kind,
 		Orchestrator:         opts.Orchestrator,
+		AllowUntrustedConfig: opts.AllowUntrustedConfig,
+		ReqID:                opts.ReqID,
 	})
 }
 
@@ -505,14 +513,44 @@ func (a *App) DuplicateSession(agentID, projectID, cwd string, insertAfter strin
 	})
 }
 
-// CreateProject creates a new project.
-func (a *App) CreateProject(name, color, cwd string, runWorktreeHooks bool) error {
+// CreateProject creates a new project. folderTrusted is the user's
+// choice to trust the folder's agent config (hooks, MCP servers).
+func (a *App) CreateProject(name, color, cwd string, runWorktreeHooks, folderTrusted bool) error {
 	cs, err := a.requireControl()
 	if err != nil {
 		return err
 	}
 	return cs.WriteJSON(wire.FrameCreateProject, wire.CreateProjectReq{
 		Name: name, Color: color, Cwd: cwd, RunWorktreeHooks: runWorktreeHooks,
+		FolderTrusted: folderTrusted,
+	})
+}
+
+// SetProjectFolderTrust trusts or untrusts a project's folder: whether
+// its own agent config (Claude hooks, .mcp.json servers, Codex and Pi
+// folder config) may run. A refusal (trust_refused for a home or root
+// folder) arrives on control:error.
+func (a *App) SetProjectFolderTrust(id string, on bool) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameUpdateProject, wire.UpdateProjectReq{
+		ProjectID: id, FolderTrusted: &on,
+	})
+}
+
+// TrustWorktree answers a worktree whose folder trust was withheld by
+// the provenance rule: trust head, the commit the user was shown (and
+// later commits on it that leave the agent config alone), or keep it
+// untrusted. The result arrives as project:event.
+func (a *App) TrustWorktree(projectID, path string, trust bool, head string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameTrustWorktree, wire.TrustWorktreeReq{
+		ProjectID: projectID, Path: path, Trust: trust, Head: head,
 	})
 }
 
@@ -1027,13 +1065,17 @@ func (a *App) AnswerPermission(sessionID, requestID, optionID string) error {
 }
 
 // SetSessionKind takes an ACP session over in a terminal (kind "pty")
-// or hands it back to ACP ("acp"). Refusals arrive on control:error.
-func (a *App) SetSessionKind(sessionID, kind string) error {
+// or hands it back to ACP ("acp"). allowUntrusted is the user's
+// confirmation for a hand-back to Codex or Pi in an untrusted folder.
+// Refusals arrive on control:error.
+func (a *App) SetSessionKind(sessionID, kind string, allowUntrusted bool) error {
 	cs, err := a.requireControl()
 	if err != nil {
 		return err
 	}
-	return cs.WriteJSON(wire.FrameSetSessionKind, wire.SetSessionKindReq{SessionID: sessionID, Kind: kind})
+	return cs.WriteJSON(wire.FrameSetSessionKind, wire.SetSessionKindReq{
+		SessionID: sessionID, Kind: kind, AllowUntrustedConfig: allowUntrusted,
+	})
 }
 
 // SendToSession hands a session a one-line note (spec 338). The answer
