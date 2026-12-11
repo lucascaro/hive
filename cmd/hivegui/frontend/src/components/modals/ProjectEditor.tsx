@@ -275,9 +275,9 @@ function ProjectEditorDialog({
           Agents may then run this repo's own hooks, MCP servers and API-key
           helpers without asking, with your permissions, and Hive's own git
           calls honour the repo's ssh command, credential helpers and filter
-          drivers. Untrusted, Hive uses your global git config only. Leave it off for a
-          repository you have not reviewed. A worktree whose agent config
-          differs from the default branch's stays untrusted.
+          drivers. Untrusted, Hive uses your global git config only. Leave it
+          off for a repository you have not reviewed. A worktree whose agent
+          config differs from the default branch's stays untrusted.
         </p>
       </>
     </ModalShell>
