@@ -137,4 +137,37 @@ test.describe('sidebar density', () => {
       'compact',
     );
   });
+
+  // Spec 609. In Recent sort a worktree-group row whose name is the
+  // branch default puts its title in the name, and line 2 holds only the
+  // project. Compact must keep the title, or every such row would read
+  // as the same project name.
+  test('compact keeps the title on a Recent row whose line 2 is only its project', async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('hive.sidebarSort', 'recent'),
+    );
+    await boot(page, 2);
+    await page.evaluate(() => {
+      const ss = window.__hive.state?.sessions ?? [];
+      ss.forEach((s, i) => {
+        s.worktree_path = '/mock/.worktrees/feat';
+        s.worktree_branch = 'feat';
+        s.name = 'feat';
+        s.title = `task ${i + 1}`;
+      });
+      window.__hive.emit('session:list', JSON.stringify({ sessions: ss }));
+    });
+    const sub = page.locator('.hv-session-row__sub[data-project-only]');
+    await expect(sub.first()).toBeVisible();
+    await setDensity(page, 'compact');
+    const names = page.locator('.recent-list .hv-session-row__name');
+    await expect(names).toHaveCount(2);
+    await expect(names.nth(0)).toBeVisible();
+    await expect(names.nth(1)).toBeVisible();
+    const texts = await names.allTextContents();
+    expect(new Set(texts).size).toBe(2);
+    await expect(sub.first()).toBeHidden();
+  });
 });

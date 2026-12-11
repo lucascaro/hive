@@ -390,5 +390,6 @@ The work splits in two.
 ## PR convergence ledger
 
 - **2026-12-11 iter 1** — verdict: COMMENT; mergeable: MERGEABLE; findings_hash: be2370a357d513e615e354595041f41e860ae35c70d5b67cd415e589f9b4e459; threads_open: 0; action: escalated:risky-fix-needs-human-decision; head_sha: 64683e0b.
+- **2026-12-11 iter 2** — verdict: REQUEST_CHANGES; mergeable: MERGEABLE; findings_hash: fab552d44a27026e04d06ecd9e2df88c5c492ff23728c1023255faba394699da; threads_open: 13; action: escalated:risky-fix-needs-human-decision; head_sha: 915a1456.
 
 ## Gate verdict

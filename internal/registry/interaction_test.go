@@ -384,3 +384,42 @@ func TestPlanReviewCancel_DoesNotStamp(t *testing.T) {
 		t.Fatalf("a cancelled review stamped %d", got)
 	}
 }
+
+// The write window runs from when a stamp was written, not from the
+// stamp's own time: a flush at 1000 of a stamp taken at 200 must hold
+// the next write until 2000, or two writes land 200ms apart.
+func TestNoteInteraction_WriteWindowFromActualSave(t *testing.T) {
+	skipOnWindows(t)
+	now := int64(5_000_000)
+	pinClock(t, &now)
+	t.Setenv("SHELL", "/bin/sh")
+	r, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	a := mustCreate(t, r, wire.CreateSpec{Name: "a"})
+	b := mustCreate(t, r, wire.CreateSpec{Name: "b"})
+	start := now
+	_ = r.NoteInteraction(a.ID) // written at start
+	now = start + 100
+	_ = r.NoteInteraction(b.ID)
+	now = start + 200
+	_ = r.NoteInteraction(a.ID) // pending
+	flushed := now
+	// The timer's flush, at start+1000.
+	now = start + 1000
+	r.mu.Lock()
+	e := r.entries[a.ID]
+	e.interactTimer.Stop()
+	e.interactTimer = nil
+	r.saveInteractionLocked(e)
+	r.mu.Unlock()
+	now = start + 1100
+	_ = r.NoteInteraction(b.ID)
+	now = start + 1200
+	_ = r.NoteInteraction(a.ID)
+	if got := savedStamp(t, r, a.ID); got != flushed {
+		t.Fatalf("session.json = %d, written again 200ms after the last write; want still %d", got, flushed)
+	}
+}

@@ -57,7 +57,9 @@ func (r *Registry) noteInteractionLocked(e *Entry) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
 				e.interactTimer = nil
-				if r.entries[e.ID] == e {
+				// Close may have flushed it while this timer waited on
+				// the lock; a clean entry has nothing to write.
+				if e.interactDirty && r.entries[e.ID] == e {
 					r.saveInteractionLocked(e)
 				}
 			})
@@ -72,7 +74,10 @@ func (r *Registry) noteInteractionLocked(e *Entry) {
 // losing one costs only position in the Recent list.
 func (r *Registry) saveInteractionLocked(e *Entry) {
 	e.interactDirty = false
-	e.interactSavedAt = e.lastInteraction
+	// The window runs from the write itself: a timer flush happens after
+	// the stamp it writes, and measuring from the stamp would let the
+	// next write follow too soon.
+	e.interactSavedAt = nowMillis()
 	if err := r.persistEntryLocked(e); err != nil {
 		log.Printf("registry: persist interaction for %s: %v", e.ID, err)
 	}

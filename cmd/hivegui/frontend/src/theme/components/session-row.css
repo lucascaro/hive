@@ -493,6 +493,17 @@
   .hv-session-row__name {
   display: block;
 }
+/* A Recent row whose title moved into the name (titleOnly) has a line 2
+   holding only its project (spec 609). Compact has room for one line,
+   and the title is the one that tells same-project rows apart. */
+:root[data-density='compact'] .hv-session-row__sub[data-project-only] {
+  display: none;
+}
+:root[data-density='compact']
+  .hv-session-row:has(.hv-session-row__sub[data-project-only])
+  .hv-session-row__name {
+  display: block;
+}
 /* The state colours live on the name, so line 1 keeps them whichever
    element is currently line 1. */
 :root[data-density='compact']

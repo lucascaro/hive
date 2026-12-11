@@ -306,7 +306,11 @@ export function SessionRow(p: SessionRowProps) {
         {p.titleOnly && sub ? sub : name}
       </span>
       {p.titleOnly && !p.project ? null : (
-        <span className="hv-session-row__sub" title={sub}>
+        <span
+          className="hv-session-row__sub"
+          title={sub}
+          data-project-only={p.titleOnly ? '' : undefined}
+        >
           {p.project ? (
             <span
               className="hv-session-row__project"

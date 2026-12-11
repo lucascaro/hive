@@ -380,6 +380,38 @@ describe('typing reports an interaction', () => {
     expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
   });
 
+  it('reports A again when B was typed into in between', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    reportInteraction('s-a', 30_000);
+    reportInteraction('s-b', 30_100);
+    reportInteraction('s-a', 30_200);
+    reportInteraction('s-a', 30_300);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
+  });
+
+  it('keeps the rate limit after a failed report', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    note.mockRejectedValueOnce(new Error('no control connection'));
+    reportInteraction('s-x', 40_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    reportInteraction('s-x', 40_100);
+    reportInteraction('s-x', 40_200);
+    expect(note).toHaveBeenCalledTimes(1);
+    reportInteraction('s-x', 41_001);
+    expect(note).toHaveBeenCalledTimes(2);
+  });
+
   it('noteUserInput reports even for a session not asking for attention', () => {
     const note = vi.mocked(bridge.NoteInteraction);
     note.mockClear();

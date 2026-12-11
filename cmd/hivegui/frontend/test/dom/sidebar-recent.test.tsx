@@ -6,7 +6,15 @@
 //
 // Spec 609: the sidebar's Recent sort — one list across projects, newest
 // interaction first, under day headings, with no drag and no project cards.
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   card,
   loadSidebar,
@@ -31,7 +39,14 @@ beforeAll(async () => {
 beforeEach(() => localStorage.clear());
 
 const DAY = 86_400_000;
-const now = Date.now();
+// Local noon today, and the clock held there: fixtures a second or two
+// old must land under Today whatever time the suite runs.
+const now = new Date().setHours(12, 0, 0, 0);
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+});
+afterAll(() => vi.useRealTimers());
 const projects = [
   { id: 'p1', name: 'Alpha', color: '#ff0000' },
   { id: 'p2', name: 'Beta', color: '#00ff00' },
@@ -129,6 +144,28 @@ describe('Recent sidebar sort', () => {
     const hint = (id: string) =>
       row(id).textContent?.match(/\[(\d)\]/)?.[1] ?? null;
     expect(['a2', 'b2', 'a1', 'b1'].map(hint)).toEqual(['1', '2', '3', '4']);
+  });
+
+  it('ranks a group by its newest member even when that member is hidden', () => {
+    // g1 and g2 share a worktree; g2 is the newest but minimized.
+    const wt = { worktree_path: '/w/feat', worktree_branch: 'feat' };
+    seed({
+      projects,
+      sessions: [
+        { ...sess('g1', 'p1', 0, now - 8 * DAY), ...wt },
+        { ...sess('g2', 'p1', 1, now - 1000), ...wt },
+        sess('x', 'p2', 0, now - DAY),
+      ],
+      sidebarSort: 'recent',
+      minimized: new Set(['g2']),
+    });
+    mountSidebar(Sidebar);
+    // Rows and numbers agree: the group is filed by g2's time.
+    expect(rowIds()).toEqual(['g1', 'x']);
+    expect(headings()).toEqual(['Today', 'Yesterday']);
+    const hint = (id: string) =>
+      row(id).textContent?.match(/\[(\d)\]/)?.[1] ?? null;
+    expect(['g1', 'x'].map(hint)).toEqual(['1', '2']);
   });
 
   it('switching back restores the manual order and project state', () => {

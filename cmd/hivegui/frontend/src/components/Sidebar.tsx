@@ -23,9 +23,12 @@
 import { isDefaultIn, labelIn, type Keymap } from '../lib/bindings.js';
 import { isMac } from '../lib/platform.js';
 import {
+  Fragment,
   memo,
+  useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type MouseEvent,
   type ReactNode,
 } from 'react';
@@ -64,8 +67,7 @@ import {
   DAY_BUCKET_LABELS,
   type DayBucket,
   dayBucket,
-  interactionTime,
-  recentOrder,
+  recentUnits,
 } from '../lib/recent-order.js';
 import {
   appStore,
@@ -615,27 +617,38 @@ interface RecentListProps {
 // local calendar-day headings. A shared-worktree group is one unit: it is
 // placed and bucketed by its newest member and keeps its panel. No drag,
 // no project cards: minimize and manual order belong to Project sort.
+// useLocalDay is "now" for the day headings, re-rendering at each local
+// midnight: with no other state change across it, Today's rows would
+// otherwise stay under Today. Next midnight from the local calendar, not
+// now + 24h, so a daylight-saving day is the length it really is.
+function useLocalDay(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const next = new Date(now);
+    next.setHours(24, 0, 0, 0);
+    const t = setTimeout(() => setNow(Date.now()), next.getTime() - now + 50);
+    return () => clearTimeout(t);
+  }, [now]);
+  return Math.max(now, Date.now());
+}
+
 function RecentList(o: RecentListProps) {
-  const now = Date.now();
+  const now = useLocalDay();
   const byId = new Map(o.projects.map((p) => [p.id, p]));
-  const rows = recentOrder(o.sessions).filter(
-    (s) =>
-      !o.minimizedProjects.has(readProjectId(s)) &&
-      (!o.minimizedSessions.has(s.id) || s.id === o.activeId),
-  );
-  // Units: a run of rows sharing a project and a worktree.
-  const units: { pid: string; rows: SessionInfo[]; time: number }[] = [];
-  for (const s of rows) {
-    const pid = readProjectId(s);
-    const last = units.at(-1);
-    const key = worktreeKey(s);
-    if (last && key && last.pid === pid && worktreeKey(last.rows[0]) === key) {
-      last.rows.push(s);
-      last.time = Math.max(last.time, interactionTime(s));
-    } else {
-      units.push({ pid, rows: [s], time: interactionTime(s) });
-    }
-  }
+  const shown = (s: SessionInfo) =>
+    !o.minimizedProjects.has(readProjectId(s)) &&
+    (!o.minimizedSessions.has(s.id) || s.id === o.activeId);
+  // A unit keeps the time it was ranked by even when some members are
+  // hidden: recomputing it from the visible rows would file the unit
+  // under a different heading than numberedSessions() counts it in.
+  const units = recentUnits(o.sessions)
+    .map((u) => ({
+      pid: readProjectId(u.members[0]),
+      key: u.members[0].id,
+      rows: u.members.filter(shown),
+      time: u.time,
+    }))
+    .filter((u) => u.rows.length > 0);
   const sections = new Map<DayBucket, typeof units>();
   for (const u of units) {
     const b = dayBucket(u.time, now);
@@ -666,7 +679,13 @@ function RecentList(o: RecentListProps) {
     if (!list) continue;
     const nodes: ReactNode[] = [];
     for (const u of list) {
-      nodes.push(...renderRows(itemPropsFor(u.pid), u.rows, null).nodes);
+      // Keyed per unit: renderRows keys a worktree group by its path,
+      // which two projects' units could share in one list.
+      nodes.push(
+        <Fragment key={u.key}>
+          {renderRows(itemPropsFor(u.pid), u.rows, null).nodes}
+        </Fragment>,
+      );
     }
     out.push(
       <section

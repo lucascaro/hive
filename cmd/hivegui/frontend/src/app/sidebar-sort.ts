@@ -4,7 +4,7 @@
 
 import { appStore, setSidebarSort } from '../store/store.js';
 import { flashStatus } from './dom.js';
-import { snapshotGridOrder } from './view.js';
+import { snapshotGridOrder } from './selectors.js';
 
 /** Spec 609: switch the sidebar between Project and Recent sort. An open
  * grid re-snapshots its tile order for the new mode, so it neither jumps

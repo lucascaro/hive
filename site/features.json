@@ -307,7 +307,7 @@
   },
   {
     "title": "Sort the sidebar by recent use",
-    "blurb": "Press ⇧⌘R to list every session across projects by when you last worked in it, newest first, under Today, Yesterday and older headings.",
+    "blurb": "The clock button in the sidebar (⇧⌘R, or Ctrl+Alt+Shift+R on Windows and Linux) lists your visible sessions across projects by when you last worked in them, under Today, Yesterday and older headings.",
     "status": "shipped",
     "since": "Unreleased"
   }

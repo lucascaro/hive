@@ -34,7 +34,18 @@ export function interactionTime(s: RecentSession): number {
 // group moves as one unit, placed by its newest member, and keeps its
 // manual member order inside, so a group never reshuffles on its own.
 // Ties break on the first id, so the order is deterministic.
-export function recentOrder<T extends RecentSession>(sessions: T[]): T[] {
+export interface RecentUnit<T> {
+  members: T[];
+  time: number;
+}
+
+// recentUnits is recentOrder before flattening: the ranking units, newest
+// first, each carrying the time it was ranked by. The sidebar files a unit
+// under its day heading by that same time, even when some of its members
+// are hidden, so the rows and the ⌘1–9 numbers can never disagree.
+export function recentUnits<T extends RecentSession>(
+  sessions: T[],
+): RecentUnit<T>[] {
   const byProject = new Map<string, T[]>();
   for (const s of sessions) {
     const pid = s.projectId ?? s.project_id ?? '';
@@ -42,10 +53,10 @@ export function recentOrder<T extends RecentSession>(sessions: T[]): T[] {
     if (bucket) bucket.push(s);
     else byProject.set(pid, [s]);
   }
-  const units: { members: T[]; time: number }[] = [];
+  const units: RecentUnit<T>[] = [];
   for (const list of byProject.values()) {
     const grouped = worktreeGroups(list);
-    const seen = new Map<string, { members: T[]; time: number }>();
+    const seen = new Map<string, RecentUnit<T>>();
     for (const s of clusterSessions(list)) {
       const key = worktreeKey(s);
       const unit = grouped.has(key) ? seen.get(key) : undefined;
@@ -68,7 +79,11 @@ export function recentOrder<T extends RecentSession>(sessions: T[]): T[] {
           ? 1
           : 0),
   );
-  return units.flatMap((u) => u.members);
+  return units;
+}
+
+export function recentOrder<T extends RecentSession>(sessions: T[]): T[] {
+  return recentUnits(sessions).flatMap((u) => u.members);
 }
 
 export type DayBucket = 'today' | 'yesterday' | 'week' | 'older';

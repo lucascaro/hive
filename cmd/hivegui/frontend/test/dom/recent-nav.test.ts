@@ -219,6 +219,43 @@ describe('grid order snapshot', () => {
     view.setView('single');
   });
 
+  it('snapshots a grid the window booted into, once sessions arrive', () => {
+    // A saved grid view is restored without setView.
+    store.resetStore({
+      projectSetsHydrated: true,
+      sidebarSort: 'recent',
+      view: 'grid-all',
+      sessions: [],
+    } as never);
+    sel.ensureGridSnapshot();
+    expect(store.appStore.getState().gridOrder).toBeNull();
+    store.setSessions([sess('a1', 'pa', 0, 100), sess('b1', 'pb', 0, 300)]);
+    sel.ensureGridSnapshot();
+    expect(ids(grid.gridScopeFor('grid-all'))).toEqual(['b1', 'a1']);
+    bump('a1', 9_999);
+    expect(ids(grid.gridScopeFor('grid-all'))).toEqual(['b1', 'a1']);
+    // A reconnect's list keeps the snapshot it already has.
+    sel.ensureGridSnapshot();
+    expect(ids(grid.gridScopeFor('grid-all'))).toEqual(['b1', 'a1']);
+  });
+
+  it('holds the places of sessions created after the grid opened', () => {
+    seedSessions('recent');
+    view.switchTo('b1');
+    view.setView('grid-all');
+    store.addSession(
+      sess('n1', 'pa', 2, 100, { created: '2026-01-01T00:00:01Z' }),
+    );
+    store.addSession(
+      sess('n2', 'pa', 3, 50, { created: '2026-01-01T00:00:02Z' }),
+    );
+    const before = ids(grid.gridScopeFor('grid-all'));
+    expect(before.slice(-2)).toEqual(['n1', 'n2']);
+    bump('n2', 99_999);
+    expect(ids(grid.gridScopeFor('grid-all'))).toEqual(before);
+    view.setView('single');
+  });
+
   it('takes no snapshot in Project sort', () => {
     seedSessions('project');
     view.switchTo('a1');

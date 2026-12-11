@@ -28,6 +28,7 @@ import {
   adHocGridSessions,
   orderedSessions,
   activeProjectId,
+  snapshotGridOrder,
 } from './selectors.js';
 import {
   currentGridLayout,
@@ -145,7 +146,7 @@ export function switchTo(id: string | null) {
     // project than the one currently shown in grid-project mode.
     if (appData().view === 'grid-project' && found) {
       const pid = found.projectId ?? found.project_id;
-      if (pid && pid !== appData().gridProjectId) retargetProjectGrid(pid);
+      if (pid && pid !== appData().gridProjectId) store.setGridProjectId(pid);
     }
     // Before painting: a grid view has no tile for a hidden session, so
     // drop to single first rather than rendering a grid the selection
@@ -274,7 +275,7 @@ export function updateAppTitle() {
 export function switchToProject(pid: string) {
   if (!pid) return;
   store.setCurrentProjectId(pid);
-  if (appData().view === 'grid-project') retargetProjectGrid(pid);
+  if (appData().view === 'grid-project') store.setGridProjectId(pid);
   const sessions = appData()
     .sessions.filter((s) => (s.projectId ?? s.project_id) === pid)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -378,7 +379,7 @@ export function shiftActiveProject(delta: number) {
   const target = firstVisible(sessions);
   withLayout(() => {
     store.setCurrentProjectId(chosen.id);
-    if (appData().view === 'grid-project') retargetProjectGrid(chosen.id);
+    if (appData().view === 'grid-project') store.setGridProjectId(chosen.id);
     if (target) {
       // ensureTerm before setActive: the single-mode layout only shows a
       // tile that already exists, and this path never went through
@@ -486,28 +487,6 @@ export function restoreProject(id: string | null) {
   if (appData().view !== 'single') {
     rebaselineGridReplayCols();
   }
-}
-
-// snapshotGridOrder freezes a grid's tile order while it is open in
-// Recent sort (spec 609): an interaction re-sorts the sidebar live but
-// must not move a tile. Single view, or Project sort, clears it.
-export function snapshotGridOrder(view: ViewMode = appData().view) {
-  store.setGridOrder(null);
-  if (view === 'single' || appData().sidebarSort !== 'recent') return;
-  store.setGridOrder(
-    gridScopeFor(view, appData().gridProjectId || activeProjectId()).map(
-      (s) => s.id,
-    ),
-  );
-}
-
-// retargetProjectGrid points an open project grid at another project.
-// That is a different grid, so its tile order is snapshotted afresh:
-// the old snapshot holds none of the new project's ids, and without one
-// its tiles would follow the live Recent order and move on every keystroke.
-function retargetProjectGrid(pid: string) {
-  store.setGridProjectId(pid);
-  snapshotGridOrder();
 }
 
 // gridWouldTile: whether entering `view` would give a real grid rather

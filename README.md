@@ -458,7 +458,7 @@ take one of the shortcuts above.
 
 Archiving a session has no default key: run **Archive Session** from the command palette. **⇧⌘A** opens the **Archived** section at the bottom of the sidebar, which lists archived sessions newest first, each with a **Restore** button; it starts closed and remembers whether you left it open. Archiving stops the focused session but keeps its worktree and a record that never expires (unlike a close, whose ⌘Z undo lasts 20 closes or 7 days); **Archived Sessions…** (palette) lists them all, with a filter, and brings any one back.
 
-**⇧⌘R** (or the clock button in the sidebar header) switches the sidebar to **Recent**: one list across every project, newest first, grouped under Today, Yesterday, Last 7 days and Older, each row naming its project. A session moves up when you interact with it — typing, a message delivered to it, a prompt, or answering it — never because its agent printed something or because you looked at it. Drag-to-reorder is off in Recent, ⌘1–9 follow the list, and an open grid keeps the order it opened with. The choice is remembered.
+**⇧⌘R** (or the clock button in the sidebar header) switches the sidebar to **Recent**: one list across every project, newest first, grouped under Today, Yesterday, Last 7 days and Older, each row naming its project. Sessions sharing a worktree stay together, ranked by the newest of them, and minimized sessions stay hidden. A session moves up when you interact with it — typing, a message delivered to it, a prompt, or answering it — never because its agent printed something or because you looked at it. Drag-to-reorder is off in Recent, ⌘1–9 follow the list, and an open grid keeps the order it opened with. The choice is remembered.
 
 ### When a session ends
 

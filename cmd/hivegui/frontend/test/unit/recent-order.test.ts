@@ -91,16 +91,18 @@ describe('dayBucket', () => {
   // Local time, pinned to a zone with daylight saving. Node re-reads TZ
   // when it changes, and every Date below is built inside a test.
   const tz = process.env.TZ;
+  const at = (y: number, m: number, d: number, h = 12) =>
+    new Date(y, m - 1, d, h).getTime();
+  // Built after TZ is set: collection runs before beforeAll.
+  let now = 0;
   beforeAll(() => {
     process.env.TZ = 'America/New_York';
+    now = at(2026, 3, 10, 9);
   });
   afterAll(() => {
     if (tz === undefined) delete process.env.TZ;
     else process.env.TZ = tz;
   });
-  const at = (y: number, m: number, d: number, h = 12) =>
-    new Date(y, m - 1, d, h).getTime();
-  const now = at(2026, 3, 10, 9);
 
   it('buckets by local calendar day', () => {
     expect(dayBucket(at(2026, 3, 10, 0), now)).toBe('today');
