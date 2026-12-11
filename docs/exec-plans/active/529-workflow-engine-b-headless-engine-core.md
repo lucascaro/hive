@@ -2931,11 +2931,17 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     `workflows.list` offers the three bundled workflows, `test.start-run`
     does nothing, and a `review-loop` run started with `run.start` ends
     `done` with its sessions archived (spec criterion 2).
-  - **Not done here.** The `seq` contract test (B5) and `agent.usage` wiring
-    are not in this PR. The two prerequisites review §7.5 puts before P4,
-    `explicit-folder-trust` and `repo-local-git-exec-keys`, were not merged
-    when this branch was cut (their specs are at PLAN and TRIAGE): hold the
-    merge until they land or the user waives them.
+  - **`agent.usage` (R5).** `TranscriptState` keeps the message's `usage`;
+    the agent node emits one `agent.usage {session_id, usage}` per change of
+    it during its turn (a `usage` transition, event only, no row change), and
+    a repeated figure is no event (`R5: one agent.usage event per change...`).
+  - **`seq` contract test.** Already present as `test/merge.test.ts` (a
+    `run.nodes` page plus the events after its `last_seq` equals the final
+    node state, B-12); nothing to add.
+  - **Merge hold (user, 2026-12-10).** The two prerequisites review §7.5 puts
+    before P4, `explicit-folder-trust` (#611) and `repo-local-git-exec-keys`,
+    land first. #611 also bumps `DaemonContract` to 45: whichever merges
+    second takes 46.
 
 ## Progress
 

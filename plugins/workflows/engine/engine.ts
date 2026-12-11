@@ -454,6 +454,13 @@ export class Engine {
     return true;
   }
 
+  /** One `agent.usage` event for the node's turn (R5). Not recorded when the node is no longer live. */
+  usageNode(runId: string, key: string, session_id: string, usage: unknown): void {
+    const r = this.#row(runId, key);
+    if (this.#stopping || !r || (r.state !== 'running' && r.state !== 'waiting')) return;
+    this.commit(runId, { t: 'usage', key, session_id, usage });
+  }
+
   /** Reserves an agent turn against the run's cap; false when the cap failed the node. */
   reserveTurn(runId: string, key: string): boolean {
     this.commit(runId, { t: 'turn', key });

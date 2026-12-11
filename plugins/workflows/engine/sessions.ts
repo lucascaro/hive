@@ -27,6 +27,8 @@ export interface TranscriptState {
   result_status: string;
   result?: unknown;
   stop_reason: string;
+  /** The adapter's latest `usage_update` for the current prompt, verbatim (R5). */
+  usage?: unknown;
   /** Whether this message was a whole-transcript snapshot (the answer to GET_ACP_TRANSCRIPT). */
   reset: boolean;
   /** The user turns seen in this epoch, by item id: who sent them and the start of their text (B3c adopts a turn whose ack was lost). */
@@ -220,6 +222,7 @@ export class SessionFeed {
       result_status: typeof m.result_status === 'string' ? m.result_status : '',
       ...(m.result === undefined ? {} : { result: m.result }),
       stop_reason: typeof m.stop_reason === 'string' ? m.stop_reason : '',
+      ...(m.usage === undefined ? {} : { usage: m.usage }),
       ...(p
         ? {
             permission: {

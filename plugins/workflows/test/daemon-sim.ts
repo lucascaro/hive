@@ -44,6 +44,8 @@ export class SimSession {
   result_status = '';
   result: unknown;
   stop_reason = '';
+  /** The adapter's latest usage_update for the turn, as the daemon forwards it. */
+  usage: unknown;
   users: UserItem[] = [];
   /** Items other than user turns the daemon holds: a revived session's replayed agent, tool and plan items, or a notice. */
   others: { id: number; kind: string; text: string }[] = [];
@@ -73,6 +75,7 @@ export class SimSession {
     this.result_status = '';
     this.result = undefined;
     this.stop_reason = '';
+    this.usage = undefined;
     this.users.push({ id: this.prompt_id, origin, text });
     this.send([{ id: this.prompt_id, kind: 'user', origin, text }]);
     return this.prompt_id;
@@ -88,6 +91,7 @@ export class SimSession {
       ...(this.result_status ? { result_status: this.result_status } : {}),
       ...(this.result === undefined ? {} : { result: this.result }),
       ...(this.stop_reason ? { stop_reason: this.stop_reason } : {}),
+      ...(this.usage === undefined ? {} : { usage: this.usage }),
     };
   }
 
