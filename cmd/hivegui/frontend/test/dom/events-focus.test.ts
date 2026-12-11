@@ -380,7 +380,6 @@ describe('typing reports an interaction', () => {
     expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
   });
 
-
   it('noteUserInput reports even for a session not asking for attention', () => {
     const note = vi.mocked(bridge.NoteInteraction);
     note.mockClear();
