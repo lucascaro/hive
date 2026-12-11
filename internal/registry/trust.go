@@ -208,12 +208,21 @@ func worktreeTrusted(projectCwd, wtPath string, granted []string) bool {
 // which cannot run anything without the agent's own permission flow,
 // and agents edit them routinely. Repo git config and git hooks are the
 // git-exec-keys follow-up's (ProjectTrusted), not this table's.
-// .agents is the shared skills folder (.agents/skills: Codex, Gemini,
-// Pi; .agents/plugins/marketplace.json: Codex), and Codex also reads a
-// marketplace from .claude-plugin. Sources are in the plan's decision
-// log.
+// .claude counts at any depth (worktree.AnyDepth): Claude loads skills,
+// which can declare hooks, from a subfolder's .claude/skills once it
+// works there. .agents is the shared skills folder (.agents/skills:
+// Codex, Gemini, Pi; .agents/plugins/marketplace.json: Codex), and
+// Codex also reads a marketplace from .claude-plugin. Sources are in
+// the plan's decision log.
+//
+// Known gaps, by decision: config in the surface that points outside
+// it (Pi's .pi/settings.json extension and skill paths, the plugin
+// folders a Codex marketplace names) is trusted by its pointer, not
+// its target's content; Gemini's .env, read from the cwd up to the
+// repo root, is left out, since a worktree with a copied .env would
+// lose trust.
 var agentConfigSurface = map[agent.ID][]string{
-	agent.IDClaude: {".claude", ".mcp.json"},
+	agent.IDClaude: {worktree.AnyDepth + ".claude", ".mcp.json"},
 	agent.IDCodex:  {".codex", ".agents", ".claude-plugin"},
 	agent.IDPi:     {".pi", ".agents"},
 	agent.IDGemini: {".gemini", ".agents"},

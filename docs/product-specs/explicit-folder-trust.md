@@ -52,3 +52,17 @@ starts, from what is on disk then. A file written into the config
 surface after the check and before the adapter reads it is not seen.
 The window is the adapter's start-up, and writing into it takes local
 access, which the previous paragraph already excludes.
+
+Following config that points outside the compared paths. Pi's
+`.pi/settings.json` can name extension and skill paths anywhere, and a
+Codex marketplace names plugin folders anywhere in the repo. The
+pointer is compared; the content it points at is not.
+
+Gemini's `.env`, read from the working directory up to the repository
+root. It is not compared, because a worktree with a copied `.env` would
+otherwise lose its trust.
+
+Git's `ident` attribute. File content is hashed with the worktree's own
+`.gitattributes`, so `ident` lets `$Id: …$` stand in for a committed
+`$Id$`. Closing that needs `git --attr-source` (2.40+), which Apple's
+bundled git lacks.

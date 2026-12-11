@@ -171,11 +171,14 @@ metadata and reported as `ProjectInfo.folder_trusted`:
   the question showed (`revoked_heads`), and is refused if `HEAD` has
   moved since.
   The surface is the per-agent table `agentConfigSurface` in
-  `internal/registry/trust.go` (`.claude/`, `.mcp.json`, `.codex/`,
-  `.pi/`, `.gemini/`, `.agents/`, `.claude-plugin/`). It is compared
+  `internal/registry/trust.go` (`.claude/` at any depth, since Claude
+  loads a subfolder's `.claude/skills`; `.mcp.json`, `.codex/`, `.pi/`,
+  `.gemini/`, `.agents/`, `.claude-plugin/` at the root). It is compared
   without trusting git's index, which assume-unchanged, skip-worktree,
   sparse checkout or a forged stat can make lie: the trusted commit's
-  tree is listed, the disk is walked, and every file found is hashed.
+  tree is listed, the disk is walked (nested `.claude` folders are found
+  with `git ls-files --cached --others`, which ignores no file), and
+  every file found is hashed.
   Names match case-insensitively, since APFS and NTFS serve `.Claude/` as
   `.claude/`. A symlink or a submodule anywhere in the surface fails. So
   an agent's own commits keep a worktree trusted unless they touch that
@@ -185,7 +188,9 @@ metadata and reported as `ProjectInfo.folder_trusted`:
   executable config), and repo git config and hooks are the git-exec-keys
   follow-up's. Judged at every start, so nothing is recorded per
   worktree. The rule guards against untrusted repository content, not a
-  local actor with a shell. One that was trusted under the old rule and
+  local actor with a shell. Known gaps, by decision: config that points
+  outside the surface (Pi settings paths, Codex marketplace plugin
+  folders), Gemini's `.env`, and git's `ident` attribute. One that was trusted under the old rule and
   fails this one is listed in `revoked_worktrees` until the user answers
   from its row.
 - For a folder Hive owns — exactly a project's folder, or the session's own

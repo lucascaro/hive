@@ -277,6 +277,24 @@ can gate repo-local git exec keys on it without a git call.
     `.env` from the cwd up to the repo root
     (https://geminicli.com/docs/reference/configuration/). Options are in
     the PR.
+- **2026-12-11** — The user decided the open items.
+  - Nested Claude config, option (a): `.claude` counts at any depth,
+    case-insensitively (`worktree.AnyDepth` in the table). The trusted
+    side filters one repo-wide `ls-tree -r`. On disk, names come from
+    `git ls-files --cached --others` with an icase glob, with no
+    excludes, so ignored files count. Each name is then checked on
+    disk and hashed. A symlink, a gitlink, or a nested repository or
+    sparse directory entry (`dir/`) fails, as at the root. Cost: one
+    untracked walk per start, `node_modules` included.
+  - Config that points outside the surface (Pi settings paths, Codex
+    marketplace plugin folders) is a documented gap. It is in the
+    spec's non-goals and `trust.go`.
+  - Gemini's `.env` is left out of the table and documented the same
+    way.
+  - The `ident` attribute ceiling is accepted and documented.
+  - Not covered either: a submodule's own working tree (git does not
+    list inside it). The gitlink is compared, and its content is the
+    pinned commit unless someone edits it locally.
 
 ## Progress
 

@@ -122,9 +122,9 @@ const (
 	modeSymlink = "120000"
 )
 
-// configMatches reports whether the files at paths in the worktree at
-// wtPath, as they are on disk, are exactly the blobs commit base holds
-// there. It never consults the index, which can be told to lie
+// configMatches reports whether the files in the surface paths (see
+// inSurface) in the worktree at wtPath, as they are on disk, are
+// exactly the blobs commit base holds there. It never consults the index, which can be told to lie
 // (assume-unchanged, skip-worktree, sparse checkout, a forged stat):
 // it lists base's tree, walks the disk and hashes what it finds.
 //
@@ -174,50 +174,48 @@ func configMatches(wtPath, base string, paths []string) bool {
 	return true
 }
 
-// inSurface reports whether a repo-root entry name is one of paths,
-// case-insensitively.
-func inSurface(name string, paths []string) bool {
+// AnyDepth prefixes a surface entry matched as a path component at
+// any depth ("**/.claude": Claude loads skills from a subfolder's
+// .claude/skills), not only at the repo root.
+const AnyDepth = "**/"
+
+// inSurface reports whether rel, a repo-relative slash path, lies in
+// the surface paths, case-insensitively.
+func inSurface(rel string, paths []string) bool {
+	comps := strings.Split(rel, "/")
 	for _, p := range paths {
-		if strings.EqualFold(name, p) {
+		if name, ok := strings.CutPrefix(p, AnyDepth); ok {
+			for _, c := range comps {
+				if strings.EqualFold(c, name) {
+					return true
+				}
+			}
+		} else if strings.EqualFold(comps[0], p) {
 			return true
 		}
 	}
 	return false
 }
 
-// treeSurface lists the blobs under paths in commit base, repo-relative
-// slash path → object id. ok is false on a git failure, a symlink or a
-// submodule.
+// treeSurface lists the blobs in the surface in commit base,
+// repo-relative slash path → object id. ok is false on a git failure,
+// a symlink or a submodule.
+// ponytail: one repo-wide ls-tree per check, cheap next to the disk
+// walk; a tree-by-tree descent would only pay off on huge repos.
 func treeSurface(wtPath, base string, paths []string) (map[string]string, bool) {
-	ctx := context.Background()
-	top, err := gitRun(ctx, wtPath, "", "ls-tree", "-z", "--full-tree", base)
+	out, err := gitRun(context.Background(), wtPath, "", "ls-tree", "-r", "-z", "--full-tree", base)
 	if err != nil {
 		return nil, false
 	}
 	want := map[string]string{}
-	for _, e := range lsTree(top) {
+	for _, e := range lsTree(out) {
 		if !inSurface(e.name, paths) {
 			continue
 		}
-		switch {
-		case e.mode == modeGitlink || e.mode == modeSymlink:
-			return nil, false
-		case e.typ == "blob":
-			want[e.name] = e.oid
-		case e.typ == "tree":
-			sub, err := gitRun(ctx, wtPath, "", "ls-tree", "-r", "-z", e.oid)
-			if err != nil {
-				return nil, false
-			}
-			for _, s := range lsTree(sub) {
-				if s.mode == modeGitlink || s.mode == modeSymlink || s.typ != "blob" {
-					return nil, false
-				}
-				want[e.name+"/"+s.name] = s.oid
-			}
-		default:
+		if e.mode == modeGitlink || e.mode == modeSymlink || e.typ != "blob" {
 			return nil, false
 		}
+		want[e.name] = e.oid
 	}
 	return want, true
 }
@@ -238,16 +236,29 @@ func lsTree(out []byte) []treeEntry {
 	return es
 }
 
-// diskSurface lists the regular files under paths in the worktree at
-// wtPath as repo-relative slash paths (a set, as a slice). ok is false
-// if any entry is a symlink or anything but a file or a folder, or the
-// disk cannot be read.
+// diskSurface lists the regular files in the surface in the worktree
+// at wtPath, as repo-relative slash paths. ok is false if any entry is
+// a symlink, a nested repository or anything but a file or a folder,
+// or the disk cannot be read.
+//
+// Repo-root entries are walked directly. Entries at any depth are
+// found by `git ls-files --cached --others` (no --exclude-standard, so
+// ignored files count): the index can lie about a file's content, never
+// about which names it holds, and --others lists every name it lacks.
+// Each name found is then checked on disk, not trusted.
 func diskSurface(wtPath string, paths []string) ([]string, bool) {
 	root, err := os.ReadDir(wtPath)
 	if err != nil {
 		return nil, false
 	}
+	seen := map[string]bool{}
 	var have []string
+	add := func(rel string) {
+		if !seen[rel] {
+			seen[rel] = true
+			have = append(have, rel)
+		}
+	}
 	for _, top := range root {
 		if !inSurface(top.Name(), paths) {
 			continue
@@ -265,12 +276,45 @@ func diskSurface(wtPath string, paths []string) ([]string, bool) {
 			if err != nil {
 				return err
 			}
-			have = append(have, filepath.ToSlash(rel))
+			add(filepath.ToSlash(rel))
 			return nil
 		})
 		if err != nil {
 			return nil, false
 		}
+	}
+	var spec []string
+	for _, p := range paths {
+		if name, ok := strings.CutPrefix(p, AnyDepth); ok {
+			// The folder itself too: a symlink there is listed as a file.
+			spec = append(spec, ":(glob,icase)**/"+name, ":(glob,icase)**/"+name+"/**")
+		}
+	}
+	if len(spec) == 0 {
+		return have, true
+	}
+	// ponytail: --others without excludes walks every untracked tree,
+	// node_modules included, once per check. Prune known-inert folders
+	// if a big worktree makes starts slow.
+	out, err := gitRun(context.Background(), wtPath, "", append([]string{"ls-files", "-z", "--cached", "--others", "--"}, spec...)...)
+	if err != nil {
+		return nil, false
+	}
+	for _, rel := range strings.Split(string(out), "\x00") {
+		if rel == "" || seen[rel] || !inSurface(rel, paths) {
+			continue
+		}
+		if strings.HasSuffix(rel, "/") {
+			return nil, false // a nested repository or a sparse directory: unseen content
+		}
+		fi, err := os.Lstat(filepath.Join(wtPath, filepath.FromSlash(rel)))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue // in the index, not on disk: nothing to load
+		case err != nil, !fi.Mode().IsRegular():
+			return nil, false
+		}
+		add(rel)
 	}
 	return have, true
 }

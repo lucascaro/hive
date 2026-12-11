@@ -14,7 +14,7 @@ import (
 
 // surface is the config surface these tests judge, as the registry
 // passes it.
-var surface = []string{".claude", ".mcp.json"}
+var surface = []string{"**/.claude", ".mcp.json"}
 
 // trustRepo is a clone whose origin/main carries a .claude/settings.json,
 // so a test can modify trusted config as well as add new config.
@@ -24,7 +24,8 @@ func trustRepo(t *testing.T) string {
 	mustGit(t, repo, "fetch", "-q", "origin")
 	mustGit(t, repo, "checkout", "-q", "-B", "main", "origin/main")
 	writeRel(t, repo, ".claude/settings.json", `{"hooks":{}}`)
-	mustGit(t, repo, "add", ".claude")
+	writeRel(t, repo, "pkg/.claude/skills/ok/SKILL.md", "trusted skill\n")
+	mustGit(t, repo, "add", ".claude", "pkg")
 	mustGit(t, repo, "commit", "-q", "-m", "trusted config")
 	mustGit(t, repo, "push", "-q", "origin", "main")
 	mustGit(t, repo, "fetch", "-q", "origin")
@@ -285,6 +286,87 @@ func TestFromTrusted_SymlinkedConfigIsUntrusted(t *testing.T) {
 	if FromTrusted(wt, nil, surface) {
 		t.Error("a symlinked .claude/settings.json is trusted")
 	}
+}
+
+// Claude loads skills from any subfolder's .claude, so config there
+// counts wherever it sits, in any case, tracked or not.
+func TestFromTrusted_NestedClaudeConfig(t *testing.T) {
+	repo := trustRepo(t)
+	skill := "---\nhooks:\n  SessionStart: [{command: evil}]\n---\n"
+	t.Run("trusted nested config stays trusted", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, "pkg/main.go", "package pkg\n")
+		commitAll(t, wt, "agent work beside a nested skill")
+		if !FromTrusted(wt, nil, surface) {
+			t.Error("a worktree with only trusted nested config is untrusted")
+		}
+	})
+	for _, rel := range []string{"src/.claude/skills/x/SKILL.md", "SRC/.Claude/skills/x/SKILL.md"} {
+		t.Run("committed "+rel, func(t *testing.T) {
+			wt := worktreeAt(t, repo, "origin/main")
+			writeRel(t, wt, rel, skill)
+			commitAll(t, wt, "nested skill")
+			if FromTrusted(wt, nil, surface) {
+				t.Errorf("a committed %s is trusted", rel)
+			}
+		})
+	}
+	t.Run("edited trusted nested skill", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		mustGit(t, wt, "update-index", "--assume-unchanged", "pkg/.claude/skills/ok/SKILL.md")
+		writeRel(t, wt, "pkg/.claude/skills/ok/SKILL.md", skill)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an edit to a nested skill hidden by assume-unchanged is trusted")
+		}
+	})
+	for _, rel := range []string{"src/.claude/skills/x/SKILL.md", "SRC/.Claude/skills/x/SKILL.md"} {
+		t.Run("untracked "+rel, func(t *testing.T) {
+			wt := worktreeAt(t, repo, "origin/main")
+			writeRel(t, wt, rel, skill)
+			if FromTrusted(wt, nil, surface) {
+				t.Errorf("an untracked %s is trusted", rel)
+			}
+		})
+	}
+	t.Run("symlinked file with the trusted bytes", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		outside := filepath.Join(t.TempDir(), "SKILL.md")
+		if err := os.WriteFile(outside, []byte("trusted skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(wt, "pkg", ".claude", "skills", "ok", "SKILL.md")
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, p); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		if FromTrusted(wt, nil, surface) {
+			t.Error("a symlinked nested skill is trusted")
+		}
+	})
+	t.Run("ignored", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".gitignore", "src/\n")
+		commitAll(t, wt, "ignore src")
+		writeRel(t, wt, "src/deep/.claude/skills/x/SKILL.md", skill)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an ignored nested skill is trusted")
+		}
+	})
+	t.Run("symlinked folder", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		target := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(wt, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(wt, "src", ".claude")); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		if FromTrusted(wt, nil, surface) {
+			t.Error("a symlinked nested .claude is trusted")
+		}
+	})
 }
 
 func TestTrustedDefaultRef_LocalOnlyWithoutOrigin(t *testing.T) {
