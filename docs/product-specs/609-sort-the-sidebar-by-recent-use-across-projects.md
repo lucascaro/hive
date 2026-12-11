@@ -5,7 +5,7 @@ type: enhancement
 complexity: L
 priority: P2
 pr: 618
-stage: REVIEW
+stage: GATE
 ---
 
 # Sort the sidebar by recent use across projects
