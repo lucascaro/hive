@@ -30,10 +30,6 @@ export function interactionTime(s: RecentSession): number {
   return Number.isNaN(c) ? 0 : c;
 }
 
-// recentOrder sorts sessions newest-interaction first. A shared-worktree
-// group moves as one unit, placed by its newest member, and keeps its
-// manual member order inside, so a group never reshuffles on its own.
-// Ties break on the first id, so the order is deterministic.
 export interface RecentUnit<T> {
   members: T[];
   time: number;
@@ -82,6 +78,10 @@ export function recentUnits<T extends RecentSession>(
   return units;
 }
 
+// recentOrder sorts sessions newest-interaction first. A shared-worktree
+// group moves as one unit, placed by its newest member, and keeps its
+// manual member order inside, so a group never reshuffles on its own.
+// Ties break on the first id, so the order is deterministic.
 export function recentOrder<T extends RecentSession>(sessions: T[]): T[] {
   return recentUnits(sessions).flatMap((u) => u.members);
 }

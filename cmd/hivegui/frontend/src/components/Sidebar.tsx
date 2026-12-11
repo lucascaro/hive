@@ -613,10 +613,6 @@ interface RecentListProps {
   ideas: IdeaInfo[];
 }
 
-// Every project's sessions in one list, newest interaction first, under
-// local calendar-day headings. A shared-worktree group is one unit: it is
-// placed and bucketed by its newest member and keeps its panel. No drag,
-// no project cards: minimize and manual order belong to Project sort.
 // useLocalDay is "now" for the day headings, re-rendering at each local
 // midnight: with no other state change across it, Today's rows would
 // otherwise stay under Today. Next midnight from the local calendar, not
@@ -632,6 +628,10 @@ function useLocalDay(): number {
   return Math.max(now, Date.now());
 }
 
+// Every project's sessions in one list, newest interaction first, under
+// local calendar-day headings. A shared-worktree group is one unit: it is
+// placed and bucketed by its newest member and keeps its panel. No drag,
+// no project cards: minimize and manual order belong to Project sort.
 function RecentList(o: RecentListProps) {
   const now = useLocalDay();
   const byId = new Map(o.projects.map((p) => [p.id, p]));

@@ -420,3 +420,27 @@ describe('typing reports an interaction', () => {
     expect(note).toHaveBeenCalledWith('sess-8');
   });
 });
+
+// Spec 609: a window that boots straight into its saved grid view never
+// runs setView, so the session list is what freezes the grid's order.
+describe('session:list freezes a booted Recent grid', () => {
+  it('takes the snapshot when the first list arrives', async () => {
+    const store = await import('../../src/store/store.js');
+    store.appStore.setState({
+      sidebarSort: 'recent',
+      view: 'grid-all',
+      gridOrder: null,
+    });
+    emit(
+      'session:list',
+      JSON.stringify({
+        sessions: [
+          { id: 'g-old', last_interaction: 100 },
+          { id: 'g-new', last_interaction: 200 },
+        ],
+      }),
+    );
+    expect(store.appStore.getState().gridOrder).toEqual(['g-new', 'g-old']);
+    store.appStore.setState({ view: 'single', gridOrder: null });
+  });
+});
