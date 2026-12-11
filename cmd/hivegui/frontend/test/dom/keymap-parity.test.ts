@@ -293,7 +293,11 @@ const SWEPT = KEY_SCOPES.map((s) => s.id).filter(
     id !== 'find-box' &&
     id !== 'acp-prompt' &&
     id !== 'plugins' &&
-    id !== 'shortcut-capture',
+    id !== 'shortcut-capture' &&
+    // The Workflows scopes (spec 530) postdate the pre-478 matchers too;
+    // key-scopes.test.ts and every-shortcut.spec.ts hold them.
+    id !== 'workflow-trust' &&
+    id !== 'workflows',
 );
 
 // The approved deltas. Each returns true when this cell is one the spec
@@ -395,6 +399,21 @@ const APPROVED_477 = {
     e.key === 'Enter' &&
     was === null &&
     now === 'choice-dialog.confirm',
+  // AR (spec 608): ⇧⌘A / Ctrl+Alt+Shift+A are new, naming the sidebar's
+  // Archived toggle. Nothing ran on them before.
+  AR: (
+    s: string,
+    e: Ev,
+    mac: boolean,
+    was: string | null,
+    now: string | null,
+  ) =>
+    s === 'app' &&
+    /^a$/i.test(e.key) &&
+    e.shiftKey &&
+    (mac ? e.metaKey && !e.altKey : e.ctrlKey && e.altKey) &&
+    was === null &&
+    now === 'toggle-archived',
   M: (
     s: string,
     _e: Ev,
@@ -411,7 +430,7 @@ describe('key bindings vs the pre-478 matchers', () => {
   const seen: Record<
     keyof typeof APPROVED | keyof typeof APPROVED_477,
     number
-  > = { A: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
+  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
   const unexpected: string[] = [];
 
   for (const mac of [true, false]) {
@@ -443,6 +462,7 @@ describe('key bindings vs the pre-478 matchers', () => {
 
   it('each approved delta actually occurs', () => {
     expect(seen.A).toBeGreaterThan(0);
+    expect(seen.AR).toBeGreaterThan(0);
     expect(seen.B).toBeGreaterThan(0);
     expect(seen.C).toBeGreaterThan(0);
     expect(seen.D).toBeGreaterThan(0);

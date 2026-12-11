@@ -59,7 +59,7 @@ Tests use the `internal/acp/acptest` fake adapter, never a real agent.
    - `session/request_permission` becomes `node.waiting` with reason `permission`. When the permission is answered and the node keeps running, a `node.resumed` event ends the wait.
    - A mode is never above the user's per-agent ceiling.
      - The daemon **refuses** a mode above it; it never clamps.
-     - The engine checks the ceiling before the run, and always sends an explicit mode: the node's, or the least permissive one when the node names none.
+     - The engine checks the ceiling before the run, and always sends an explicit mode: the node's, or the least permissive one when the node names none. The one exception is the reserved, agent-neutral mode `ceiling`, sent as the empty mode the daemon resolves to the user's own ceiling (P1, finding F2 of the 2026-12 engine review, PR #607).
    - When a run ends, its node sessions are archived.
 7. **Caps and cancel.**
    - 32 map copies and 50 agent turns per run fail the run, naming the cap.

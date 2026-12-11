@@ -195,3 +195,32 @@ describe('layout spellings of an overridden default', () => {
     expect(effectiveFor(km, true).displaced).toEqual([]);
   });
 });
+
+// Spec 608: the sidebar's Archived section. ⇧⌘A on macOS; elsewhere the
+// Alt joins, because Ctrl+Shift+A is the terminal's (RESERVED_CHORDS).
+describe('toggle-archived default chord', () => {
+  it('is ⇧⌘A on macOS and Ctrl+Alt+Shift+A elsewhere', () => {
+    expect(
+      runs({}, key('A', { metaKey: true, shiftKey: true, code: 'KeyA' }), true),
+    ).toBe('toggle-archived');
+    expect(
+      runs(
+        {},
+        key('A', { ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyA' }),
+        false,
+      ),
+    ).toBe('toggle-archived');
+    expect(
+      runs(
+        {},
+        key('A', { ctrlKey: true, shiftKey: true, code: 'KeyA' }),
+        false,
+      ),
+    ).not.toBe('toggle-archived');
+  });
+
+  it('collides with no other default', () => {
+    expect(effectiveFor({}, true).displaced).not.toContain('toggle-archived');
+    expect(effectiveFor({}, false).displaced).not.toContain('toggle-archived');
+  });
+});

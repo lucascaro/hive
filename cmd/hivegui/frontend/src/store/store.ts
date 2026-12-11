@@ -73,6 +73,7 @@ export const SIDEBAR_MIN_WIDTH = 220;
 export const SIDEBAR_MAX_WIDTH = 480;
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'hive.sidebarWidth';
 export const ACTIVITY_PANEL_STORAGE_KEY = 'hive.activityPanel';
+export const SHOW_ARCHIVED_STORAGE_KEY = 'hive.showArchived';
 export const FONT_SIZE_STORAGE_KEY = 'hive.fontSize';
 
 export interface AppData {
@@ -151,6 +152,9 @@ export interface AppData {
   // Spec 518: every archived session, newest first, as the daemon last
   // listed them. Refreshed by archived:list, never edited locally.
   archived: ArchivedSessionInfo[];
+  // Spec 608: whether the sidebar's Archived section is open. Persisted;
+  // off by default, so archived sessions stay out of sight until asked for.
+  showArchived: boolean;
   // Every installed plugin, sorted by id. Listed once per control
   // connection (boot and reconnect, main.tsx / events.ts); PLUGIN_EVENT
   // keeps it current in between.
@@ -198,6 +202,7 @@ export type ModalId =
   | 'project-editor'
   | 'command-palette'
   | 'worktrees'
+  | 'workflows'
   | 'quick-idea'
   | 'idea-inbox'
   | 'message-session'
@@ -218,6 +223,8 @@ export type ModalEntry =
   | { id: 'project-editor'; seq: number; editing: ProjectInfo | null }
   | { id: 'command-palette'; mode?: 'commands' | 'sessions'; seq: number }
   | { id: 'worktrees'; seq: number; projectId: string; projectName: string }
+  // Spec 530. The view inside it (list, trust, review, run) is store/workflows.ts.
+  | { id: 'workflows'; seq: number; projectId: string; projectName: string }
   // The capture sheet's project is a draft the user can change, so the
   // entry carries only what it opens ON: the project the focused
   // session is in, or the default project when there is none.
@@ -302,7 +309,12 @@ export interface BootStateView {
   onRetry: (() => void) | null;
 }
 
-export type BannerSlot = 'undo-close' | 'folder-trust' | 'daemon' | 'update';
+export type BannerSlot =
+  | 'undo-close'
+  | 'folder-trust'
+  | 'daemon'
+  | 'update'
+  | 'workflow';
 
 // Per-action overrides, keyed by the action id the component declares.
 // Only what actually varies at runtime lives here.
@@ -557,6 +569,7 @@ function initialData(): AppData {
       'undo-close': EMPTY_BANNER,
       'folder-trust': EMPTY_BANNER,
       daemon: EMPTY_BANNER,
+      workflow: EMPTY_BANNER,
       // The primary action starts hidden — same as the old markup's
       // display:none default for a banner with nothing to act on.
       // renderUpdateAction reveals it once there is something to do.
@@ -570,6 +583,7 @@ function initialData(): AppData {
     worktreesPayload: null,
     ideas: [],
     archived: [],
+    showArchived: readStorage(SHOW_ARCHIVED_STORAGE_KEY) === '1',
     plugins: [],
     agentColors: new Map(),
     agentImagePasteKeys: new Map(),
@@ -1403,6 +1417,11 @@ export function setAgentImagePasteKeys(
 
 export function setArchived(archived: ArchivedSessionInfo[]): void {
   set({ archived: archived || [] });
+}
+
+export function setShowArchived(on: boolean): void {
+  writeStorage(SHOW_ARCHIVED_STORAGE_KEY, on ? '1' : '0');
+  set({ showArchived: on });
 }
 
 export function setIdeas(ideas: IdeaInfo[]): void {

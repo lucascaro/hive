@@ -38,6 +38,7 @@ import { createPortal } from 'react-dom';
 import { PendingPrompt } from './PendingPrompt.js';
 import { PluginBanner, PluginSurfaces } from './PluginSurfaces.js';
 import type { ReactNode } from 'react';
+import { ArchivedSection } from './ArchivedSection.js';
 import { mustEl } from '../app/el.js';
 import { confirmAndDeleteProject } from '../app/actions.js';
 import { refocusActiveTerm, setFocusedTile } from '../app/focus.js';
@@ -75,6 +76,7 @@ import { Launcher } from './modals/Launcher.js';
 import { ProjectEditor } from './modals/ProjectEditor.js';
 import { Settings } from './modals/Settings.js';
 import { Worktrees } from './modals/Worktrees.js';
+import { Workflows } from './modals/Workflows.js';
 import { WhatsNew } from './modals/WhatsNew.js';
 import { BuildLog } from './modals/BuildLog.js';
 
@@ -113,6 +115,7 @@ export function App(): ReactNode {
   const launcher = mustEl('launcher');
   const settings = mustEl('settings');
   const worktrees = mustEl('worktrees');
+  const workflows = mustEl('workflows');
   const projectEditor = mustEl('project-editor');
   const helpOverlay = mustEl('help-overlay');
   const helpModal = mustEl('help-modal');
@@ -131,6 +134,7 @@ export function App(): ReactNode {
         <Sidebar {...sidebarCallbacks} trayEl={mustEl('minimized-projects')} />,
         projects,
       )}
+      {createPortal(<ArchivedSection />, mustEl('archived-sessions-sidebar'))}
       {/* The sidebar header's three icon controls. Portals of its own
           rather than props of the tree above: they land in index.html's
           <header>, a sibling of #projects. Renders null when there is no
@@ -178,6 +182,7 @@ export function App(): ReactNode {
       )}
       {createPortal(<Settings root={settings} />, settings)}
       {createPortal(<Worktrees root={worktrees} />, worktrees)}
+      {createPortal(<Workflows root={workflows} />, workflows)}
       {createPortal(<ProjectEditor root={projectEditor} />, projectEditor)}
       {createPortal(<HelpOverlay root={helpOverlay} />, helpOverlay)}
       {createPortal(<Help root={helpModal} />, helpModal)}

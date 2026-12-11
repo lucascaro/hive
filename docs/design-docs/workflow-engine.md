@@ -1453,8 +1453,13 @@ has no way to push its own events to GUI clients.
   - **Fan-out.** Map copies branch from the same base. The node after a map
     runs in a merge worktree where the engine merges the copies' branches; a
     conflict fails that node and surfaces to the user.
-  - **Cleanup.** Hive's dirty-worktree refusal (`ErrWorktreeDirty`) applies
-    unchanged.
+  - **Cleanup.** When a run is done, failed or cancelled, the engine archives
+    every node session (restorable; an agent's worktree goes with it),
+    except one the user has taken over, which stays open, and
+    removes, without force, the worktrees no session was in. The failing
+    node's worktree and a conflicted merge stay, branches always stay, and
+    Hive's dirty-worktree refusal (`ErrWorktreeDirty`) applies unchanged: a
+    refused worktree is listed in the run's `kept_worktrees`.
 - **Cancellation and timeouts.**
   - Cancelling a run, or a node passing `timeout_s`, sends ACP's
     `session/cancel` and waits up to 10 s for `stopReason: cancelled`, then
@@ -1478,7 +1483,11 @@ has no way to push its own events to GUI clients.
     Every agent node names its mode. `validate` refuses a mode the catalog
     doesn't list, and the daemon caps it at the user's per-agent setting (trust
     model rule 3). With no mode given, the catalog's least-permissive default
-    is used, which is `read-only` for Codex.
+    is used, which is `read-only` for Codex. The reserved mode `ceiling` is
+    agent-neutral: it means the user's own maximum for that agent, sent to the
+    daemon as an empty `acp_mode`, which the daemon resolves to the ceiling at
+    create. A node that must write (an implementer) names `ceiling`, so one
+    workflow works with whichever agent the user picks for the role.
   - **F5, Pi ignores `mcpServers`.** Pi gets `submit_result` through Hive's Pi
     extension, as 496 built it. Pi nodes run only where the user allows
     unattended tool use.

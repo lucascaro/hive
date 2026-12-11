@@ -444,6 +444,7 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌘1–9 | Jump to nth session |
 | ⌘= / ⌘- / ⌘0 | Font size up / down / reset |
 | ⌘S | Toggle sidebar |
+| ⇧⌘A | Show or hide the sidebar's Archived section (Ctrl+Alt+Shift+A on Windows and Linux) |
 | ⌘J / ⇧⌘J | Agent activity: the inspector panel beside the terminal (single view) or the activity grid (grid) / go to the activity grid from any view. Ctrl+Shift+J / Ctrl+Alt+Shift+J on Windows and Linux, where Ctrl+J is the terminal's newline |
 | ⌘F | Find in the active session. On a normal shell it searches the terminal's scrollback and highlights in place; on a full-screen agent (Claude, Pi), where the terminal keeps no scrollback, it searches that session's transcript on disk instead — so it finds text that scrolled away long ago. Search runs bottom-up: the first match is the most recent, Enter steps to older ones, Shift+Enter to newer. Ctrl+Shift+F on Windows and Linux, where Ctrl+F is the shell's forward-char |
 | ⌘-click / ⇧⌘-click | On a file path or a `file://` URL in a session: open it with the OS default app / open it in the editor set in Settings › Appearance, at the clicked `:line:col`. A file the OS would *run* (an app, a script, an installer) is revealed in the file manager instead of opened. Relative paths resolve against the session's worktree or project directory. Ctrl replaces ⌘ on Windows and Linux |
@@ -454,7 +455,7 @@ Plugins can add their own shortcuts; they are listed under **Plugins**
 in that overlay and beside their commands in the palette, and can never
 take one of the shortcuts above.
 
-Archiving has no default key: run **Archive Session** or **Archived Sessions…** from the command palette. Archiving stops the focused session but keeps its worktree and a record that never expires (unlike a close, whose ⌘Z undo lasts 20 closes or 7 days); **Archived Sessions…** lists them all, with a filter, and brings any one back.
+Archiving a session has no default key: run **Archive Session** from the command palette. **⇧⌘A** opens the **Archived** section at the bottom of the sidebar, which lists archived sessions newest first, each with a **Restore** button; it starts closed and remembers whether you left it open. Archiving stops the focused session but keeps its worktree and a record that never expires (unlike a close, whose ⌘Z undo lasts 20 closes or 7 days); **Archived Sessions…** (palette) lists them all, with a filter, and brings any one back.
 
 ### When a session ends
 

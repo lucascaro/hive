@@ -20,13 +20,30 @@ const PATTERNS: RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9]{36,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
   /\bsk-[A-Za-z0-9_-]{20,}/g,
+  // Stripe secret and restricted keys.
+  /\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}/g,
+  // A Google API key: AIza and 35 more.
+  /\bAIza[0-9A-Za-z_-]{35}(?![\w-])/g,
+  // A JWT: three base64url segments, the first a JSON header.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /\bxox[abpr]-[A-Za-z0-9-]{10,}/g,
   /Authorization["']?\s*[:=]\s*\S+.*/gi,
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi,
   /["']?\b(?:auth_?token|access_?token|api_?key|secret|token)["']?\s*[:=]\s*["'][^"'\s]{8,}["']/gi,
-  // Credentials in a URL: scheme://user:password@host.
-  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/gi,
+  // Credentials in a URL: scheme://user:password@host. The scheme is bounded: unbounded, a long run of `a-a-…` rescans from every word boundary (quadratic).
+  /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]+:[^\s/@]+@/gi,
 ];
+
+// An unquoted or quoted `KEY=value`, as `env`, a .env file, a flag or a query
+// string prints it. Only the value is replaced, so the text still says which
+// variable it was, and only when the key names a secret: it ends in api key,
+// access key, secret key, token or password, or has a `secret` segment.
+// `PATH=`, `NODE_ENV=` or `max_tokens=` stay. The test is in the pattern, not
+// the callback, so a key that is not a secret consumes nothing and
+// `FLAGS=--api-key=…` is still caught. The key is bounded so the scan stays
+// linear; a value the patterns above already replaced is not counted twice.
+const ASSIGNMENT =
+  /\b([\w.-]{0,63}?(?:api[_-]?key|access[_-]?key|secret[_-]?key|token|passw(?:or)?d|secret(?:[_.-][\w.-]{0,40})?))=(["']?)(?!\[redacted\])[^\s"'&;]{8,}/gi;
 
 export function redactString(s: string): { text: string; count: number } {
   let count = 0;
@@ -37,6 +54,10 @@ export function redactString(s: string): { text: string; count: number } {
       return MARK;
     });
   }
+  text = text.replace(ASSIGNMENT, (_, key: string, quote: string) => {
+    count++;
+    return `${key}=${quote}${MARK}`;
+  });
   return { text, count };
 }
 

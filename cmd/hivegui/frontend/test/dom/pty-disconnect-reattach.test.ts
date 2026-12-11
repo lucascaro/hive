@@ -34,6 +34,8 @@ vi.mock('../../src/bridge.js', () => {
   const fn = () => vi.fn(() => Promise.resolve());
   return {
     ConnectControl: fn(),
+    // archived:list refetches on session events (spec 608).
+    ListArchivedSessions: fn(),
     OpenSession: (id: string, cols: number, rows: number) =>
       OpenSession(id, cols, rows),
     CloseAttach: fn(),

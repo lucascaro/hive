@@ -4,7 +4,7 @@ title: "Workflow engine: review the design against reality, then finish it"
 type: enhancement
 complexity: L
 priority: P1
-stage: PLAN
+stage: IMPLEMENT
 ---
 
 # Workflow engine: review the design against reality, then finish it
@@ -39,3 +39,28 @@ The user wants the engine reviewed and finished. The review comes first, because
 
 ## Open questions
 Which of the remaining B3a, B3d, B4 and B5 items survive the review. How phase C's GUI fits the context sidebar redesign; probably a tab there.
+
+## Decision log
+- **2026-12-09:** The review pass (Desired behavior, step 1) is done. The report is [workflow-engine-review-2026-12](../design-docs/workflow-engine-review-2026-12.md). It finds that "bundled workflow" is not in the design: every workflow is a user `.ts` file, which needs all of B4. It proposes shipping pre-emitted IR instead, which takes B4 off the critical path. It also lists seven verified findings, among them an unstripped `HIVE_WF_TEST_SEAM`, which blocks B5, and a default agent mode that cannot write files. It ends with ten decisions. **All ten decisions are pending the user.** No phase starts until they are made.
+- **2026-12-10:** The user made all ten decisions; they are recorded in §7 of the report. The stage moves from PLAN to IMPLEMENT. The plan of record is the report's §5 phase sequence. The B exec plan supplies detail where it still holds.
+
+  The decisions:
+  1. **Finish line: both, in one milestone.** Bundled pre-built IR comes first and needs no B4. User `.ts` workflows with full B4 follow: trust and a sandboxed build, with their own `/security-review`.
+  2. **Bundled workflow config.** The agent for each role comes from a picker. Write mode uses a new `"ceiling"` token. The check command comes from a start-form input, shown verbatim.
+  3. **Node floor: stays at 26,** because B4 needs it.
+  4. **tsgo: cut.**
+  5. **Git drivers (B-10b, F3): folded into `repo-local-git-exec-keys.md`,** using its option 3 (trust-gated). That depends on `explicit-folder-trust.md`. Both land before the embed phase.
+  6. **Windows: v1 refuses check nodes.**
+  7. **#543: merges dark now,** with its five visible entry points removed. P3 reworks its start flow and P4 turns it back on.
+  8. **Run retention: later.** At most, a `run.delete` topic in a GUI phase.
+  9. **GUI placement: #543's modal stays.**
+  10. **B3a in P1: only F4 and F5.**
+
+  The phase sequence, one PR each:
+  1. **P1 hardening:** F2, F4, F5, F6.
+  2. **P2 run end:** B3d, narrowed.
+  3. **P3 bundled IR:** `workflows.list` and `run.start`, plus the GUI start flow.
+  4. **`explicit-folder-trust`.**
+  5. **`repo-local-git-exec-keys`,** trust-gated.
+  6. **P4 embed:** F1, the DaemonContract bump, docs, e2e-real, and the GUI entry points back on.
+  7. **P5 user `.ts` workflows:** B4 minus tsgo.

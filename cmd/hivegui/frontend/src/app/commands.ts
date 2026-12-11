@@ -93,10 +93,15 @@ import {
   toggleArchivedSessions,
 } from './modals/archived-sessions.js';
 import { closeMessageSession } from './modals/message-session.js';
-import { archiveActiveSession } from './archive.js';
+import { archiveActiveSession, toggleShowArchived } from './archive.js';
 import { dismissSettings, openSettings } from './modals/settings.js';
 import { openWhatsNew, closeWhatsNew } from './modals/whats-new.js';
 import { closeWorktrees } from './modals/worktrees.js';
+import {
+  toggleWorkflows,
+  trustConfirmKey,
+  workflowsBack,
+} from './workflows.js';
 import { closeSessionView } from './plugin-host.js';
 import { orderedSessions, activeCwd } from './selectors.js';
 import { isModalOpen } from '../store/store.js';
@@ -161,6 +166,10 @@ const PALETTE: readonly Command[] = [
     title: 'Worktrees…',
     run: () => openWorktreesForActiveProject(),
   },
+  // Workflows (spec 530) ships dark until the engine is bundled: no
+  // title (so not in the palette), no default chord, no menu item and no
+  // help row. The embed phase restores all four.
+  { id: 'workflows', run: () => toggleWorkflows() },
   { id: 'whats-new', title: "What's New…", run: () => openWhatsNew() },
   { id: 'help', title: 'Help…', run: () => openHelp() },
   // About lives in the Help modal (its last section); this is the palette
@@ -225,6 +234,13 @@ const PALETTE: readonly Command[] = [
     id: 'archived-sessions',
     title: 'Archived Sessions…',
     run: () => toggleArchivedSessions(),
+  },
+  // Spec 608: the sidebar's Archived section. Unlike the two above it
+  // has a default chord, so it has a help row and a README row too.
+  {
+    id: 'toggle-archived',
+    title: 'Toggle Archived Section in Sidebar',
+    run: () => toggleShowArchived(),
   },
   {
     id: 'reopen-closed-session',
@@ -370,6 +386,10 @@ const UNLISTED: readonly Command[] = [
   { id: 'command-palette.close', run: () => closeCommandPalette() },
   { id: 'settings.close', run: () => dismissSettings() },
   { id: 'worktrees.close', run: () => closeWorktrees() },
+  // Back one view, or close from the list.
+  { id: 'workflows.close', run: () => workflowsBack() },
+  { id: 'workflow-trust.confirm', run: () => trustConfirmKey() },
+  { id: 'workflow-trust.cancel', run: () => workflowsBack() },
   { id: 'quick-idea.close', run: () => closeQuickIdea() },
   { id: 'message-session.close', run: () => closeMessageSession() },
   { id: 'archived-sessions.close', run: () => closeArchivedSessions() },

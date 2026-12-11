@@ -61,6 +61,70 @@ test('redaction: one case per pattern, and a count', () => {
   assert.equal(redactString('Authorization: Bearer x\nnext line stays').text, '[redacted]\nnext line stays', 'the header, not the line after it');
 });
 
+test('redaction: a KEY=value whose key names a secret keeps the key and loses the value', () => {
+  const v = 'abcd1234efgh5678';
+  const cases: [string, string][] = [
+    [`API_KEY=${v}`, 'API_KEY=[redacted]'],
+    [`export OPENAI_API_KEY=${v}`, 'export OPENAI_API_KEY=[redacted]'],
+    [`password=${v}`, 'password=[redacted]'],
+    [`DB_PASSWD=${v}`, 'DB_PASSWD=[redacted]'],
+    [`AWS_SECRET_ACCESS_KEY=${v}`, 'AWS_SECRET_ACCESS_KEY=[redacted]'],
+    [`NPM_TOKEN=${v}`, 'NPM_TOKEN=[redacted]'],
+    [`CLIENT_SECRET=${v}`, 'CLIENT_SECRET=[redacted]'],
+    [`MY_SECRET_THING=${v}`, 'MY_SECRET_THING=[redacted]'],
+    [`--api-key=${v}`, '--api-key=[redacted]'],
+    [`spring.datasource.password=${v}`, 'spring.datasource.password=[redacted]'],
+    [`https://x.test/?a=1&access_token=${v}&b=2`, 'https://x.test/?a=1&access_token=[redacted]&b=2'],
+    [`PASSWORD="${v}"`, 'PASSWORD="[redacted]"'],
+    [`secretKey=${v}`, 'secretKey=[redacted]'],
+    // A key that is not a secret must not swallow one that follows it.
+    [`FLAGS=--api-key=${v}`, 'FLAGS=--api-key=[redacted]'],
+    [`PATH=/usr/bin:API_TOKEN=${v}`, 'PATH=/usr/bin:API_TOKEN=[redacted]'],
+  ];
+  for (const [input, want] of cases) assert.deepEqual(redactString(input), { text: want, count: 1 }, input);
+  // A value a pattern already replaced is counted once.
+  assert.deepEqual(redactString(`GITHUB_TOKEN=ghp_${'a'.repeat(36)}`), { text: 'GITHUB_TOKEN=[redacted]', count: 1 });
+});
+
+test('redaction: Stripe keys, Google API keys and JWTs', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+  const cases: [string, string][] = [
+    [`sk_live_${'a1'.repeat(12)}`, 'a Stripe live key'],
+    [`sk_test_${'b2'.repeat(12)}`, 'a Stripe test key'],
+    [`rk_live_${'c3'.repeat(12)}`, 'a Stripe restricted key'],
+    [`AIza${'Sy-_9'.repeat(7)}`, 'a Google API key'],
+    [jwt, 'a JWT'],
+  ];
+  for (const [secret, what] of cases) assert.deepEqual(redactString(`before ${secret} after`), { text: 'before [redacted] after', count: 1 }, what);
+});
+
+test('redaction leaves ordinary text alone', () => {
+  const plain = [
+    'max_tokens=4096',
+    'TOKEN_COUNT=12345678',
+    'PASSWORD_MIN_LENGTH=12345678',
+    'PATH=/usr/local/bin:/usr/bin',
+    'NODE_ENV=production',
+    'HOME=/Users/someone/projects',
+    'tokenizer=bert-base-uncased',
+    'secretary=someone-in-the-office',
+    'password=short', // under 8: too short to tell from a word
+    'if token == expected_value then',
+    'commit 7de2e2c6f82c5286d81bff802dc6f8bbe2a1c0de',
+    'eyJust a word, and AIza alone, sk_test in prose',
+    'a.b.c eyJhbGci.short.x',
+    'the API key is configured in settings',
+  ];
+  for (const s of plain) assert.deepEqual(redactString(s), { text: s, count: 0 }, s);
+});
+
+test('redaction of a long run of key-like text stays fast', () => {
+  const long = 'a-'.repeat(200_000);
+  const t = Date.now();
+  assert.equal(redactString(long).count, 0);
+  assert.ok(Date.now() - t < 1_000, 'linear, not quadratic, in the length');
+});
+
 test('redactValue walks objects and arrays, leaves keys and non-strings, and counts', () => {
   const r = redactValue({ a: ['k AKIAABCDEFGHIJKLMNOP', 3, null], AKIAABCDEFGHIJKLMNOP: true, n: { s: 'ok' } });
   assert.deepEqual(r.value, { a: ['k [redacted]', 3, null], AKIAABCDEFGHIJKLMNOP: true, n: { s: 'ok' } });

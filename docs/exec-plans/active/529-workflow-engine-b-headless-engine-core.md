@@ -1506,6 +1506,11 @@ change is B3-R7's.
   persisted raw in the 0600 `runs.db` (B-5).
 - `//go:embed all:plan-review all:workflows` in `plugins/embed.go`. The
   builtin arrives disabled.
+- `ARCHIVE_SESSION` gains an expected-kind guard, so the daemon refuses to
+  archive a session that became `pty`. It rides this phase's (P4 embed)
+  DaemonContract bump. This closes the P2 takeover window: run end checks for
+  a takeover with `LIST_SESSIONS` just before it archives, but a takeover
+  between that answer and the archive still loses the terminal.
 - Docs:
   - `DESIGN.md`: the Plugins bullet adds the workflow engine plugin, and the
     persistence line names `runs.db` under its carve-out;
@@ -2765,6 +2770,132 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
   - **Left as they were:** check-node recovery (B2); the `FlagChatty` fan-out
     overflow test (B3d). B3c's reconnect is covered by unit tests with a scripted
     daemon, since only B3d's chatty fake can make the daemon close the socket.
+- **2026-12-10, P1 engine hardening (branch `feature/529-p1-engine-hardening`;
+  findings F2, F4, F5, F6 of the 2026-12 engine review, PR #607).** Plugin-only,
+  no daemon change, no DaemonContract bump.
+  - **F2, mode `ceiling`.** A reserved, agent-neutral IR mode token
+    (`CEILING_MODE` in `ir/catalog.ts`): the user's own maximum for the agent the
+    user picked for the role. The engine sends it as `acp_mode: ""`, which the
+    daemon already resolves to the ceiling at create (`acpModeFor`), and again at
+    every revive, so a ceiling lowered since applies. `refusal` lets it through
+    the rank checks (it is within the ceiling by definition) but not the
+    route/experimental/available checks. An omitted mode keeps the
+    least-permissive default. No schema change: `mode` stays a free string, and
+    the token is reserved, so no adapter mode may be called `ceiling` (none is).
+  - **F4, process identity.** macOS/BSD `ps -o lstart=` runs with
+    `TZ=UTC0 LC_ALL=C` (the rest of the environment kept, for `PATH`). Linux
+    prefixes the `/proc` ticks with `/proc/sys/kernel/random/boot_id`
+    (`proc:<boot>:<ticks>`); an unreadable boot id falls back to the ticks alone.
+    The stored format changes, with no compatibility read for the old one: the
+    plugin is not embedded yet, so no `runs.db` row in the wild holds one.
+  - **F5, `#refuse` stops before it clears.** It is async now, and recovery
+    awaits it. The stored IR failed validation, so the row says what a node is: a
+    pid is a check, reaped through `reap` (start-time identity, so a stranger is
+    never signalled); a `session_id` is an agent, whose turn gets an unpinned
+    `CANCEL_ACP` (fire-and-forget, as the durability timeout sends it; nothing
+    will prompt that session again). A check the OS refuses to stop is named
+    first in the run's error. A crash between the stops and the commit refuses
+    the run again at the next start.
+  - **F6, redaction.** Added Stripe `sk_|rk_(live|test)_`, Google `AIza` + 35,
+    JWTs (`eyJ…` three base64url segments), and `KEY=value` where the key names a
+    secret (ends in api key / access key / secret key / token / password /
+    passwd / secret, or has a `secret` segment). Only the value is replaced, so
+    the key stays readable; values under 8 characters are left (`password=short`
+    is too close to prose), as are `max_tokens=`, `TOKEN_COUNT=`,
+    `PASSWORD_MIN_LENGTH=`. The key is bounded to 64 characters to keep the scan
+    linear. **Pre-existing bug fixed alongside:** the URL-credentials pattern's
+    unbounded scheme rescanned from every word boundary, so 400 KB of `a-a-…`
+    took about 55 s; the scheme is now bounded to 32 characters.
+- **2026-12-10, P2 run end (branch `feature/529-p2-run-end`; B3d steps 1 and 2
+  as narrowed by the 2026-12 engine review §5/§7).** Plugin-only, no daemon or
+  wire change (B3-R7's acks and unpushed exemption were already on main), no
+  DaemonContract bump. New `engine/runend.ts`; the run-end hook is in
+  `Engine.commit` (and `#refuse`).
+  - **Order.** The cleanup waits (bounded, 30 s) for the run's stops: the
+    cancelled rows' registered stops *and* the run's agent launches still
+    settling (`#tails`), which include a failing node's own stop (its timeout,
+    its error). Then every session a row names gets `ARCHIVE_SESSION`
+    (`no_such_session` = done; `archive_busy` retried with backoff for at most
+    30 s, then logged and left). Then `REMOVE_WORKTREE {force: false,
+    delete_branch: false, workflow_run_id}` for each distinct row worktree that
+    **no** row with a session was in (so a base, merge or check-only worktree),
+    skipping failed rows' worktrees and conflicted merges. Any refusal goes to
+    `kept_worktrees` and is never retried with force.
+  - **An agent worktree is never removed by the engine**, even when its
+    session is already gone (a stop killed it after the grace): the plan's
+    "lives as long as its archived session", and the daemon already removes a
+    pristine worktree when its last session closes.
+  - **Retry.** A retry re-prepares worktrees the cleanup removes, so the two
+    must not overlap. `run.retry`'s preflight awaits the removal phase, and
+    `retryRun` refuses with the existing `recovering` code while it runs (no new
+    error code for C). Archiving does not hold a retry back: run.retry resets
+    rows, so the retry makes new sessions, and the old ones are archived anyway.
+    A run retried before its cleanup reaches the worktrees removes nothing.
+  - **Ended while disconnected (step 2, narrowed).** The run's stops are a
+    stale launch's and say nothing; the cleanup is deferred in memory and runs
+    after the reconnect's read (not inside it, so a busy archive does not hold
+    `recovering`). Before archiving, each non-done row with a recorded
+    `prompt_id`/`epoch` from the current `boot_id` gets `CANCEL_ACP` pinned to
+    them; never an unpinned cancel (a pinned one is a no-op on a later turn, so
+    no transcript read is needed). A cleanup cut short by a lost connection is
+    deferred the same way and resumes without repeating what it finished.
+  - **A session the user has taken over is left alone (user decision on
+    #613).** Taken over means what F2 already uses: the daemon lists the
+    session with kind `pty` (an engine session is always created `acp`). It is
+    asked of the daemon (`LIST_SESSIONS`) before every archive attempt,
+    including each retry in the busy backoff, and before a stale run's pinned
+    cancel, so a takeover at any point before the archive wins: no cancel, no
+    archive. Its worktree is never removed either, as with every session's.
+    Remaining window: a takeover that lands between the `LIST_SESSIONS`
+    answer and the `ARCHIVE_SESSION` still archives (the daemon's archive does
+    not refuse a pty session). Closing it needs an expected-kind condition on
+    `ARCHIVE_SESSION`, enforced by the daemon: a wire change. Decided: not in
+    P2; it is a P4 (embed) item under B5 and rides P4's `DaemonContract` bump.
+  - **Deferred cleanups (review on #613).** Every ended attempt keeps its own
+    deferred job (a retry's rows no longer name the old attempt's sessions),
+    and a job keeps the end generation it started with, so only the latest end
+    removes worktrees. A job that loses the connection after the reconnect has
+    already flushed (a busy backoff outlasting it) restarts at once.
+  - **Cut or left (known gaps).** The fan-out bench and `acptest.FlagChatty`
+    (review). The orphan-by-principal sweep (sessions of the run's principal
+    no row names; B-26 leftovers): it can wait, per the review. The deferred
+    list is memory only: if the redials fail and the plugin exits, or the
+    plugin crashes between a run's end and its cleanup, that run's sessions
+    stay in the sidebar and a stale turn keeps running (no durable "cleaned"
+    marker; that would be a store change).
+
+- **2026-12-10, P3 bundled IR, start and the GUI start flow (branch
+  `feat/workflow-engine-p3`; review §5/§7).** No daemon or wire change, so no
+  DaemonContract bump. Dark: P4 turns the entry points back on.
+  - **Bundled workflows.** `sdk/bundled.ts` builds three from `library.ts`
+    (`plan-implement-verify`, `review-loop`, `fan-out-then-verify`); `tools/emit.ts --bundled` writes
+    them to `bundled/<id>.json` and `test/bundled.test.ts` fails on drift (it
+    runs in CI with the rest of the plugin suite). Each is a *template*: an agent
+    node's `agent` is a role name (`planner`, `implementer`, `reviewer`) and a
+    check node's argv is a placeholder. Writing nodes carry mode `ceiling`;
+    reading nodes name no mode (the adapter's least permissive).
+  - **Topics.** `workflows.list` (no request fields) answers
+    `{workflows: [{id, title, description, roles: [{id, writes}], has_check,
+    input_schema, ir}]}`, roles and `has_check` derived from the IR. `run.start
+    {project_id, workflow, input, agents: {role: agent_id}, check?: argv}`
+    swaps roles for agents and the check argv in a copy of the template, and
+    starts it through `startRunFromIR` with `file` `bundled:<id>`. It goes
+    through `Topics.preflight`, so the daemon's catalog is asked about the
+    *resolved* IR first (`invalid_ir`). `check` is an argv array, never a
+    string the engine splits: 1 to 64 non-empty strings, no NUL, 4 KiB each,
+    and refused for a workflow with no check node. A workflow with a check
+    node is refused on Windows with `check_unsupported` (decision 6).
+  - **GUI.** The #543 modal's list now shows the bundled workflows; the review
+    view became the start form: input, one agent select per role (ACP agents
+    from `ListAgents`; unavailable and experimental ones listed but disabled
+    with their reason), and a check-command field. The command is split in the
+    GUI (`lib/workflow-start.ts`, quotes and backslashes only, no expansion)
+    and shown word by word as "Will run exactly:" beside Start; the same
+    argv is what is sent. Nothing is preselected: a write-capable agent is an
+    explicit choice. `workflow.build` and the file-based start are gone from the
+    GUI; the trust view and its `workflow-trust` key scope stay, unreachable
+    until user `.ts` workflows return in P5.
+  - **Still dark.** None of the five entry points #543 removed is back.
 
 ## Progress
 

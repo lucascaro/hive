@@ -14,7 +14,7 @@ import (
 // transcriptTestDelay stands in for a slow first read of a large
 // transcript. Tests only: it proves a slow search does not hold up other
 // frames on the control connection. Zero in production.
-var transcriptTestDelay time.Duration
+var transcriptTestDelay = newDurVar(0)
 
 // searchTranscript answers SEARCH_TRANSCRIPT.
 //
@@ -26,8 +26,8 @@ var transcriptTestDelay time.Duration
 // GUI renders "no searchable history" from it, and an error frame would
 // be indistinguishable from a protocol fault.
 func (d *Daemon) searchTranscript(req wire.SearchTranscriptReq) wire.TranscriptMatchesMsg {
-	if transcriptTestDelay > 0 {
-		time.Sleep(transcriptTestDelay)
+	if d := transcriptTestDelay.Load(); d > 0 {
+		time.Sleep(d)
 	}
 	wire.ClampSearchReq(&req)
 	msg := wire.TranscriptMatchesMsg{SessionID: req.SessionID, ReqID: req.ReqID, Query: req.Query}

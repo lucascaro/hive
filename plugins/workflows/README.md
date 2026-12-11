@@ -13,6 +13,10 @@ spec 529. It is not embedded in `hived` yet.
   `shape.ts` (structure of unknown JSON), `validate.ts` (semantics) and
   `catalog.ts` (agents and modes against the daemon's `ACP_AGENTS`).
   `resultschema.ts` is the TypeScript twin of `internal/acp/resultschema.go`.
+- `bundled/`: the workflows Hive ships, as IR templates (`sdk/bundled.ts` builds
+  them; `node tools/emit.ts --bundled` rewrites them and `test/bundled.test.ts`
+  fails when they drift). `engine/bundled.ts` loads them and fills in the
+  agents and check command for `run.start`.
 - `tools/`: `emit.ts`, `check-doc.ts` and the worked `examples.ts`.
 - `test/`: the tests and the type-level checks (`types.check.ts`).
 

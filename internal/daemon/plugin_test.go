@@ -515,9 +515,9 @@ func TestPluginWait_ReadsNeverWait(t *testing.T) {
 // must not stall forever behind it: after backpressureMax it goes ahead,
 // and that client is dropped by the ordinary slow-listener rule.
 func TestPluginWait_GivesUpOnAStuckReader(t *testing.T) {
-	old := backpressureMax
-	backpressureMax = 150 * time.Millisecond
-	t.Cleanup(func() { backpressureMax = old })
+	old := backpressureMax.Load()
+	backpressureMax.Store(150 * time.Millisecond)
+	t.Cleanup(func() { backpressureMax.Store(old) })
 	tag, cancel := testTag(func() float64 { return 1 })
 	defer cancel()
 	start := time.Now()
@@ -621,9 +621,9 @@ func TestPluginWait_SerializesBroadcasts(t *testing.T) {
 // plugin stuck behind another's full wait goes ahead as soon as it gets
 // the slot, rather than starting a second backpressureMax of its own.
 func TestPluginWait_DeadlineIncludesSlotQueue(t *testing.T) {
-	old := backpressureMax
-	backpressureMax = 200 * time.Millisecond
-	t.Cleanup(func() { backpressureMax = old })
+	old := backpressureMax.Load()
+	backpressureMax.Store(200 * time.Millisecond)
+	t.Cleanup(func() { backpressureMax.Store(old) })
 	gate := make(chan struct{}, 1)
 	mk := func() (*pluginTag, context.CancelFunc) {
 		tag, cancel := testTag(func() float64 { return 1 })

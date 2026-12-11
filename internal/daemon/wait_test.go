@@ -345,13 +345,14 @@ func TestWaitSessionListenerDroppedResyncs(t *testing.T) {
 	// released, which is what lets the registry's buffer overflow.
 	taken, release := make(chan struct{}, 1), make(chan struct{})
 	var once sync.Once
-	waitEventHook = func() {
+	hook := func() {
 		once.Do(func() {
 			taken <- struct{}{}
 			<-release
 		})
 	}
-	t.Cleanup(func() { waitEventHook = nil })
+	waitEventHook.Store(&hook)
+	t.Cleanup(func() { waitEventHook.Store(nil) })
 
 	c := f.startWait(t, wire.WaitSessionReq{SessionID: f.target.ID})
 	// A rename is an event for the target the wait is not interested in.
@@ -509,13 +510,14 @@ func (f *orchFixture) parkConsumer(t *testing.T) (taken <-chan struct{}, release
 	t.Helper()
 	tk, rel := make(chan struct{}, 1), make(chan struct{})
 	var once sync.Once
-	waitEventHook = func() {
+	hook := func() {
 		once.Do(func() {
 			tk <- struct{}{}
 			<-rel
 		})
 	}
-	t.Cleanup(func() { waitEventHook = nil })
+	waitEventHook.Store(&hook)
+	t.Cleanup(func() { waitEventHook.Store(nil) })
 	return tk, func() { close(rel) }
 }
 

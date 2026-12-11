@@ -17,8 +17,8 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 | P1 | — | Registry state durability: no silent loss, no wrong revival | IMPLEMENT | [registry-state-durability](registry-state-durability.md) |
 | P1 | — | Authenticate Windows updates, not just checksum them | PLAN | [windows-update-signature](windows-update-signature.md) |
 | P1 | — | Wire frame descriptor table: one source for dispatch, policy, capabilities and clients | PLAN | [wire-frame-descriptor-table](wire-frame-descriptor-table.md) |
-| P1 | — | Workflow engine: review the design against reality, then finish it | PLAN | [workflow-engine-review-and-completion](workflow-engine-review-and-completion.md) |
-| P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | RESEARCH | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
+| P1 | — | Workflow engine: review the design against reality, then finish it | IMPLEMENT | [workflow-engine-review-and-completion](workflow-engine-review-and-completion.md) |
+| P2 | #530 | Workflow engine C: GUI (workflow list, trust dialog, run start, human answers, graph and run overlay) | GATE | [530-workflow-engine-c-gui-workflow-list-trust-dialog-ru](530-workflow-engine-c-gui-workflow-list-trust-dialog-ru.md) |
 | P2 | — | A red CI check name should say which stage failed | TRIAGE | [256-ci-check-names-identify-the-failing-stage](256-ci-check-names-identify-the-failing-stage.md) |
 | P2 | — | Enforce layer rules in tests; race detector in CI; runtime log rotation | IMPLEMENT | [architecture-guardrails](architecture-guardrails.md) |
 | P2 | — | Orchestration that works the same across agents | PLAN | [cross-agent-orchestration-parity](cross-agent-orchestration-parity.md) |
@@ -40,6 +40,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 
 | Issue | Title | PR | Shipped | Spec |
 |-------|-------|----|---------|------|
+| #608 | Show archived sessions in the sidebar and restore them from there | #612 | 2026-12-10 | [608-show-archived-sessions-in-the-sidebar-and-restore](608-show-archived-sessions-in-the-sidebar-and-restore.md) |
 | #597 | Open plain-text file:// links in a session | #598 | 2026-12-02 | [597-open-plain-text-file-links-in-a-session](597-open-plain-text-file-links-in-a-session.md) |
 | #586 | Show commit and edit age on every row in the Worktrees panel | #587 | 2026-11-30 | [586-show-commit-and-edit-age-on-every-row-in-the-workt](586-show-commit-and-edit-age-on-every-row-in-the-workt.md) |
 | #580 | Keep the new-session launcher inside the window when its project is near the bottom | #581 | 2026-11-25 | [580-keep-the-new-session-launcher-inside-the-window-wh](580-keep-the-new-session-launcher-inside-the-window-wh.md) |

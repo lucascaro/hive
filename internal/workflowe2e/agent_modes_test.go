@@ -7,6 +7,7 @@ package workflowe2e
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lucascaro/hive/internal/acp/acptest"
@@ -75,42 +76,65 @@ func TestCatalog_CeilingLoweredBetweenBuildAndStartRefusedBeforeRun(t *testing.T
 func TestProvenance_SessionsCarryRunLabel(t *testing.T) {
 	f, dir := newAgentFixture(t, acptest.FlagGate)
 	pid, _ := f.project()
-	f.onTurns(dir, func(tc *turn) { tc.submit(map[string]any{"summary": "ok"}) })
+	// Looked at during the turn: once the run is done its sessions are archived.
+	var mu sync.Mutex
+	var spawnedBy []string
+	var origins []string
+	f.onTurns(dir, func(tc *turn) {
+		reg := f.d.Registry()
+		if e := reg.Get(tc.id()); e != nil {
+			msg, err := reg.AcpTranscript(e.ID)
+			mu.Lock()
+			spawnedBy = append(spawnedBy, e.SpawnedBy)
+			if err != nil {
+				t.Error(err)
+			}
+			for _, it := range msg.Items {
+				if it.Kind == wire.AcpItemUser {
+					origins = append(origins, it.Origin)
+				}
+			}
+			mu.Unlock()
+		}
+		tc.submit(map[string]any{"summary": "ok"})
+	})
 	run := f.startRun(pid, ir("prov", []any{agentNode("a", "p", nil)}))
 	f.waitRun(run, "done", wait)
 	want := "plugin:" + pluginID + "/workflow:" + run
-	var checked int
-	reg := f.d.Registry()
-	for _, s := range reg.List() {
-		e := reg.Get(s.ID)
-		if e == nil || e.SpawnedBy != want {
-			continue
-		}
-		checked++
-		msg, err := reg.AcpTranscript(s.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, it := range msg.Items {
-			if it.Kind == wire.AcpItemUser && it.Origin != want {
-				t.Errorf("turn %q has origin %q, want %q", it.Text, it.Origin, want)
-			}
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(spawnedBy) != 1 || spawnedBy[0] != want {
+		t.Errorf("sessions carry %v, want one with %q", spawnedBy, want)
 	}
-	if checked != 1 {
-		t.Errorf("%d sessions carry %q, want 1", checked, want)
+	if len(origins) == 0 {
+		t.Error("the turn's transcript has no user item")
+	}
+	for _, o := range origins {
+		if o != want {
+			t.Errorf("a turn has origin %q, want %q", o, want)
+		}
 	}
 }
 
 func TestNodesOnlyRunInProjectWorktrees(t *testing.T) {
 	f, dir := newAgentFixture(t, acptest.FlagGate)
 	pid, repo := f.project()
-	f.onTurns(dir, func(tc *turn) { tc.submit(map[string]any{"summary": "ok"}) })
+	// Looked at during each turn: once the run is done its sessions are archived.
+	var mu sync.Mutex
+	var seen []wire.SessionInfo
+	f.onTurns(dir, func(tc *turn) {
+		mu.Lock()
+		seen = append(seen, tc.info())
+		mu.Unlock()
+		tc.submit(map[string]any{"summary": "ok"})
+	})
 	run := f.startRun(pid, ir("trust", []any{agentNode("a", "p", nil), agentNode("b", "p", sameTree("a"))}, edge("a", "b")))
 	f.waitRun(run, "done", wait)
 	listed := git(t, repo, "worktree", "list", "--porcelain")
 	var n int
-	for _, s := range f.d.Registry().List() {
+	mu.Lock()
+	defer mu.Unlock()
+	for _, s := range seen {
 		if s.Agent == "" {
 			continue
 		}

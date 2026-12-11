@@ -152,7 +152,7 @@ function subtitleFor(s: SessionInfo, state: SessionState): string {
 // Agent short code: two letters, mono, in the meta column. `cl`, `co`,
 // `ge`, `sh` fall out of "first two letters" for the built-ins, so there
 // is no table to keep in sync with settings' user-defined agents.
-function agentCode(agent?: string): string {
+export function agentCode(agent?: string): string {
   return (agent ?? '').trim().slice(0, 2).toLowerCase();
 }
 

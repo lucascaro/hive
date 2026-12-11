@@ -792,12 +792,12 @@ func (d *Daemon) recoverConn(where string, conn net.Conn) {
 
 // lockProbeTimeout bounds the post-recovery lock probe. Var so tests can
 // shrink it.
-var lockProbeTimeout = 2 * time.Second
+var lockProbeTimeout = newDurVar(2 * time.Second)
 
 // locksHealthy reports whether d.mu and the registry's mutex can be
 // taken. Both are probed within one shared budget.
 func (d *Daemon) locksHealthy() bool {
-	deadline := time.Now().Add(lockProbeTimeout)
+	deadline := time.Now().Add(lockProbeTimeout.Load())
 	for {
 		if d.mu.TryLock() {
 			d.mu.Unlock()

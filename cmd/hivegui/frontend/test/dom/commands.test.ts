@@ -153,6 +153,7 @@ describe('the palette', () => {
       'archive-session',
       'session-finder',
       'archived-sessions',
+      'toggle-archived',
       'reopen-closed-session',
       'new-window',
       'open-os-terminal',

@@ -30,6 +30,7 @@ import {
   onArchivedList,
   onArchivedWorktreeDirty,
   onUnarchived,
+  refreshArchived,
 } from './archive.js';
 import type {
   ArchivedSessionInfo,
@@ -101,6 +102,12 @@ import { setStatus, flashStatus, reportFailure, setBootState } from './dom.js';
 import { retryRefusedCreate, retryRefusedHandBack } from './folder-trust.js';
 import { adHocGridSessions, orderedSessions } from './selectors.js';
 import { handleWorktreesPayload } from './modals/worktrees.js';
+import {
+  claimWorkflowsNotRunning,
+  resyncWorkflows,
+  routeWorkflowClick,
+  syncWorkflowsPlugin,
+} from './workflows.js';
 import { refreshIdeas } from './modals/idea-inbox.js';
 import {
   openChoiceDialog,
@@ -232,6 +239,7 @@ export async function reconnectControl(
         // same one-shot idea fetch boot does — see main.tsx.
         refreshIdeas();
         relistPluginsIfWanted();
+        resyncWorkflows();
         try {
           LogFrontend('control reconnected');
         } catch {
@@ -787,6 +795,7 @@ export function wireDaemonEvents(injected: EventsDeps) {
       setPlugins(
         (JSON.parse(jsonStr) as { plugins?: PluginInfo[] }).plugins || [],
       );
+      syncWorkflowsPlugin();
     } catch {
       flashStatus('bad plugin payload', true);
     }
@@ -814,6 +823,7 @@ export function wireDaemonEvents(injected: EventsDeps) {
         );
     }
     claimPluginEvent(ev);
+    syncWorkflowsPlugin();
   });
 
   // A plugin's message to the GUI (spec 528). Passed through untouched;
@@ -1031,6 +1041,10 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // Sent on every (re)connect: refetch what may have missed deltas.
     resetActivityOnSessionList(liveIds);
     resetPinsOnSessionList(liveIds);
+    // Spec 608: the sidebar's Archived count. archived:list only reaches
+    // the window that asked, so each window fetches its own at boot and
+    // on every reconnect.
+    refreshArchived();
     resetAcpOnSessionList(liveIds);
     if (!appData().activeId && appData().sessions.length > 0) {
       deps.switchTo(orderedSessions()[0].id);
@@ -1084,6 +1098,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
       maybeAskWorktreeChoice(ev.session);
     }
     if (ev.kind === 'added') {
+      // Spec 608: an unarchive in ANY window arrives everywhere as an
+      // `added` session; session:restored and the fresh archived:list go
+      // only to the window that asked. So this is where every other
+      // window learns its Archived section shrank. A brand-new session
+      // costs one redundant list.
+      refreshArchived();
       addSession(ev.session);
       deps.switchTo(ev.session.id);
       return;
@@ -1145,6 +1165,11 @@ export function wireDaemonEvents(injected: EventsDeps) {
       }
     }
     if (ev.kind === 'removed') {
+      // Spec 608: the session may have been archived, possibly from
+      // another window that got the only archived:list reply (the daemon
+      // answers archive/unarchive to the asking window only). A close
+      // costs one redundant list.
+      refreshArchived();
       // A parked session can be killed from another window (or by this
       // one) while its dialog is up. Take the question down with it,
       // rather than leaving a modal asking about a session that is
@@ -1368,6 +1393,8 @@ export function wireDaemonEvents(injected: EventsDeps) {
       /* bridge absent in tests */
     }
     if (!sessionId) return;
+    // A workflow human wait (spec 530) is tagged wf:<run_id>:<key>.
+    if (routeWorkflowClick(sessionId)) return;
     const info = appData().sessions.find((s) => s.id === sessionId);
     if (!info) return;
     deps.switchTo(sessionId);
@@ -1395,6 +1422,9 @@ export function wireDaemonEvents(injected: EventsDeps) {
     }
     // This window's own install failure: the Plugins tab shows it.
     if (claimPluginInstallError(e)) return;
+    // A workflow request to an engine that is not running: the modal shows
+    // the plugin's real state, so the generic error line stays quiet.
+    if (claimWorkflowsNotRunning(e)) return;
     // A refused note: the sheet explains it (busy -> queue offer) or the
     // status line does.
     if (onMessageError(e.code, e.session_id)) return;

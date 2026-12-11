@@ -50,7 +50,7 @@ func acquireStateLock(stateDir string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(stateLockBudget)
+	deadline := time.Now().Add(stateLockBudget.Load())
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {

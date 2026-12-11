@@ -8,8 +8,11 @@
 // 48 KiB as the daemon will send it, by construction: lists are paged by
 // encoded size, never by count alone.
 
+import { hasCheck, roles } from '../ir/catalog.ts';
 import { shape } from '../ir/shape.ts';
+import type { Bundled } from '../sdk/bundled.ts';
 import type { IR } from '../sdk/dsl.ts';
+import { loadBundled, resolve } from './bundled.ts';
 import { type Engine, EngineError } from './engine.ts';
 import type { RunEvent } from './events.ts';
 import type { Row, RunRow } from './model.ts';
@@ -40,8 +43,12 @@ export interface TopicsOptions {
   engine: Engine;
   /** Whether the current source of a run's workflow differs from the one it ran (B4 computes it; until then never). */
   sourceChanged?: (run: RunRow) => boolean;
-  /** Turns on `test.start-run`, the seam that starts a run from an IR until `run.start` exists (B4). Never set in production. */
+  /** Turns on `test.start-run`, the seam that starts a run from an arbitrary IR (`run.start` starts only bundled ones). Never set in production. */
   testSeam?: boolean;
+  /** The workflows `workflows.list` offers and `run.start` starts. Defaults to bundled/*.json. */
+  bundled?: Bundled[];
+  /** Overrides process.platform for the Windows refusal of check nodes. */
+  platform?: string;
 }
 
 export interface Reply {
@@ -70,9 +77,11 @@ export class Topics {
   readonly #store: Store;
   readonly #opts: TopicsOptions;
   readonly #fns: Record<string, (d: Data) => Data>;
+  readonly #bundled: Bundled[];
 
   constructor(opts: TopicsOptions) {
     this.#opts = opts;
+    this.#bundled = opts.bundled ?? loadBundled();
     this.#engine = opts.engine;
     this.#store = opts.engine.store;
     this.#fns = this.#table();
@@ -111,10 +120,16 @@ export class Topics {
       if (topic === 'run.retry') {
         const run = this.#store.getRun(str(req, 'run_id'));
         if (run && (run.state === 'failed' || run.state === 'cancelled')) ir = JSON.parse(run.ir) as IR;
-      } else if (topic === 'test.start-run' && this.#opts.testSeam && shape(req.ir).length === 0) ir = req.ir as IR;
+      } else if (topic === 'run.start') {
+        ir = this.#startIr(req);
+      } else if (topic === 'test.start-run' && this.#opts.testSeam && shape(req.ir).length === 0) {
+        ir = req.ir as IR;
+      }
     } catch {
       return undefined; // `handle` reports what is wrong with the request
     }
+    // A retry re-prepares worktrees the run-end cleanup may still be removing: it waits for that cleanup (retryRun refuses while one is in progress).
+    if (topic === 'run.retry') await this.#engine.runEnding(str(req, 'run_id'));
     if (!ir) return undefined;
     // run.retry is refused while the engine reads the daemon (B-26), and that is what the caller is told, checked before the catalog is asked and again after
     // (which may be what failed because the connection went): a lost connection must not read as a bad workflow.
@@ -140,6 +155,8 @@ export class Topics {
 
   #table(): Record<string, (d: Data) => Data> {
     const t: Record<string, (d: Data) => Data> = {
+      'workflows.list': () => this.#workflowsList(),
+      'run.start': (d) => ({ run_id: this.#engine.startRunFromIR({ project_id: str(d, 'project_id'), file: `bundled:${str(d, 'workflow')}`, ir: this.#startIr(d), input: isObj(d.input) ? d.input : {} }) }),
       'runs.list': (d) => this.#runsList(d),
       'run.get': (d) => this.#runGet(d),
       'run.nodes': (d) => this.#runNodes(d),
@@ -157,6 +174,27 @@ export class Topics {
       });
     }
     return t;
+  }
+
+  /** What the GUI needs to draw a start form: roles to pick agents for, whether a check command is asked for, and the graph. */
+  #workflowsList(): Data {
+    return {
+      workflows: this.#bundled.map((b) => ({ id: b.id, title: b.title, description: b.description, roles: roles(b.ir), has_check: hasCheck(b.ir), input_schema: b.ir.input, ir: b.ir })),
+    };
+  }
+
+  /** The runnable IR a `run.start` asks for, or the refusal. Pure, so `preflight` can ask the catalog about the same IR `handle` then starts. */
+  #startIr(d: Data): IR {
+    const id = str(d, 'workflow');
+    const b = this.#bundled.find((w) => w.id === id);
+    if (!b) throw new TopicError('no_such_workflow', `no bundled workflow ${id}`);
+    // Checks run through the engine's POSIX process-group kill; Windows has no equivalent yet (B-24), so a workflow with a check is refused there rather than started with a check it cannot stop.
+    if ((this.#opts.platform ?? process.platform) === 'win32' && hasCheck(b.ir)) {
+      throw new TopicError('check_unsupported', 'workflows with a check step are not supported on Windows yet');
+    }
+    const r = resolve(b, d.agents, d.check);
+    if ('error' in r) throw new TopicError('invalid_request', r.error);
+    return r.ir;
   }
 
   #run(d: Data): RunRow {
