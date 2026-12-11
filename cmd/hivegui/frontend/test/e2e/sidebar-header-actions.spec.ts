@@ -4,8 +4,8 @@
 
 import { test, expect, type Page } from '@playwright/test';
 
-// Layout check for the sidebar header's four action buttons (specs 323, 351,
-// 442). The DOM tests prove SidebarHeaderControls renders #check-updates-btn,
+// Layout check for the sidebar header's five action buttons (specs 323, 351,
+// 442, 609). The DOM tests prove SidebarHeaderControls renders #check-updates-btn,
 // #whats-new-btn and #help-btn next to #new-project-btn; only a real browser
 // proves the header actually LAYS THEM OUT that way. The header used to be
 // `justify-content: space-between` with two children, which with three
@@ -14,6 +14,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const BUTTONS = [
   'new-project-btn',
+  'sidebar-sort-btn',
   'check-updates-btn',
   'whats-new-btn',
   'help-btn',
@@ -24,7 +25,7 @@ async function boot(page: Page) {
   await page.waitForSelector('#whats-new-btn');
 }
 
-test('all four header buttons sit together on the right of the brand', async ({
+test('all five header buttons sit together on the right of the brand', async ({
   page,
 }) => {
   await boot(page);
@@ -60,7 +61,7 @@ test('all four header buttons sit together on the right of the brand', async ({
   // The brand keeps the slack, so the cluster is pushed to the right edge.
   expect(boxes[0].x).toBeGreaterThan(brandBox.x + brandBox.width - 1);
 
-  // Same visual weight — all four are the 22px icon-button primitive.
+  // Same visual weight — all five are the 22px icon-button primitive.
   for (const box of boxes) {
     expect(Math.round(box.width)).toBe(22);
     expect(Math.round(box.height)).toBe(22);
@@ -207,7 +208,7 @@ test('a background update shows a dot on the check-for-updates button, not a ban
 // narrow sidebar gets it widened out from under them on upgrade.
 //
 // So this measures the intrinsic width directly. At the time of writing the
-// four icons need ~173px against a 220px budget — room for two more before
+// five icons need ~201px against a 220px budget — room for one more before
 // this fires.
 const SIDEBAR_MIN_WIDTH = 220;
 
@@ -231,7 +232,7 @@ test('the header still fits inside the minimum sidebar width', async ({
   expect(intrinsic).toBeLessThanOrEqual(SIDEBAR_MIN_WIDTH);
 });
 
-test('the header contains all four buttons, with nothing spilling', async ({
+test('the header contains all five buttons, with nothing spilling', async ({
   page,
 }) => {
   await boot(page);

@@ -285,6 +285,13 @@ type SessionInfo struct {
 	// target (spec 553); a stamp rather than a single focused id means
 	// several GUI windows need no arbitration: the latest report wins.
 	FocusedAt int64 `json:"focused_at,omitempty"`
+	// LastInteraction is when the user last interacted with this
+	// session, in Unix milliseconds (spec 609): typed or pasted into it,
+	// delivered a message to it, prompted it, or answered one of its
+	// permission or plan-review questions. Focus, attach, resize and the
+	// agent's own output never move it. Stamped by the daemon's clock and
+	// persisted in session.json; zero when the session has none yet.
+	LastInteraction int64 `json:"last_interaction,omitempty"`
 	// NotifyWhenIdle is true while the session is armed to ping the
 	// user when it next stops working (spec 338). Daemon-owned and
 	// in-memory: a daemon restart disarms every session.
@@ -678,6 +685,11 @@ const (
 	// for the same reason "title" is: it follows the user's clicks, and
 	// consumers that re-render the world on "updated" must not.
 	SessionEventFocus = "focus"
+	// SessionEventInteraction reports that SessionInfo.LastInteraction
+	// moved (spec 609). Kept apart from "updated" for the same reason
+	// "focus" is: it follows the user's typing. Additive: clients that
+	// do not know the kind ignore it.
+	SessionEventInteraction = "interaction"
 	// SessionEventIdlePing reports that a session armed with
 	// NotifyWhenIdle just stopped working (spec 338). The payload is the
 	// session's SessionInfo with NotifyWhenIdle already cleared. Clients
@@ -1933,6 +1945,11 @@ const (
 	// the current turn while it streams, a new turn when idle.
 	DeliveryExtension = "extension"
 )
+
+// NoteInteractionReq is the NOTE_INTERACTION payload (spec 609).
+type NoteInteractionReq struct {
+	SessionID string `json:"session_id"`
+}
 
 // SetFocusedSessionReq is the SET_FOCUSED_SESSION payload (spec 553).
 type SetFocusedSessionReq struct {

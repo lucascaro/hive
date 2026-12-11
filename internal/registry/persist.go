@@ -59,6 +59,9 @@ type MetaFile struct {
 	// message its siblings. Persisted because it is intent, not derived
 	// state: losing it on a restart would silently break a setup.
 	Orchestrator bool `json:"orchestrator,omitempty"`
+	// LastInteraction is Entry.lastInteraction (spec 609), Unix ms.
+	// Persisted so the Recent sidebar order survives a daemon restart.
+	LastInteraction int64 `json:"last_interaction,omitempty"`
 }
 
 // IndexFile is what we write to sessions/index.json.

@@ -39,6 +39,14 @@ const ARCHIVED_ROW_608 = {
     label: 'Sidebar: show or hide archived sessions',
   },
 } as const;
+// Spec 609 adds the sidebar sort toggle's row, after the Archived one.
+const SORT_ROW_609 = {
+  mac: { keys: '⇧⌘R', label: 'Sidebar: sort by project or by recent use' },
+  other: {
+    keys: 'Ctrl+Alt+Shift+R',
+    label: 'Sidebar: sort by project or by recent use',
+  },
+} as const;
 type Row = { keys: string; label: string };
 type Group = { title: string; items: Row[] };
 // Spec 553 adds the menu bar's dictation HUD on macOS: its system-wide
@@ -75,7 +83,7 @@ function expectedGroups(name: 'mac' | 'other', groups: Group[]): Group[] {
       if (r.label === 'Command palette')
         return [{ ...r, keys }, FINDER_ROW_544[name]];
       if (r.label === 'Toggle sidebar')
-        return [{ ...r, keys }, ARCHIVED_ROW_608[name]];
+        return [{ ...r, keys }, ARCHIVED_ROW_608[name], SORT_ROW_609[name]];
       return [{ ...r, keys }];
     }),
   }));

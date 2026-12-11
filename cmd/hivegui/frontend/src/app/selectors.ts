@@ -7,9 +7,11 @@
 
 import type { SessionInfo } from './state.js';
 import { readNeedsAttention } from './state.js';
-import { appStore } from '../store/store.js';
+import { appStore, setGridOrder } from '../store/store.js';
+import type { ViewMode } from '../lib/view.js';
 import { clusterSessions } from '../lib/worktree-groups.js';
 import { filterHidden } from '../lib/minimized.js';
+import { recentOrder } from '../lib/recent-order.js';
 
 // Live read of the store. A function, not a destructured snapshot: this
 // module runs inside event handlers and must never cache a slice across
@@ -27,7 +29,12 @@ const appData = () => appStore.getState();
 // r.order while the rows on screen sat in a different one. Clustering in one
 // place is what keeps every consumer honest; see the header comment in
 // lib/worktree-groups.ts on why two orders is the bug.
+//
+// In Recent sort (spec 609) the painted order is one list across projects,
+// newest interaction first, so every consumer follows that instead.
 export function orderedSessions(): SessionInfo[] {
+  if (appData().sidebarSort === 'recent')
+    return recentOrder(appData().sessions);
   const projOrder = new Map(appData().projects.map((p, i) => [p.id, i]));
   const byProject = new Map<string, SessionInfo[]>();
   const pids: string[] = [];
@@ -45,6 +52,60 @@ export function orderedSessions(): SessionInfo[] {
   for (const pid of pids)
     out.push(...clusterSessions(byProject.get(pid) ?? []));
   return out;
+}
+
+// numberedSessions is what ⌘1–9 and the sidebar's [n] hints count: the
+// painted order minus minimized sessions and sessions of minimized
+// projects, so a number always names a visible row.
+export function numberedSessions(): SessionInfo[] {
+  return filterHidden(
+    orderedSessions(),
+    appData().minimized,
+    appData().minimizedProjects,
+  );
+}
+
+// snapshotGridOrder freezes grid tile order while a grid is open in
+// Recent sort (spec 609): an interaction re-sorts the sidebar live but
+// must not move a tile. It records every session, not just the grid's
+// scope, so one snapshot serves both grid scopes, a project grid that
+// moves to another project, and a minimized session restored into it.
+// Single view, or Project sort, clears it.
+export function snapshotGridOrder(view: ViewMode = appData().view) {
+  const want = view !== 'single' && appData().sidebarSort === 'recent';
+  setGridOrder(want ? recentOrder(appData().sessions).map((s) => s.id) : null);
+}
+
+// ensureGridSnapshot covers the one way into a grid that skips setView:
+// a window that boots straight into its saved grid view, before any
+// session exists to snapshot. Called once sessions arrive; a no-op when
+// a snapshot is already held, so a control reconnect keeps it.
+export function ensureGridSnapshot() {
+  if (appData().gridOrder === null && appData().sessions.length > 0)
+    snapshotGridOrder();
+}
+
+// applyGridOrder orders a grid's tiles by that snapshot. Sessions it
+// lacks (created since the grid opened) go at the end, oldest first:
+// creation time never changes, so they hold their places too.
+export function applyGridOrder<T extends { id: string; created?: string }>(
+  list: T[],
+): T[] {
+  const snap = appData().gridOrder;
+  if (!snap) return list;
+  const at = new Map(snap.map((id, i) => [id, i]));
+  const born = (s: T) => {
+    const c = s.created ? Date.parse(s.created) : Number.NaN;
+    return Number.isNaN(c) ? 0 : c;
+  };
+  return [...list].sort((a, b) => {
+    const ka = at.get(a.id);
+    const kb = at.get(b.id);
+    if (ka !== undefined && kb !== undefined) return ka - kb;
+    if (ka !== undefined) return -1;
+    if (kb !== undefined) return 1;
+    return born(a) - born(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
 }
 
 // nextAttentionId returns the id of the next session with an unread
@@ -135,9 +196,11 @@ export function resolveSessionCwd(
 // grid-layout.ts builds a ResizeObserver at import time.
 export function adHocGridSessions(): SessionInfo[] {
   const picked = new Set(appData().gridSelection);
-  return filterHidden(
-    orderedSessions().filter((s) => picked.has(s.id)),
-    appData().minimized,
-    appData().minimizedProjects,
+  return applyGridOrder(
+    filterHidden(
+      orderedSessions().filter((s) => picked.has(s.id)),
+      appData().minimized,
+      appData().minimizedProjects,
+    ),
   );
 }

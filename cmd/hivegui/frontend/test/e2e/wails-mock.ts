@@ -1883,6 +1883,19 @@ export async function SendToSession(id: string, text: string, queue: boolean) {
   return '';
 }
 
+// Spec 609: the daemon stamps the session with its own (here: a strictly
+// increasing mock) clock and broadcasts SESSION_EVENT(interaction).
+let mockInteractionClock = Date.now();
+export async function NoteInteraction(id: string) {
+  bridgeCalls.push({ method: 'NoteInteraction', args: [id] });
+  const s = state.sessions.find((x) => x.id === id);
+  if (!s) throw new Error('no_such_session');
+  mockInteractionClock = Math.max(Date.now(), mockInteractionClock + 1);
+  (s as { last_interaction?: number }).last_interaction = mockInteractionClock;
+  emit('session:event', JSON.stringify({ kind: 'interaction', session: s }));
+  return '';
+}
+
 // Specs 553, 573. Recorded for the specs; a change is echoed back as the
 // daemon's DICTATION broadcast, which carries every setting.
 export async function ReportFocusedSession(id: string) {

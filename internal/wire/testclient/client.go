@@ -437,6 +437,11 @@ func (c *Client) AwaitSent(timeout time.Duration) (wire.SentResp, error) {
 	}
 }
 
+// NoteInteraction reports that the user typed into a session (spec 609).
+func (c *Client) NoteInteraction(sessionID string) error {
+	return c.cli.WriteJSON(wire.FrameNoteInteraction, wire.NoteInteractionReq{SessionID: sessionID})
+}
+
 // SetFocusedSession reports a session as the one the user is looking
 // at (spec 553).
 func (c *Client) SetFocusedSession(sessionID string) error {

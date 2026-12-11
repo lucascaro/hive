@@ -28,6 +28,7 @@ import {
   adHocGridSessions,
   orderedSessions,
   activeProjectId,
+  snapshotGridOrder,
 } from './selectors.js';
 import {
   currentGridLayout,
@@ -519,6 +520,7 @@ export function setView(view: ViewMode, opts: { persist?: boolean } = {}) {
     if (view === 'grid-project') {
       store.setGridProjectId(activeProjectId());
     }
+    snapshotGridOrder(view);
     // The ad-hoc grid tiles only its selection, which the active session
     // may not be in (marks survive a switch in manual mode; a minimized
     // session can be active in single view). Hand focus to a tile rather

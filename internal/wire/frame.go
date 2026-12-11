@@ -343,6 +343,13 @@ const (
 	// control client after WELCOME and on change.
 	FrameSetDictation FrameType = 0x63 // C → S, JSON, control
 	FrameDictation    FrameType = 0x64 // S → C, JSON, control
+
+	// NOTE_INTERACTION is a GUI's "the user typed or pasted into this
+	// session" report (spec 609). The daemon stamps the session's
+	// LastInteraction with its own clock and broadcasts
+	// SESSION_EVENT(interaction). No reply on success; an unknown
+	// session answers ERROR. Refused to plugins and session connections.
+	FrameNoteInteraction FrameType = 0x65 // C → S, JSON, control
 )
 
 // ControlRequestFrames lists every frame a control-mode client may send.
@@ -371,7 +378,7 @@ var ControlRequestFrames = []FrameType{
 	FrameArchiveSession, FrameListArchived, FrameUnarchiveSession, FrameDeleteArchived,
 	FrameWaitSession, FrameCancelAcp, FrameListAcpAgents,
 	FramePluginMessage, FramePrepareWorktree, FrameCommitWorktree,
-	FrameSetFocusedSession, FrameSetDictation,
+	FrameSetFocusedSession, FrameSetDictation, FrameNoteInteraction,
 	FrameAddPin, FrameGetPins, FrameGetPinBody, FrameUnpin, FrameUnpinAll,
 }
 
@@ -538,6 +545,8 @@ func (t FrameType) String() string {
 		return "SET_FOCUSED_SESSION"
 	case FrameSetDictation:
 		return "SET_DICTATION"
+	case FrameNoteInteraction:
+		return "NOTE_INTERACTION"
 	case FrameDictation:
 		return "DICTATION"
 	case FrameAddPin:

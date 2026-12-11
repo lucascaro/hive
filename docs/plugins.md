@@ -318,6 +318,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `ANSWER_PERMISSION` | `AnswerPermissionReq` | `ACP_TRANSCRIPT`; with a `req_id`, also `ACK`. Not for plugins: a plugin socket gets `mode_not_allowed`, because what an agent may do is the user's decision. A plugin sees the request on `ACP_TRANSCRIPT` and can show it; the user answers in the app |
 | `SUBMIT_RESULT` | `SubmitResultReq` | `SUBMIT_RESULT_OK`, `ACP_TRANSCRIPT` (result). Not for plugins: a plugin socket gets `mode_not_allowed`. An ACP session's own submit server (`hived mcp-submit`) sends it on a session connection, with that session's nonce |
 | `SEND_TO_SESSION` | `SendToSessionReq` | `SENT`, or `ERROR`. Not for plugins: a plugin socket gets `mode_not_allowed`, because typing into another session's terminal is the confused-deputy case until a plugin can be granted it explicitly |
+| `NOTE_INTERACTION` | `NoteInteractionReq` | Nothing on success. An accepted stamp broadcasts `SESSION_EVENT` (interaction) with the session's new `last_interaction`, which orders the sidebar's Recent sort (spec 609); a repeat report for the session that is already newest, within a second of its last stamp, is coalesced and broadcasts nothing. Not for plugins: a plugin socket gets `mode_not_allowed`, because only the user's own typing moves a session up that list |
 | `SET_FOCUSED_SESSION` | `SetFocusedSessionReq` | `SESSION_EVENT` (focus) stamping the session's `focused_at`. Not for plugins: a plugin socket gets `mode_not_allowed`, because the newest focus is the default target of the dictation box (specs 553, 575) |
 | `SET_DICTATION` | `SetDictationReq` | `DICTATION` to every control client when a setting changed; only the fields it names change. Not for plugins: a plugin socket gets `mode_not_allowed`, because it rebinds a system-wide key and decides whether opening the HUD turns a microphone on |
 | `ADD_PIN` | `AddPinReq` | `ADD_PIN_OK`, `PINS_CHANGED`; `pin_too_long`, `pin_invalid`, or `pin_limit` at 1000 pins. Not for plugins: a plugin socket gets `mode_not_allowed`. A session's own agent pins a response to its own session on a session connection (spec 566) |
@@ -385,6 +386,7 @@ inside a session. The same requests still work from the app.
   `GET_PIN_BODY` stay available.
 - **Steer the dictation box**: `SET_FOCUSED_SESSION` and
   `SET_DICTATION`.
+- **Move a session up the Recent sort**: `NOTE_INTERACTION`.
 - **Act as a session**: `WAIT_SESSION`, `SUBMIT_RESULT` and `ADD_PIN` are served
   to a session's own connection only, and the `event`, `session` and
   `plan_review` modes are not served on a plugin socket.

@@ -636,6 +636,12 @@ export class SessionTerm {
     // handler — a second attachCustomKeyEventHandler() call silently replaces
     // the first — so every app-level binding must live here, not in a second
     // registration.
+    // A key this handler writes itself returns false, so xterm's onKey —
+    // the usual typing signal (noteUserInput, spec 609) — never sees it.
+    const typed = (data: string) => {
+      noteUserInput(this.info.id);
+      this._writePty(data);
+    };
     this.term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true;
 
@@ -650,7 +656,7 @@ export class SessionTerm {
         e.key === 'Backspace'
       ) {
         e.preventDefault();
-        this._writePty('\x15');
+        typed('\x15');
         return false;
       }
       // macOS ⌘←/⌘→ → start / end of line. Same reason as ⌘⌫ above: the
@@ -661,7 +667,7 @@ export class SessionTerm {
       const lineEdit = macLineEditSeq(e, isMac);
       if (lineEdit) {
         e.preventDefault();
-        this._writePty(lineEdit);
+        typed(lineEdit);
         return false;
       }
       // macOS ⌥⌦ / ⌘⌦ → kill word forward / kill to end of line. xterm
@@ -671,7 +677,7 @@ export class SessionTerm {
       const forwardKill = macForwardKillSeq(e, isMac);
       if (forwardKill) {
         e.preventDefault();
-        this._writePty(forwardKill);
+        typed(forwardKill);
         return false;
       }
       // Shift+Enter → insert a newline in the agent's input instead of
@@ -685,7 +691,7 @@ export class SessionTerm {
       // to interpret.
       if (isShiftEnter(e)) {
         e.preventDefault();
-        this._writePty(NEWLINE_SEQ);
+        typed(NEWLINE_SEQ);
         return false;
       }
       // App-level shortcuts that xterm would otherwise translate into a
@@ -732,15 +738,17 @@ export class SessionTerm {
             // arrive via the duplicate native paste we now suppress —
             // writing the clipboard raw would make every multi-line
             // paste submit once per line in Claude/Codex.
-            if (text) this.term.paste(text);
-            else if (image) {
+            if (text) {
+              noteUserInput(this.info.id);
+              this.term.paste(text);
+            } else if (image) {
               // Only an agent known to read the clipboard on this key
               // gets it: the same bytes are a stray keystroke to a
               // shell (bash in vi mode opens $EDITOR on ESC v).
               const key = appData().agentImagePasteKeys.get(
                 this.info.agent ?? '',
               );
-              if (key) this._writePty(key);
+              if (key) typed(key);
               else flashStatus('Clipboard holds an image, not text');
             }
           })

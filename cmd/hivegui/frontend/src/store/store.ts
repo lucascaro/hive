@@ -74,6 +74,8 @@ export const SIDEBAR_MAX_WIDTH = 480;
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'hive.sidebarWidth';
 export const ACTIVITY_PANEL_STORAGE_KEY = 'hive.activityPanel';
 export const SHOW_ARCHIVED_STORAGE_KEY = 'hive.showArchived';
+export const SIDEBAR_SORT_STORAGE_KEY = 'hive.sidebarSort';
+export type SidebarSort = 'project' | 'recent';
 export const FONT_SIZE_STORAGE_KEY = 'hive.fontSize';
 
 export interface AppData {
@@ -155,6 +157,12 @@ export interface AppData {
   // Spec 608: whether the sidebar's Archived section is open. Persisted;
   // off by default, so archived sessions stay out of sight until asked for.
   showArchived: boolean;
+  // Spec 609: the sidebar's sort. 'project' is the manual per-project
+  // order; 'recent' is one list, newest interaction first. Persisted.
+  sidebarSort: SidebarSort;
+  // Spec 609: the grid's tile order, snapshotted when a grid opens in
+  // Recent sort so tiles never move while it is open. null = live order.
+  gridOrder: string[] | null;
   // Every installed plugin, sorted by id. Listed once per control
   // connection (boot and reconnect, main.tsx / events.ts); PLUGIN_EVENT
   // keeps it current in between.
@@ -578,6 +586,9 @@ function initialData(): AppData {
     ideas: [],
     archived: [],
     showArchived: readStorage(SHOW_ARCHIVED_STORAGE_KEY) === '1',
+    sidebarSort:
+      readStorage(SIDEBAR_SORT_STORAGE_KEY) === 'recent' ? 'recent' : 'project',
+    gridOrder: null,
     plugins: [],
     agentColors: new Map(),
     agentImagePasteKeys: new Map(),
@@ -1416,6 +1427,16 @@ export function setArchived(archived: ArchivedSessionInfo[]): void {
 export function setShowArchived(on: boolean): void {
   writeStorage(SHOW_ARCHIVED_STORAGE_KEY, on ? '1' : '0');
   set({ showArchived: on });
+}
+
+export function setSidebarSort(sort: SidebarSort): void {
+  writeStorage(SIDEBAR_SORT_STORAGE_KEY, sort);
+  set({ sidebarSort: sort });
+}
+
+export function setGridOrder(ids: string[] | null): void {
+  if (ids === null && get().gridOrder === null) return;
+  set({ gridOrder: ids });
 }
 
 export function setIdeas(ideas: IdeaInfo[]): void {

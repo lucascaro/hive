@@ -148,5 +148,6 @@ func (r *Registry) ResolvePlanReview(req wire.ResolvePlanReviewReq) bool {
 		Comments: req.Comments,
 		Feedback: req.Feedback,
 	})
+	r.noteInteractionLocked(e) // spec 609: the user's answer is an interaction
 	return true
 }

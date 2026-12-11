@@ -72,6 +72,7 @@ describe('the sidebar gift', () => {
     );
     expect(ids).toEqual([
       'new-project-btn',
+      'sidebar-sort-btn',
       'check-updates-btn',
       'whats-new-btn',
       'help-btn',

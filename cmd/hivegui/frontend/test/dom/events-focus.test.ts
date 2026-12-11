@@ -34,6 +34,7 @@ vi.mock('../../src/bridge.js', () => {
     DuplicateSession: fn(),
     KillSession: fn(),
     SetSessionAttention: fn(),
+    NoteInteraction: fn(),
     RestartSession: fn(),
     UpdateSession: fn(),
     ListAgents: fn(),
@@ -358,5 +359,88 @@ describe('typing into a session clears its attention', () => {
     noteUserInput('sess-7');
 
     expect(setAttention).not.toHaveBeenCalled();
+  });
+});
+
+// Spec 609: typing is also the Recent sort's signal. Reported to the
+// daemon at most once a second per session, leading edge.
+describe('typing reports an interaction', () => {
+  it('throttles to one report per second per session', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    reportInteraction('s-a', 10_000);
+    reportInteraction('s-a', 10_500);
+    reportInteraction('s-b', 10_600);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b']]);
+    reportInteraction('s-a', 11_001);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
+  });
+
+  it('reports A again when B was typed into in between', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    reportInteraction('s-a', 30_000);
+    reportInteraction('s-b', 30_100);
+    reportInteraction('s-a', 30_200);
+    reportInteraction('s-a', 30_300);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
+  });
+
+  it('keeps the rate limit after a failed report', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    note.mockRejectedValueOnce(new Error('no control connection'));
+    reportInteraction('s-x', 40_000);
+    await Promise.resolve();
+    await Promise.resolve();
+    reportInteraction('s-x', 40_100);
+    reportInteraction('s-x', 40_200);
+    expect(note).toHaveBeenCalledTimes(1);
+    reportInteraction('s-x', 41_001);
+    expect(note).toHaveBeenCalledTimes(2);
+  });
+
+  it('noteUserInput reports even for a session not asking for attention', () => {
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    emit('session:list', JSON.stringify({ sessions: [{ id: 'sess-8' }] }));
+    noteUserInput('sess-8');
+    expect(note).toHaveBeenCalledWith('sess-8');
+  });
+});
+
+// Spec 609: a window that boots straight into its saved grid view never
+// runs setView, so the session list is what freezes the grid's order.
+describe('session:list freezes a booted Recent grid', () => {
+  it('takes the snapshot when the first list arrives', async () => {
+    const store = await import('../../src/store/store.js');
+    store.appStore.setState({
+      sidebarSort: 'recent',
+      view: 'grid-all',
+      gridOrder: null,
+    });
+    emit(
+      'session:list',
+      JSON.stringify({
+        sessions: [
+          { id: 'g-old', last_interaction: 100 },
+          { id: 'g-new', last_interaction: 200 },
+        ],
+      }),
+    );
+    expect(store.appStore.getState().gridOrder).toEqual(['g-new', 'g-old']);
+    store.appStore.setState({ view: 'single', gridOrder: null });
   });
 });

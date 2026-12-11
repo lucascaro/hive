@@ -225,6 +225,15 @@ type Entry struct {
 	// state: never persisted.
 	focusedAt int64
 
+	// lastInteraction is the Unix-millisecond stamp of the user's last
+	// interaction with the session (spec 609; interaction.go).
+	// Persisted, unlike focusedAt. interactSavedAt / interactDirty /
+	// interactTimer rate-limit its durable write.
+	lastInteraction int64
+	interactSavedAt int64
+	interactDirty   bool
+	interactTimer   *time.Timer
+
 	// laya is this session's Laya classifier bookkeeping (spec 458). See
 	// classify.go.
 	laya layaEntry
@@ -392,6 +401,7 @@ func (e *Entry) Info() wire.SessionInfo {
 		Title:                 e.title(),
 		NeedsAttention:        needsAttention(st.State),
 		FocusedAt:             e.focusedAt,
+		LastInteraction:       e.lastInteraction,
 		State:                 st.State,
 		StateSource:           st.Source,
 		LastPrompt:            st.LastPrompt,
@@ -468,6 +478,11 @@ type Registry struct {
 	lastFocusID string
 	lastFocusAt int64
 	dictation   wire.Dictation
+
+	// lastInteractID / lastInteractAt are the newest interaction stamp
+	// across sessions (interaction.go). Guarded by r.mu.
+	lastInteractID string
+	lastInteractAt int64
 
 	// socketPath is the daemon's EVENTS socket — not its control
 	// socket. Set once by the daemon right after Open (SetSocketPath);
@@ -1458,6 +1473,7 @@ func (r *Registry) load() error {
 			r.order = append(r.order, meta.ID)
 		}
 	}
+	r.seedInteractionLocked()
 	// Pins (spec 566): headers only, before any revive. Then drop pins
 	// left beside a record that no longer exists.
 	for _, e := range r.entries {
@@ -2261,6 +2277,7 @@ func (r *Registry) Close() error {
 	r.stopClassifier()
 	r.stopDrainTimers()
 	r.mu.Lock()
+	r.flushInteractionsLocked()
 	for ch := range r.listeners {
 		close(ch)
 	}
@@ -2375,6 +2392,7 @@ func metaFromEntry(e *Entry) MetaFile {
 		ACPMode:                e.ACPMode,
 		ResultSchema:           e.ResultSchema,
 		Orchestrator:           e.Orchestrator,
+		LastInteraction:        e.lastInteraction,
 	}
 }
 
@@ -2396,6 +2414,9 @@ func entryFromMeta(meta MetaFile) *Entry {
 		ACPMode:        meta.ACPMode,
 		ResultSchema:   meta.ResultSchema,
 		Orchestrator:   meta.Orchestrator,
+
+		lastInteraction: meta.LastInteraction,
+		interactSavedAt: meta.LastInteraction,
 	}
 }
 

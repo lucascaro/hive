@@ -345,6 +345,10 @@ function rawGroups(
           label: 'Sidebar: show or hide archived sessions',
         },
         {
+          command: 'toggle-sidebar-sort',
+          label: 'Sidebar: sort by project or by recent use',
+        },
+        {
           command: 'toggle-activity',
           label: 'Agent activity: panel (single view) / activity grid (grid)',
         },

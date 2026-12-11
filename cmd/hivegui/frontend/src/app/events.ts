@@ -18,6 +18,7 @@ import {
   ConnectControl,
   LogFrontend,
   SetSessionAttention,
+  NoteInteraction,
   ResolveWorktreeChoice,
 } from '../bridge.js';
 import {
@@ -99,7 +100,11 @@ import {
 } from '../store/acp.js';
 import { appStore } from '../store/store.js';
 import { setStatus, flashStatus, reportFailure, setBootState } from './dom.js';
-import { adHocGridSessions, orderedSessions } from './selectors.js';
+import {
+  adHocGridSessions,
+  ensureGridSnapshot,
+  orderedSessions,
+} from './selectors.js';
 import { handleWorktreesPayload } from './modals/worktrees.js';
 import {
   claimWorkflowsNotRunning,
@@ -188,7 +193,8 @@ interface SessionEvent {
     | 'title'
     | 'attention'
     | 'state'
-    | 'idle_ping';
+    | 'idle_ping'
+    | 'interaction';
   session: SessionInfo;
 }
 
@@ -314,10 +320,51 @@ function syncAttentionClass(session: SessionInfo, silent = false) {
 //
 // Cheap on the hot path by design: this runs per keystroke, and the
 // common case is that the session doesn't need attention.
+//
+// It is also the Recent sidebar sort's typing signal (spec 609): the
+// daemon cannot tell keystrokes from xterm's own replies on the attach
+// stream (focus-in/out, cursor reports), so the GUI reports them.
 export function noteUserInput(sessionId: string) {
+  reportInteraction(sessionId);
   const s = appData().sessions.find((x) => x.id === sessionId);
   if (!s || !readNeedsAttention(s)) return;
   clearAttention(sessionId);
+}
+
+// The daemon coalesces repeats inside a second anyway; this keeps a held
+// key from sending one control frame per keystroke. Leading edge, per
+// session, so typing into a new session reports at once.
+export const INTERACTION_REPORT_MS = 1000;
+const lastReport = new Map<string, number>();
+// The session this window reported last. Typing into another one in
+// between makes the next report count again (A, B, A within a second
+// must leave A on top), exactly as the daemon's own coalescing does.
+let lastReportedId: string | null = null;
+
+export function reportInteraction(sessionId: string, now = Date.now()) {
+  const last = lastReport.get(sessionId);
+  if (
+    sessionId === lastReportedId &&
+    last !== undefined &&
+    now - last < INTERACTION_REPORT_MS
+  )
+    return;
+  // An entry only matters inside its window, so expired ones go: closed
+  // sessions would otherwise stay in the map for the life of the window.
+  for (const [id, t] of lastReport)
+    if (now - t >= INTERACTION_REPORT_MS) lastReport.delete(id);
+  lastReport.set(sessionId, now);
+  lastReportedId = sessionId;
+  // Fire-and-forget. A failed report keeps its timestamp, so a dead
+  // control connection costs one call a second, not one per keystroke;
+  // the first keystroke after the window retries it.
+  NoteInteraction(sessionId).catch(() => {});
+}
+
+/** Test seam: forget the throttle's per-session state. */
+export function resetInteractionReports() {
+  lastReport.clear();
+  lastReportedId = null;
 }
 
 export function clearAttention(sessionId: string) {
@@ -998,6 +1045,9 @@ export function wireDaemonEvents(injected: EventsDeps) {
     setBootState(null);
     const { sessions } = JSON.parse(jsonStr) as { sessions?: SessionInfo[] };
     setSessions(sessions || []);
+    // Booting straight into a saved grid view never ran setView, which
+    // is where a Recent grid freezes its tile order (spec 609).
+    ensureGridSnapshot();
     // A fresh page load (or a GUI reload) starts with no local edge
     // tracking at all, so the very first snapshot is where this window
     // learns what was already waiting — silently, like the old
@@ -1112,6 +1162,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // imperative sidebar needed a whole second patch path here — a
     // rebuild at the child process's redraw rate ate dblclick pairs.)
     if (ev.kind === 'title') {
+      if (i >= 0) updateSession(ev.session);
+      return;
+    }
+    // The user interacted with the session, in any window (spec 609).
+    // Narrow like 'title': the Recent sort re-derives from the new stamp.
+    if (ev.kind === 'interaction') {
       if (i >= 0) updateSession(ev.session);
       return;
     }

@@ -74,6 +74,14 @@ export interface SessionInfo {
   // siblings (internal/wire SessionInfo.Orchestrator, spec 389).
   // Persisted by the daemon. Single-spelled snake_case.
   orchestrator?: boolean;
+  // RFC 3339 creation time (internal/wire SessionInfo.Created).
+  created?: string;
+  // When the user last interacted with the session, Unix ms
+  // (internal/wire SessionInfo.LastInteraction, spec 609): typed, pasted,
+  // delivered a message, prompted, or answered a question. Never moved
+  // by focus or agent output. The Recent sidebar sort reads it.
+  // Single-spelled snake_case.
+  last_interaction?: number;
   // What the daemon believes this session is doing right now
   // (internal/wire/control.go State*). Absent means idle — that is the
   // omitempty case AND what a daemon too old to send it looks like, on

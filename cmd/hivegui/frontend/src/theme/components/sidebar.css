@@ -281,3 +281,17 @@
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Recent sort (spec 609) ---------- */
+
+.recent-list__section + .recent-list__section { margin-top: var(--space-2); }
+.recent-list__heading {
+  margin: 0;
+  padding: 3px var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+#sidebar-sort-btn[aria-pressed='true'] { color: var(--accent); }

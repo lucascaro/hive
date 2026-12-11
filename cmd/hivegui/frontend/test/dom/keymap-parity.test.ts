@@ -414,6 +414,21 @@ const APPROVED_477 = {
     (mac ? e.metaKey && !e.altKey : e.ctrlKey && e.altKey) &&
     was === null &&
     now === 'toggle-archived',
+  // SR (spec 609): ⇧⌘R / Ctrl+Alt+Shift+R are new, naming the sidebar
+  // sort toggle. Nothing ran on them before.
+  SR: (
+    s: string,
+    e: Ev,
+    mac: boolean,
+    was: string | null,
+    now: string | null,
+  ) =>
+    s === 'app' &&
+    /^r$/i.test(e.key) &&
+    e.shiftKey &&
+    (mac ? e.metaKey && !e.altKey : e.ctrlKey && e.altKey) &&
+    was === null &&
+    now === 'toggle-sidebar-sort',
   M: (
     s: string,
     _e: Ev,
@@ -430,7 +445,7 @@ describe('key bindings vs the pre-478 matchers', () => {
   const seen: Record<
     keyof typeof APPROVED | keyof typeof APPROVED_477,
     number
-  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
+  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0, SR: 0 };
   const unexpected: string[] = [];
 
   for (const mac of [true, false]) {
@@ -471,6 +486,7 @@ describe('key bindings vs the pre-478 matchers', () => {
     expect(seen.M).toBeGreaterThan(0);
     expect(seen.N).toBeGreaterThan(0);
     expect(seen.R).toBeGreaterThan(0);
+    expect(seen.SR).toBeGreaterThan(0);
   });
 
   it('pins one representative cell per delta', () => {
