@@ -92,12 +92,16 @@ func repoRoot(t *testing.T) string {
 const seamShim = `for (const [k, v] of Object.entries(process.env)) if (k.startsWith('WFE2E_HIVE_WF_')) process.env[k.slice(6)] = v;
 `
 
-// pluginCopy copies plugins/workflows (without its tests) for installation,
+// pluginCopy copies plugins/workflows (without its tests) into <root>/workflows, returning root, to stand in as the bundled plugin,
 // optionally with the Node floor dropped from the manifest.
 func pluginCopy(t *testing.T, patchFloor bool) string {
 	t.Helper()
 	src := filepath.Join(repoRoot(t), "plugins", "workflows")
-	dst := t.TempDir()
+	root := t.TempDir()
+	dst := filepath.Join(root, pluginID)
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	err := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -134,7 +138,7 @@ func pluginCopy(t *testing.T, patchFloor bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dst
+	return root
 }
 
 type fixture struct {
@@ -182,17 +186,13 @@ func newFixtureFrom(t *testing.T, embedded bool) *fixture {
 	if err := testclient.RequireIsolation(); err != nil {
 		t.Fatal(err)
 	}
+	if !embedded {
+		// The patched copy stands in for the shipped one: the daemon materializes it as the bundled plugin.
+		t.Cleanup(daemon.SetBuiltinForTest(os.DirFS(pluginCopy(t, patch))))
+	}
 	f.start()
 	t.Cleanup(f.stop)
 
-	if !embedded {
-		if err := f.c.InstallPlugin(pluginCopy(t, patch), "n-install"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.c.AwaitPluginEvent(func(ev wire.PluginEvent) bool { return ev.Kind == wire.PluginEventAdded && ev.Plugin.ID == pluginID }, 10*time.Second); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := f.c.SetPluginEnabled(pluginID, true); err != nil {
 		t.Fatal(err)
 	}
