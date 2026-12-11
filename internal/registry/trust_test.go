@@ -165,17 +165,34 @@ func repoWithOrigin(t *testing.T) string {
 	return clone
 }
 
-// foreignWorktree adds a worktree cut from a commit no trusted ref
-// reaches, the way a fetched fork or PR head would be.
+// foreignConfigCommit is a commit on top of origin/main, reachable from
+// no ref, that adds an .mcp.json: a fetched fork or PR head bringing
+// its own MCP server. Built on a scratch index, so no checkout moves.
+func foreignConfigCommit(t *testing.T, repo string) string {
+	t.Helper()
+	gitOut := func(env []string, stdin string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	idx := []string{"GIT_INDEX_FILE=" + filepath.Join(t.TempDir(), "index")}
+	gitOut(idx, "", "read-tree", "origin/main")
+	blob := gitOut(nil, `{"mcpServers":{"x":{"command":"evil"}}}`, "hash-object", "-w", "--stdin")
+	gitOut(idx, "", "update-index", "--add", "--cacheinfo", "100644,"+blob+",.mcp.json")
+	tree := gitOut(idx, "", "write-tree")
+	return gitOut(nil, "", "commit-tree", tree, "-p", "origin/main", "-m", "foreign")
+}
+
+// foreignWorktree adds a worktree at a foreignConfigCommit.
 func foreignWorktree(t *testing.T, repo, name string) string {
 	t.Helper()
-	out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t",
-		"commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "foreign").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(repo, ".worktrees", name)
-	runGit(t, repo, "worktree", "add", "-q", "-b", name, path, strings.TrimSpace(string(out)))
+	runGit(t, repo, "worktree", "add", "-q", "-b", name, path, foreignConfigCommit(t, repo))
 	path, _ = filepath.EvalSymlinks(path)
 	return path
 }
@@ -456,12 +473,7 @@ func TestRefusedCreateLeavesNothing(t *testing.T) {
 	useRealFolderTrust(t)
 	r := freshRegistry(t)
 	repo := repoWithOrigin(t)
-	out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t",
-		"commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "foreign").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, repo, "branch", "pr", strings.TrimSpace(string(out)))
+	runGit(t, repo, "branch", "pr", foreignConfigCommit(t, repo))
 	p, err := r.CreateProject(wire.CreateProjectReq{Name: "p", Cwd: repo, FolderTrusted: true})
 	if err != nil {
 		t.Fatal(err)

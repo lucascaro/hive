@@ -57,7 +57,8 @@ type CreateOpts = Parameters<typeof CreateSession>[0];
 // Codex and Pi creates this window sent without a confirmation, in a
 // project it believed trusted, by the req_id each carried. The daemon
 // may still refuse one (untrusted_folder, echoing that req_id) for a
-// worktree the GUI cannot judge — one cut from a foreign commit — and
+// worktree the GUI cannot judge — one whose agent config differs from
+// trusted history — and
 // then exactly that create is asked about and sent again. The daemon
 // removes a refused session and its new worktree, so the retry has no
 // twin. Bounded: an answered create is never refused later, and the
@@ -175,8 +176,8 @@ export async function answerRevokedWorktree(
     title: 'This worktree is no longer trusted',
     detail: path,
     bullets: [
-      "It was cut from a commit outside the project's default branch, so its agent hooks and MCP servers no longer run.",
-      'Trusting it also trusts any worktree cut from that commit or its history.',
+      "Its agent config (hooks, MCP servers) differs from the project's default branch, or it shares no history with it, so that config no longer runs.",
+      'Trusting it trusts what is checked out now, and later commits while they leave the agent config alone.',
     ],
     choices: [
       { label: 'Keep untrusted', value: 'keep' },

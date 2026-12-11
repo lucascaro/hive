@@ -274,8 +274,8 @@ function ProjectEditorDialog({
         <p id="project-editor-folder-trust-hint" className="settings-hint">
           Agents may then run this repo's own hooks, MCP servers and API-key
           helpers without asking, with your permissions. Leave it off for a
-          repository you have not reviewed. Worktrees cut from a commit outside
-          the default branch stay untrusted.
+          repository you have not reviewed. A worktree whose agent config
+          differs from the default branch's stays untrusted.
         </p>
       </>
     </ModalShell>

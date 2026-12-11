@@ -20,8 +20,9 @@ import (
 // agent config may run — Claude's .claude hooks, .mcp.json servers and
 // apiKeyHelper, Codex's and Pi's folder config — is a per-project
 // setting the user chooses, off by default. A worktree inherits it only
-// when the commit it was cut from is reachable from the project's
-// default ref or from a commit the user granted (worktree.FromTrusted).
+// when it shares history with the project's default ref (or a commit
+// the user granted) and its agent config is unchanged from that shared
+// commit (worktree.FromTrusted, over configSurface).
 //
 // ACP sessions are why this exists: Claude's PTY asks before it trusts
 // a folder, an ACP session never does, so the daemon decides. The same
@@ -184,8 +185,34 @@ func worktreeTrusted(projectCwd, wtPath string, granted []string) bool {
 	if !sameRepo(projectCwd, wtPath) {
 		return false
 	}
-	_, ok := worktree.FromTrusted(wtPath, granted)
-	return ok
+	return worktree.FromTrusted(wtPath, granted, configSurface())
+}
+
+// agentConfigSurface is, per agent, the repo-root files and folders
+// whose content runs as that agent's project config: hooks, MCP
+// servers, extensions, settings that execute commands. A worktree is
+// trusted only while these match trusted history (worktree.FromTrusted).
+// CLAUDE.md and AGENTS.md are deliberately absent: they are prompt text,
+// which cannot run anything without the agent's own permission flow,
+// and agents edit them routinely. Repo git config and git hooks are the
+// git-exec-keys follow-up's (ProjectTrusted), not this table's.
+var agentConfigSurface = map[agent.ID][]string{
+	agent.IDClaude: {".claude", ".mcp.json"},
+	agent.IDCodex:  {".codex"},
+	agent.IDPi:     {".pi"},
+	agent.IDGemini: {".gemini"},
+}
+
+// configSurface is every agent's surface together, sorted: a folder's
+// trust does not depend on which agent asks, and a session can be
+// handed from one kind to another.
+func configSurface() []string {
+	var out []string
+	for _, paths := range agentConfigSurface {
+		out = append(out, paths...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // sameRepo reports whether a and b share a git common dir. Either one
@@ -282,7 +309,9 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 	base := ""
 	if req.Trust {
 		r.gitMu.Lock()
-		base = worktree.BaseCommit(req.Path)
+		// The grant pins what is checked out now: this commit, and
+		// later ones while they leave the config alone, are trusted.
+		base = worktree.HeadCommit(req.Path)
 		r.gitMu.Unlock()
 		if base == "" {
 			return ErrNotWorktree

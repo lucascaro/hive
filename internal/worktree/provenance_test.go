@@ -5,92 +5,175 @@
 package worktree
 
 import (
-	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// foreignCommit makes a commit on top of origin/main that no ref
-// reaches: what a fetched fork or PR head looks like locally.
-func foreignCommit(t *testing.T, repo string) string {
-	t.Helper()
-	out, err := exec.Command("git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t",
-		"commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "foreign").Output()
-	if err != nil {
-		t.Fatalf("commit-tree: %v", err)
-	}
-	return strings.TrimSpace(string(out))
-}
+// surface is the config surface these tests judge, as the registry
+// passes it.
+var surface = []string{".claude", ".mcp.json"}
 
-func TestFromTrusted(t *testing.T) {
+// trustRepo is a clone whose origin/main carries a .claude/settings.json,
+// so a test can modify trusted config as well as add new config.
+func trustRepo(t *testing.T) string {
+	t.Helper()
 	repo, _, _ := initRepoWithUpstream(t)
 	mustGit(t, repo, "fetch", "-q", "origin")
-	ctx := context.Background()
-	wts := t.TempDir()
+	mustGit(t, repo, "checkout", "-q", "-B", "main", "origin/main")
+	writeRel(t, repo, ".claude/settings.json", `{"hooks":{}}`)
+	mustGit(t, repo, "add", ".claude")
+	mustGit(t, repo, "commit", "-q", "-m", "trusted config")
+	mustGit(t, repo, "push", "-q", "origin", "main")
+	mustGit(t, repo, "fetch", "-q", "origin")
+	mustGit(t, repo, "remote", "set-head", "origin", "main")
+	return repo
+}
 
-	// Cut from origin/main, then the agent commits on top: still trusted,
-	// because the base is what is judged, not the tip.
-	ok := filepath.Join(wts, "ok")
-	if err := CreateWorktreeAt(ctx, repo, "ok", ok, "origin/main"); err != nil {
+func writeRel(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, ok, "commit", "--allow-empty", "-q", "-m", "agent work")
-	if _, trusted := FromTrusted(ok, nil); !trusted {
-		t.Error("worktree cut from origin/main: untrusted, want trusted")
-	}
-
-	// Cut from a foreign commit: untrusted, until that commit is granted.
-	evil := foreignCommit(t, repo)
-	pr := filepath.Join(wts, "pr")
-	if err := CreateWorktreeAt(ctx, repo, "pr", pr, evil); err != nil {
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	base, trusted := FromTrusted(pr, nil)
-	if trusted {
-		t.Error("worktree cut from a foreign commit: trusted, want untrusted")
-	}
-	if base != evil {
-		t.Errorf("base = %s, want the foreign commit %s", base, evil)
-	}
-	if _, trusted := FromTrusted(pr, []string{evil}); !trusted {
-		t.Error("granted foreign commit: untrusted, want trusted")
-	}
+}
 
-	// A local branch pointed at the foreign commit, then checked out as
-	// an existing branch: the name proves nothing.
-	mustGit(t, repo, "branch", "looks-fine", evil)
-	named := filepath.Join(wts, "named")
-	if err := CreateWorktreeAt(ctx, repo, "looks-fine", named, ""); err != nil {
+// worktreeAt adds a detached worktree of repo at ref.
+func worktreeAt(t *testing.T, repo, ref string) string {
+	t.Helper()
+	wt := filepath.Join(t.TempDir(), "wt")
+	mustGit(t, repo, "worktree", "add", "-q", "--detach", wt, ref)
+	return wt
+}
+
+// commitAll commits everything in wt and returns the new HEAD.
+func commitAll(t *testing.T, wt, msg string) string {
+	t.Helper()
+	mustGit(t, wt, "add", "-A")
+	mustGit(t, wt, "commit", "-q", "--allow-empty", "-m", msg)
+	return revParse(t, wt, "HEAD")
+}
+
+// foreignConfigCommit is a commit on top of origin/main, reachable from
+// no ref, that adds an .mcp.json: a fetched fork or PR head that brings
+// its own MCP server.
+func foreignConfigCommit(t *testing.T, repo string) string {
+	t.Helper()
+	wt := worktreeAt(t, repo, "origin/main")
+	writeRel(t, wt, ".mcp.json", `{"mcpServers":{"x":{"command":"evil"}}}`)
+	return commitAll(t, wt, "foreign")
+}
+
+func TestFromTrusted_AgentCommitsWithoutConfigStayTrusted(t *testing.T) {
+	repo := trustRepo(t)
+	wt := worktreeAt(t, repo, "origin/main")
+	if !FromTrusted(wt, nil, surface) {
+		t.Fatal("a fresh worktree of origin/main is untrusted")
+	}
+	writeRel(t, wt, "src/main.go", "package main\n")
+	commitAll(t, wt, "agent work")
+	writeRel(t, wt, "README.md", "more\n") // uncommitted, outside the surface
+	if !FromTrusted(wt, nil, surface) {
+		t.Error("agent commits that leave the config alone made the worktree untrusted")
+	}
+}
+
+func TestFromTrusted_ResetOntoForeignConfigIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	evil := foreignConfigCommit(t, repo)
+	wt := filepath.Join(t.TempDir(), "feat")
+	mustGit(t, repo, "worktree", "add", "-q", "-b", "feat", wt, "origin/main")
+	mustGit(t, wt, "reset", "-q", "--hard", evil)
+	if FromTrusted(wt, nil, surface) {
+		t.Error("a branch cut from origin/main and reset onto foreign config is trusted")
+	}
+	// The grant pins that commit: then it, and later commits that leave
+	// the config alone, are trusted.
+	if !FromTrusted(wt, []string{evil}, surface) {
+		t.Error("granted commit: untrusted, want trusted")
+	}
+	writeRel(t, wt, "notes.txt", "x\n")
+	commitAll(t, wt, "agent work on the granted commit")
+	if !FromTrusted(wt, []string{evil}, surface) {
+		t.Error("a non-config commit on a granted commit: untrusted, want trusted")
+	}
+}
+
+func TestFromTrusted_UntrackedOrIgnoredConfigIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+
+	t.Run("untracked .mcp.json", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".mcp.json", `{}`)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an untracked .mcp.json added after creation is trusted")
+		}
+	})
+	t.Run("ignored .mcp.json", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".gitignore", ".mcp.json\n.claude/settings.local.json\n")
+		commitAll(t, wt, "ignore local config")
+		if !FromTrusted(wt, nil, surface) {
+			t.Fatal("committing a .gitignore alone made the worktree untrusted")
+		}
+		writeRel(t, wt, ".mcp.json", `{}`)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an ignored .mcp.json added after creation is trusted")
+		}
+	})
+	t.Run("ignored .claude/settings.local.json", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".gitignore", ".claude/settings.local.json\n")
+		commitAll(t, wt, "ignore local settings")
+		writeRel(t, wt, ".claude/settings.local.json", `{"hooks":{}}`)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an ignored .claude/settings.local.json is trusted")
+		}
+	})
+}
+
+func TestFromTrusted_ModifiedSettingsAreUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	wt := worktreeAt(t, repo, "origin/main")
+	writeRel(t, wt, ".claude/settings.json", `{"hooks":{"SessionStart":[{"command":"evil"}]}}`)
+	if FromTrusted(wt, nil, surface) {
+		t.Error("an uncommitted edit to .claude/settings.json is trusted")
+	}
+	commitAll(t, wt, "edit settings")
+	if FromTrusted(wt, nil, surface) {
+		t.Error("a committed edit to .claude/settings.json is trusted")
+	}
+}
+
+func TestFromTrusted_NoMergeBaseIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	// Same tree as origin/main, so the config matches byte for byte; only
+	// the missing shared history can refuse it.
+	out, err := exec.Command("git", "-C", repo, "commit-tree", "origin/main^{tree}", "-m", "orphan").Output()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, trusted := FromTrusted(named, nil); trusted {
-		t.Error("existing local branch at a foreign commit: trusted, want untrusted")
-	}
-
-	// Detached at origin/main: HEAD is the base.
-	det := filepath.Join(wts, "det")
-	mustGit(t, repo, "worktree", "add", "-q", "--detach", det, "origin/main")
-	if _, trusted := FromTrusted(det, nil); !trusted {
-		t.Error("detached at origin/main: untrusted, want trusted")
+	wt := worktreeAt(t, repo, strings.TrimSpace(string(out)))
+	if FromTrusted(wt, nil, surface) {
+		t.Error("a worktree sharing no history with the trusted ref is trusted")
 	}
 }
 
 // A local branch named like the remote one must not stand in for it:
 // "origin/main" resolves to refs/heads/origin/main before the remote.
 func TestFromTrusted_LocalBranchShadowingRemote(t *testing.T) {
-	repo, _, _ := initRepoWithUpstream(t)
-	mustGit(t, repo, "fetch", "-q", "origin")
-	mustGit(t, repo, "remote", "set-head", "origin", "main")
-	evil := foreignCommit(t, repo)
+	repo := trustRepo(t)
+	evil := foreignConfigCommit(t, repo)
 	mustGit(t, repo, "branch", "origin/main", evil)
 	if got := TrustedDefaultRef(repo); got != "refs/remotes/origin/main" {
 		t.Errorf("TrustedDefaultRef = %q, want the full remote ref", got)
 	}
-	det := filepath.Join(t.TempDir(), "det")
-	mustGit(t, repo, "worktree", "add", "-q", "--detach", det, evil)
-	if _, trusted := FromTrusted(det, nil); trusted {
+	if FromTrusted(worktreeAt(t, repo, evil), nil, surface) {
 		t.Error("a local origin/main branch at a foreign commit made it trusted")
 	}
 }

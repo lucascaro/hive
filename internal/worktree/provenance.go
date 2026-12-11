@@ -9,42 +9,29 @@ import (
 	"strings"
 )
 
-// Worktree provenance (spec explicit-folder-trust): a worktree inherits
-// its project's folder trust only when the commit it was cut from is
-// reachable from a ref the project trusts. A branch name proves
-// nothing, since anyone can point one at a fetched foreign commit; the
-// commit it was created from does.
+// Worktree trust (spec explicit-folder-trust): a worktree inherits its
+// project's folder trust only when the agent config it would run is
+// config the project already trusts. What a branch is called, or where
+// it was cut from, proves nothing: a branch can be pointed or reset at
+// anything after it is made. What is on disk now can be compared.
+//
+// The rule: HEAD shares history with a trusted ref (the repo's default,
+// or a commit the user granted), and the config surface — the files
+// at the given paths, tracked, untracked and ignored, as they are on
+// disk — is byte-identical to that shared commit. So an agent's own
+// commits keep the worktree trusted unless they touch the config, and
+// a reset onto foreign history, a commit that edits a hook or an
+// untracked .mcp.json all lose it.
 
-// BaseCommit is the commit the worktree at wtPath was cut from: the
-// oldest reflog entry of its branch, which `git worktree add -b` and
-// `git branch` both write as "branch: Created from …". A detached
-// worktree, or a branch whose reflog expired, falls back to HEAD,
-// which is the conservative answer: any unmerged commit on it then
-// fails the reachability check. "" when git can tell nothing.
-func BaseCommit(wtPath string) string {
-	ctx := context.Background()
-	if out, err := git(ctx, readTimeout, wtPath, "symbolic-ref", "-q", "HEAD"); err == nil {
-		ref := strings.TrimSpace(string(out))
-		if out, err := git(ctx, readTimeout, wtPath, "reflog", "show", "--format=%H", ref, "--"); err == nil {
-			if sha := lastSHA(string(out)); sha != "" {
-				return sha
-			}
-		}
-	}
-	out, err := git(ctx, readTimeout, wtPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+// HeadCommit is the commit checked out at wtPath, "" when git cannot
+// tell.
+func HeadCommit(wtPath string) string {
+	out, err := git(context.Background(), readTimeout, wtPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return ""
 	}
-	return lastSHA(string(out))
-}
-
-// lastSHA returns the last line of out that is a full object id.
-func lastSHA(out string) string {
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); isObjectID(l) {
-			return l
-		}
+	if s := strings.TrimSpace(string(out)); isObjectID(s) {
+		return s
 	}
 	return ""
 }
@@ -63,10 +50,9 @@ func isObjectID(s string) bool {
 
 // TrustedDefaultRef is the ref a repo's trust covers by default:
 // origin/HEAD's target, else origin/main or origin/master, always as a
-// full refs/... name. A local
-// main or master counts only when the repo has no origin at all,
-// because a local branch can be pointed at anything. "" when none
-// resolves.
+// full refs/... name. A local main or master counts only when the repo
+// has no origin at all, because a local branch can be pointed at
+// anything. "" when none resolves.
 func TrustedDefaultRef(dir string) string {
 	ctx := context.Background()
 	// Full ref names only: a short "origin/main" resolves to a local
@@ -88,33 +74,52 @@ func TrustedDefaultRef(dir string) string {
 	return ""
 }
 
-// FromTrusted reports whether the worktree at wtPath was cut from a
-// commit reachable from its repo's TrustedDefaultRef or from any of
-// extra (commit ids the user granted). base is the commit it judged,
-// "" when there was none to judge.
-func FromTrusted(wtPath string, extra []string) (base string, ok bool) {
-	base = BaseCommit(wtPath)
-	if base == "" {
-		return "", false
-	}
-	refs := extra
+// FromTrusted reports whether the worktree at wtPath passes the rule
+// above against its repo's TrustedDefaultRef or any of granted (commit
+// ids the user granted), for the config surface paths (repo-root
+// relative). Any git failure reports false, the safe direction.
+// ponytail: one merge-base and diff per ref, so up to ~2 git calls per
+// granted commit; batch them if grants ever grow past a handful.
+func FromTrusted(wtPath string, granted, paths []string) bool {
+	refs := granted
 	if ref := TrustedDefaultRef(wtPath); ref != "" {
-		refs = append([]string{ref}, extra...)
+		refs = append([]string{ref}, granted...)
 	}
 	for _, ref := range refs {
-		if IsAncestorCommit(wtPath, base, ref) {
-			return base, true
+		if strings.HasPrefix(ref, "-") {
+			continue
+		}
+		out, err := git(context.Background(), readTimeout, wtPath, "merge-base", "HEAD", ref)
+		if err != nil {
+			continue // no shared history with this ref
+		}
+		if base := strings.TrimSpace(string(out)); isObjectID(base) && configMatches(wtPath, base, paths) {
+			return true
 		}
 	}
-	return base, false
+	return false
 }
 
-// IsAncestorCommit reports whether commit is reachable from ref (or is
-// ref). Unknown objects report false, the safe direction.
-func IsAncestorCommit(dir, commit, ref string) bool {
-	if commit == "" || ref == "" || strings.HasPrefix(commit, "-") || strings.HasPrefix(ref, "-") {
+// configMatches reports whether the files at paths in the worktree at
+// wtPath, as they are on disk, are exactly those in commit base:
+// tracked ones unchanged (committed, staged or not) and no untracked or
+// ignored file among them.
+func configMatches(wtPath, base string, paths []string) bool {
+	if len(paths) == 0 {
+		return true
+	}
+	spec := make([]string, len(paths))
+	for i, p := range paths {
+		spec[i] = ":(top,literal)" + p
+	}
+	ctx := context.Background()
+	// Exit 0 only when nothing differs; 1 (differs) and any failure are
+	// both "no".
+	if _, err := git(ctx, readTimeout, wtPath, append([]string{"diff", "--quiet", base, "--"}, spec...)...); err != nil {
 		return false
 	}
-	_, err := git(context.Background(), readTimeout, dir, "merge-base", "--is-ancestor", commit, ref)
-	return err == nil
+	// No --exclude-standard: ignored files count too (a gitignored
+	// .claude/settings.local.json runs hooks like any other).
+	out, err := git(ctx, readTimeout, wtPath, append([]string{"ls-files", "--others", "-z", "--"}, spec...)...)
+	return err == nil && len(out) == 0
 }

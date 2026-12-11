@@ -193,6 +193,32 @@ can gate repo-local git exec keys on it without a git call.
   rule judges a branch's creation point, so a branch reset onto foreign
   history after creation stays trusted. No sound rule that is also cheap
   keeps an agent's own later commits trusted; options are in the PR.
+- **2026-12-11** — The user chose option C, the config-surface diff. A
+  worktree is trusted iff `HEAD` has a merge-base with the trusted ref
+  (or a granted commit) and the agent-config surface is byte-identical to
+  that merge-base, on disk: tracked files (committed, staged or not) and
+  any untracked or ignored file. The reflog base is gone.
+  - The surface is one per-agent table, `agentConfigSurface` in
+    `internal/registry/trust.go`: Claude `.claude/` and `.mcp.json`,
+    Codex `.codex/`, Pi `.pi/`, and Gemini `.gemini/` (its
+    `settings.json` declares MCP servers; it can run over ACP). The union
+    is checked whatever the agent, since a session can change kind.
+    Copilot is left out: no project-local executable config was
+    confirmed for it.
+  - Root `CLAUDE.md` and `AGENTS.md` are not in the surface. Claude does
+    load `CLAUDE.md` as project memory, and Codex reads `AGENTS.md`, but
+    both are prompt text: they cannot run a command without the agent's
+    own permission flow, while hooks, MCP servers and `apiKeyHelper` run
+    unasked. Agents also edit them routinely, so including them would
+    drop trust on ordinary work.
+  - A `TRUST_WORKTREE` grant now pins the worktree's `HEAD`, not its
+    creation point.
+  - Known cost: a gitignored `.claude/settings.local.json` written after
+    creation (Claude writes one when a PTY user picks "always allow")
+    makes the worktree untrusted until it is granted. That is the rule
+    working: the file can hold hooks.
+  - Repo git config and git hooks are not covered here. They are the
+    git-exec-keys follow-up's, gated by `ProjectTrusted`.
 
 ## Progress
 
