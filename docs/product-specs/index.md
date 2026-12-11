@@ -12,7 +12,7 @@ The *what* and *why* of work this project plans to do. Each spec describes user 
 | P1 | #529 | Workflow engine B: headless engine core (validator, interpreter, checkpoint log, trust sandbox) | GATE | [529-workflow-engine-b-headless-engine-core-validator-in](529-workflow-engine-b-headless-engine-core-validator-in.md) |
 | P1 | — | Context sidebar redesign with an attention queue | PLAN | [context-sidebar-attention-queue](context-sidebar-attention-queue.md) |
 | P1 | — | Daemon crash safety: capture crashes and contain per-connection panics | IMPLEMENT | [daemon-crash-safety](daemon-crash-safety.md) |
-| P1 | — | Make agent folder trust an explicit choice | PLAN | [explicit-folder-trust](explicit-folder-trust.md) |
+| P1 | — | Make agent folder trust an explicit choice | IMPLEMENT | [explicit-folder-trust](explicit-folder-trust.md) |
 | P1 | — | Harden every daemon git call and plugin git installs | IMPLEMENT | [git-and-plugin-install-hardening](git-and-plugin-install-hardening.md) |
 | P1 | — | Registry state durability: no silent loss, no wrong revival | IMPLEMENT | [registry-state-durability](registry-state-durability.md) |
 | P1 | — | Authenticate Windows updates, not just checksum them | PLAN | [windows-update-signature](windows-update-signature.md) |
