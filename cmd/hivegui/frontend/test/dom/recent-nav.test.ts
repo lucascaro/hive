@@ -203,6 +203,22 @@ describe('grid order snapshot', () => {
     view.setView('single');
   });
 
+  it('re-snapshots when a project grid moves to another project', () => {
+    seedSessions('recent');
+    store.addSession(sess('b2', 'pb', 1, 50));
+    view.switchTo('a1');
+    view.setView('grid-project');
+    // Selecting a session of project B retargets the grid to B.
+    view.switchTo('b2');
+    expect(store.appStore.getState().gridProjectId).toBe('pb');
+    expect(ids(grid.gridScopeFor('grid-project', 'pb'))).toEqual(['b1', 'b2']);
+    bump('b2', 9_999);
+    // The sidebar moved; B's tiles hold the order the grid showed them in.
+    expect(ids(sel.orderedSessions())[0]).toBe('b2');
+    expect(ids(grid.gridScopeFor('grid-project', 'pb'))).toEqual(['b1', 'b2']);
+    view.setView('single');
+  });
+
   it('takes no snapshot in Project sort', () => {
     seedSessions('project');
     view.switchTo('a1');

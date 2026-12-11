@@ -4,7 +4,7 @@
 
 // Spec 609: the Recent sidebar order and its day headings.
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   dayBucket,
   interactionTime,
@@ -90,7 +90,14 @@ describe('recentOrder', () => {
 describe('dayBucket', () => {
   // Local time, pinned to a zone with daylight saving. Node re-reads TZ
   // when it changes, and every Date below is built inside a test.
-  process.env.TZ = 'America/New_York';
+  const tz = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = 'America/New_York';
+  });
+  afterAll(() => {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  });
   const at = (y: number, m: number, d: number, h = 12) =>
     new Date(y, m - 1, d, h).getTime();
   const now = at(2026, 3, 10, 9);

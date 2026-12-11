@@ -336,6 +336,10 @@ const lastReport = new Map<string, number>();
 export function reportInteraction(sessionId: string, now = Date.now()) {
   const last = lastReport.get(sessionId);
   if (last !== undefined && now - last < INTERACTION_REPORT_MS) return;
+  // An entry only matters inside its window, so expired ones go: closed
+  // sessions would otherwise stay in the map for the life of the window.
+  for (const [id, t] of lastReport)
+    if (now - t >= INTERACTION_REPORT_MS) lastReport.delete(id);
   lastReport.set(sessionId, now);
   NoteInteraction(sessionId).catch(() => {
     // Fire-and-forget: a missed report costs one row's position, and the
