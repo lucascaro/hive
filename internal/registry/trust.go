@@ -36,7 +36,7 @@ import (
 // ACP sessions are why this exists: Claude's PTY asks before it trusts
 // a folder, an ACP session never does, so the daemon decides. The same
 // setting gates repo-local git config the daemon would otherwise run
-// (spec repo-local-git-exec-keys), through ProjectTrusted.
+// (spec repo-local-git-exec-keys); see gitconfigtrust.go.
 
 const (
 	folderTrusted   = "trusted"
@@ -206,8 +206,8 @@ func worktreeTrusted(projectCwd, wtPath string, granted []string) bool {
 // trusted only while these match trusted history (worktree.FromTrusted).
 // CLAUDE.md and AGENTS.md are deliberately absent: they are prompt text,
 // which cannot run anything without the agent's own permission flow,
-// and agents edit them routinely. Repo git config and git hooks are the
-// git-exec-keys follow-up's (ProjectTrusted), not this table's.
+// and agents edit them routinely. Repo git config is gated separately
+// (gitconfigtrust.go), not by this table.
 // .claude counts at any depth (worktree.AnyDepth): Claude loads skills,
 // which can declare hooks, from a subfolder's .claude/skills once it
 // works there. .agents is the shared skills folder (.agents/skills:

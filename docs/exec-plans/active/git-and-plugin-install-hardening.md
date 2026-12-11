@@ -89,7 +89,7 @@ execution through the "left on" rows: a planted `core.sshCommand` or
 the next status. Closing those means choosing between ignoring repo-local
 values for those keys (breaking deploy keys and per-repo helpers) and
 re-reading them from global/system scope only. That is a design decision,
-filed as a follow-up, not made silently here.
+filed as a follow-up, not made silently here. Resolved by [repo-local-git-exec-keys](repo-local-git-exec-keys.md): trust-gated, so an untrusted repo's own values for those keys are ignored.
 
 **Git version.** Config-defined hooks exist from 2.54. Older git has none to
 suppress and ignores the `hook.*.enabled` keys. Workflow paths already refuse

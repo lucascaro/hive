@@ -4,7 +4,7 @@ title: "Stop repo-local git config from running code through the daemon"
 type: bug
 complexity: M
 priority: P2
-stage: TRIAGE
+stage: IMPLEMENT
 ---
 
 # Stop repo-local git config from running code through the daemon
@@ -14,6 +14,7 @@ stage: TRIAGE
 - **Complexity:** M
 - **Priority:** P2
 - **Roadmap:** [expert-review-roadmap](../exec-plans/active/expert-review-roadmap.md)
+- **Exec plan:** [docs/exec-plans/active/repo-local-git-exec-keys.md](../exec-plans/active/repo-local-git-exec-keys.md)
 - **Follows:** git-and-plugin-install-hardening (PR #593), "Residual risk"
 
 ## Problem
@@ -37,6 +38,8 @@ A sandboxed agent can write `.git/config` and `.gitattributes`, so it can still 
 3. **Trust-gated.** Repo-local values are honored only for projects marked trusted. This reuses [explicit-folder-trust](explicit-folder-trust.md).
 
 Option 3 is the likely fit, since trust already decides what repo-controlled config may run.
+
+**Decided (2026-12-11): option 3, trust-gated.** An untrusted project or worktree ignores the repo's own values for these keys and uses the user's system/global ones, so criteria 2 and 3 hold. Worktrees need both project trust and worktree provenance. This also covers the workflow review's B-10b / F3 (filter and merge drivers under `safeGit`).
 
 ## Success criteria
 1. The trapped-repo harness from #593 (`internal/worktree/hardening_test.go`) gains a trap for each key in the table. With the project untrusted, or under the chosen gate, no daemon git call fires any trap.

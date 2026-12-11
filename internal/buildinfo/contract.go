@@ -28,6 +28,15 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	46 — Folder trust now also gates a repo's own git config (spec
+//	    repo-local-git-exec-keys). For a project or worktree the user has
+//	    not trusted, the daemon's git ignores the repo's ssh command,
+//	    credential helpers, filter and merge drivers and the other exec
+//	    keys, and uses the user's global values instead (a repo's
+//	    remote.<n>.uploadpack/receivepack and core.gitProxy are pinned to
+//	    git's defaults, since git ignores a later override of them). A GUI built
+//	    against this tree tells the user that trusting a folder lets its
+//	    git config run; an older daemon runs that config regardless.
 //	45 — Explicit per-project folder trust (spec explicit-folder-trust).
 //	    ProjectInfo gains folder_trusted / revoked_worktrees /
 //	    revoked_heads, project requests a folder_trusted grant,
@@ -380,7 +389,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 45
+const DaemonContract = 46
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a

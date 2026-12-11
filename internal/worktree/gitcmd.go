@@ -31,11 +31,12 @@ import (
 //   - no external diff and no textconv on the diff family;
 //   - no ext:: transport, no commit signing.
 //
-// Left on, deliberately: credential helpers, core.sshCommand, http.*,
-// url.*.insteadOf (fetch and push authenticate with them) and
-// clean/smudge filters (LFS checkouts and status depend on them). The
-// exec plan for spec git-and-plugin-install-hardening has the per-key
-// table.
+// The keys fetch, push and LFS depend on (credential helpers,
+// core.sshCommand, filter and merge drivers, remote upload/receive-pack,
+// and the rest of execkeys.go) follow folder trust instead: honoured
+// from the repo's own config only where RegisterRepoConfigTrust's
+// authority trusts the folder, otherwise replaced by the user's
+// system/global value. http.* and url.*.insteadOf stay on.
 //
 // args may start with `-c key=value` pairs; the subcommand follows them.
 func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
@@ -57,6 +58,14 @@ func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) 
 		"-c", "protocol.ext.allow=never",
 		"-c", "commit.gpgSign=false",
 	)
+	var ov execOverrides
+	if !repoConfigTrusted(ctx, dir) {
+		var err error
+		if ov, err = untrustedOverrides(ctx, dir); err != nil {
+			return nil, fmt.Errorf("worktree: read git config of %s: %w", dir, err)
+		}
+		full = append(full, ov.cfg...)
+	}
 	i := 0
 	for i+1 < len(args) && args[i] == "-c" {
 		i += 2
@@ -67,20 +76,59 @@ func gitCmd(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) 
 		if diffFamily[args[i]] {
 			full = append(full, "--no-ext-diff", "--no-textconv")
 		}
+		// git keeps the first remote.<n>.uploadpack it reads, the repo's,
+		// so only the command-line flag can replace it.
+		if ov.pinUploadPack && (args[i] == "fetch" || args[i] == "ls-remote") {
+			full = append(full, "--upload-pack=git-upload-pack")
+		}
+		if ov.pinReceivePack && args[i] == "push" {
+			full = append(full, "--receive-pack=git-receive-pack")
+		}
 		full = append(full, args[i+1:]...)
 	}
 	cmd := proc.CommandContext(ctx, "git", full...)
-	cmd.Env = gitEnv()
+	cmd.Env = append(gitEnv(), ov.env...)
 	// Die with the whole process tree on ctx expiry. `git fetch` forks
 	// ssh and credential helpers that inherit its stdout/stderr; killing
 	// only git leaves them holding the pipe, and Wait would block until
 	// they exit — forever, if one is hung. Callers hold the registry's
 	// git lock across these calls, so one stuck child used to freeze
 	// every close and create behind it.
+	reapOnCancel(cmd)
+	return cmd, nil
+}
+
+// reapOnCancel makes cmd's whole process tree die with its context and
+// bounds the wait for pipes a descendant still holds.
+func reapOnCancel(cmd *exec.Cmd) {
 	proc.OwnGroup(cmd)
 	cmd.Cancel = func() error { return proc.KillTree(cmd.Process) }
 	cmd.WaitDelay = pipeGrace
-	return cmd, nil
+}
+
+// untrustedOverrides lists dir's config and returns the -c arguments that
+// undo the repo's own exec keys (see execkeys.go). The listing runs no
+// hook and no filter; it is built here, beside gitCmd, as the one other
+// process this package starts for a repo.
+func untrustedOverrides(ctx context.Context, dir string) (execOverrides, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	cmd := proc.CommandContext(ctx, "git", "-C", dir, "config", "--list", "-z", "--show-scope", "--includes")
+	cmd.Env = gitEnv()
+	reapOnCancel(cmd)
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return execOverrides{}, errors.New("git config: timed out")
+	}
+	if err != nil {
+		return execOverrides{}, err
+	}
+	o := execKeyOverrides(parseConfigList(out))
+	o.cfg = append(o.cfg, untrustedRecursion...)
+	return o, nil
 }
 
 // pipeGrace is how long a git is given to release its output pipes,

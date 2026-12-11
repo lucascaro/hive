@@ -209,7 +209,7 @@ func IsManaged(root, path string) bool {
 // directory is "the" checkout, where .worktrees/ lives) must use this,
 // not Root.
 func MainRoot(dir string) (string, error) {
-	out, err := git(context.Background(), readTimeout, dir,
+	out, err := git(untrustedCtx(), readTimeout, dir,
 		"rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		// --path-format predates git 2.31; fall back to the plain
@@ -231,7 +231,7 @@ func MainRoot(dir string) (string, error) {
 // correctly with -C pointed at this directory, which is all a caller
 // that only needs to prune or delete branches wants.
 func CommonDir(dir string) (string, error) {
-	out, err := git(context.Background(), readTimeout, dir,
+	out, err := git(untrustedCtx(), readTimeout, dir,
 		"rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", err

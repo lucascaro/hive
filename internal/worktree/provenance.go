@@ -35,7 +35,7 @@ import (
 // HeadCommit is the commit checked out at wtPath, "" when git cannot
 // tell.
 func HeadCommit(wtPath string) string {
-	out, err := git(context.Background(), readTimeout, wtPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	out, err := git(untrustedCtx(), readTimeout, wtPath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return ""
 	}
@@ -63,7 +63,7 @@ func isObjectID(s string) bool {
 // has no origin at all, because a local branch can be pointed at
 // anything. "" when none resolves.
 func TrustedDefaultRef(dir string) string {
-	ctx := context.Background()
+	ctx := untrustedCtx()
 	// Full ref names only: a short "origin/main" resolves to a local
 	// branch refs/heads/origin/main first, which anything can point at.
 	if out, err := git(ctx, readTimeout, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
@@ -96,7 +96,7 @@ func TrustedDefaultRef(dir string) string {
 // ponytail: up to ~4 git calls per granted commit; batch them if grants
 // ever grow past a handful.
 func FromTrusted(wtPath string, granted, paths []string) bool {
-	ctx := context.Background()
+	ctx := untrustedCtx()
 	if ref := TrustedDefaultRef(wtPath); ref != "" {
 		out, err := git(ctx, readTimeout, wtPath, "merge-base", "HEAD", ref)
 		if base := strings.TrimSpace(string(out)); err == nil && isObjectID(base) && configMatches(wtPath, base, paths) {
@@ -158,7 +158,7 @@ func configMatches(wtPath, base string, paths []string) bool {
 	// so an `ident` attribute lets "$Id: anything$" stand in for a
 	// committed "$Id$". Pin attributes to base with --attr-source once
 	// every supported git has it (2.40+; Apple's git lags).
-	out, err := gitRun(context.Background(), wtPath, strings.Join(names, "\n")+"\n", "hash-object", "--stdin-paths")
+	out, err := gitRun(untrustedCtx(), wtPath, strings.Join(names, "\n")+"\n", "hash-object", "--stdin-paths")
 	if err != nil {
 		return false
 	}
@@ -203,7 +203,7 @@ func inSurface(rel string, paths []string) bool {
 // ponytail: one repo-wide ls-tree per check, cheap next to the disk
 // walk; a tree-by-tree descent would only pay off on huge repos.
 func treeSurface(wtPath, base string, paths []string) (map[string]string, bool) {
-	out, err := gitRun(context.Background(), wtPath, "", "ls-tree", "-r", "-z", "--full-tree", base)
+	out, err := gitRun(untrustedCtx(), wtPath, "", "ls-tree", "-r", "-z", "--full-tree", base)
 	if err != nil {
 		return nil, false
 	}
@@ -296,7 +296,7 @@ func diskSurface(wtPath string, paths []string) ([]string, bool) {
 	// ponytail: --others without excludes walks every untracked tree,
 	// node_modules included, once per check. Prune known-inert folders
 	// if a big worktree makes starts slow.
-	out, err := gitRun(context.Background(), wtPath, "", append([]string{"ls-files", "-z", "--cached", "--others", "--"}, spec...)...)
+	out, err := gitRun(untrustedCtx(), wtPath, "", append([]string{"ls-files", "-z", "--cached", "--others", "--"}, spec...)...)
 	if err != nil {
 		return nil, false
 	}

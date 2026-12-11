@@ -51,7 +51,7 @@ Order follows dependency and leverage. Each item gets an exec plan before code.
 7. [terminal-output-perf](../../product-specs/terminal-output-perf.md) (P2, M). Measure first. It must not violate the attach-replays-scrollback rule without a design note and a reproducer.
 8. [worktree-review-lane](../../product-specs/worktree-review-lane.md) (P2, L). After 1, which sets the wire shape, and 5, which sets the surface.
 9. [registry-entry-decomposition](../../product-specs/registry-entry-decomposition.md) (P3, L). Last and highest risk.
-10. [repo-local-git-exec-keys](../../product-specs/repo-local-git-exec-keys.md) (P2, M). Follows #593. Likely gated on 3 (folder trust).
+10. [repo-local-git-exec-keys](../../product-specs/repo-local-git-exec-keys.md) (P2, M). Follows #593 and 3 (folder trust). Option 3, trust-gated: exec plan [repo-local-git-exec-keys](repo-local-git-exec-keys.md).
 
 Already specced elsewhere and still relevant: **554**, the agent control credential. This is the accepted risk behind the top security finding: any agent with a shell can use the full control protocol.
 
