@@ -208,14 +208,15 @@ func (c *Client) ArchiveSession(id string) error {
 // ACK{req_id, session_id}, which the daemon sends after the ARCHIVED
 // refresh; a refusal is a *RequestError.
 func (c *Client) ArchiveSessionAck(id string, timeout time.Duration) (wire.AckMsg, error) {
-	return c.ArchiveSessionExpecting(id, "", timeout)
+	return c.ArchiveSessionExpecting(id, "", nil, timeout)
 }
 
-// ArchiveSessionExpecting is ArchiveSessionAck with an expected kind: the
-// daemon refuses with a kind_mismatch *RequestError when it differs.
-func (c *Client) ArchiveSessionExpecting(id, kind string, timeout time.Duration) (wire.AckMsg, error) {
+// ArchiveSessionExpecting is ArchiveSessionAck with an expected kind and,
+// when gen is not nil, kind generation: the daemon refuses with a
+// kind_mismatch *RequestError when either differs.
+func (c *Client) ArchiveSessionExpecting(id, kind string, gen *int, timeout time.Duration) (wire.AckMsg, error) {
 	var out wire.AckMsg
-	_, payload, err := c.Request(wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ExpectedKind: kind}, timeout)
+	_, payload, err := c.Request(wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ExpectedKind: kind, ExpectedKindGen: gen}, timeout)
 	if err != nil {
 		return out, err
 	}

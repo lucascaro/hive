@@ -146,7 +146,7 @@ func TestRemoveWorktree_ArchivedHolderStillInUse(t *testing.T) {
 	skipNonPosix(t)
 	r, p := freshRegistryWithProject(t)
 	e, wt := runBranchSession(t, r, p)
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, force := range []bool{false, true} {

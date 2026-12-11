@@ -2938,6 +2938,16 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
   - **`seq` contract test.** Already present as `test/merge.test.ts` (a
     `run.nodes` page plus the events after its `last_seq` equals the final
     node state, B-12); nothing to add.
+  - **Security review fixes (Opus, on #617).** The guard also carries a kind
+    generation (`SessionInfo.kind_gen`, bumped by `persistKind`;
+    `expected_kind_gen`), because kind alone cannot tell "never touched" from
+    "taken over and handed back"; the engine always sends generation 0, the
+    one an engine-created session starts at. The commit-time refusal resets
+    the phase only if it is still Closing. `expected_kind` is validated
+    (`bad_request`). `pluginEnv` matches every strip prefix on the
+    upper-cased entry. The bundled set is injected through
+    `daemon.Config.Builtin`, replacing the global test setter. Limit: the
+    generation is in memory, so a daemon restart resets it to 0.
   - **Merge hold (user, 2026-12-10).** The two prerequisites review §7.5 puts
     before P4, `explicit-folder-trust` (#611) and `repo-local-git-exec-keys`,
     land first. #611 also bumps `DaemonContract` to 45: whichever merges

@@ -276,7 +276,7 @@ test('a run that ended while the connection was down cancels its recorded turn, 
     await waitFor(() => r.sim.sessions[0].removed, 'the archive');
     const cancels = r.sim.of('CANCEL_ACP');
     assert.deepEqual(cancels, [{ session_id: 's1', prompt_id: 10, epoch: 1 }], 'one cancel, pinned to the recorded turn');
-    assert.deepEqual(r.sim.of('ARCHIVE_SESSION'), [{ session_id: 's1', expected_kind: 'acp' }]);
+    assert.deepEqual(r.sim.of('ARCHIVE_SESSION'), [{ session_id: 's1', expected_kind: 'acp', expected_kind_gen: 0 }]);
     const order = hive2.requests.map((q) => q.name);
     assert.ok(order.indexOf('CANCEL_ACP') < order.indexOf('ARCHIVE_SESSION'), 'cancelled, then archived');
   } finally {
@@ -403,6 +403,24 @@ test('a takeover between the LIST and the ARCHIVE is refused by the daemon guard
     await new Promise((res) => setTimeout(res, 30));
     assert.deepEqual(seen, ['acp'], 'the archive names the expected kind and is not retried');
     assert.equal(r.sim.sessions[0].removed, false, 'the taken-over session stays open');
+  } finally {
+    r.h.close();
+  }
+});
+
+test('a takeover handed back before the archive is refused by the generation guard (ABA)', async () => {
+  const r = rig(workflow('w', s.object({}), (g) => void g.agent('a', { agent: 'claude', prompt: 'a', output: out })));
+  const arch = r.hive.replies.ARCHIVE_SESSION;
+  r.hive.replies.ARCHIVE_SESSION = (req) => {
+    // taken over, worked in and handed back: acp again, but one switch later
+    r.sim.sessions[0].cur = { ...r.sim.sessions[0].cur, kind: 'acp', kind_gen: 2 };
+    return arch(req);
+  };
+  try {
+    await waitFor(() => runState(r.h, r.id) === 'done', 'the run');
+    await new Promise((res) => setTimeout(res, 30));
+    assert.equal(r.sim.sessions[0].removed, false, 'the session the user worked in stays open');
+    assert.equal(r.sim.of('ARCHIVE_SESSION').length, 1, 'refused once, not retried');
   } finally {
     r.h.close();
   }

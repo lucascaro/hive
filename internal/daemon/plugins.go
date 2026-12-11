@@ -272,16 +272,10 @@ func (d *Daemon) fanoutPressure() float64 {
 	return p
 }
 
-// builtinPlugins is what every daemon materializes into its state dir.
-// A var so tests that count installed plugins can start from none.
-var builtinPlugins fs.FS = plugins.Builtin
-
-// SetBuiltinForTest swaps the bundled plugins every daemon materializes
-// (one top-level directory per plugin id) and returns the undo. The
-// workflow e2e harness uses it to run a patched copy of the workflows
-// plugin under its own id, which the shipped one would otherwise hold.
-func SetBuiltinForTest(fsys fs.FS) (restore func()) {
-	prev := builtinPlugins
-	builtinPlugins = fsys
-	return func() { builtinPlugins = prev }
+// builtin is the bundled plugin set: the injected one, else what ships.
+func (d *Daemon) builtin() fs.FS {
+	if d.cfg.Builtin != nil {
+		return d.cfg.Builtin
+	}
+	return plugins.Builtin
 }

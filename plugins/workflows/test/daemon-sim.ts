@@ -226,7 +226,7 @@ export function simulate(hive: FakeHive, o: SimOptions): Sim {
     h.replies.ARCHIVE_SESSION = (req) => {
       const s = sim.sessions.find((x) => x.id === req.session_id && !x.removed);
       if (!s) throw hiveError('no_such_session', 'that session no longer exists');
-      if (req.expected_kind && req.expected_kind !== (s.cur.kind ?? 'pty')) throw hiveError('kind_mismatch', 'session kind changed');
+      if ((req.expected_kind && req.expected_kind !== (s.cur.kind ?? 'pty')) || (req.expected_kind_gen !== undefined && req.expected_kind_gen !== (s.cur.kind_gen ?? 0))) throw hiveError('kind_mismatch', 'session kind changed');
       if (busy > 0) {
         busy--;
         throw hiveError('archive_busy', 'registry: session is busy');

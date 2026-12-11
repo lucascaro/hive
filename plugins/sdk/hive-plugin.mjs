@@ -305,6 +305,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {number} [subagents_running]
  * @property {number} [pin_count]
  * @property {string} [kind] "acp" for an ACP session; absent for a terminal session
+ * @property {number} [kind_gen] kind switches since the daemon started; absent for 0
  * @property {string} [spawned_by] who created the session: "plugin:<id>", "session:<id>", …; absent = the user
  */
 

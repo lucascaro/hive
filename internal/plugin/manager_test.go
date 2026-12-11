@@ -489,6 +489,15 @@ func TestPluginEnv_DropsWorkflowSeam(t *testing.T) {
 	}
 }
 
+// Windows env names are case-insensitive, so Hive's own variables are
+// dropped whatever their case.
+func TestPluginEnv_DropsHiveVarsInAnyCase(t *testing.T) {
+	got := pluginEnv([]string{"KEEP=1", "hive_socket=/x", "Hive_Session_Id=s", "hive_session_token=t", "Hive_Plugin_Id=p", "hive_wf_test_seam=1"})
+	if !slices.Equal(got, []string{"KEEP=1"}) {
+		t.Fatalf("env = %v, want only KEEP=1", got)
+	}
+}
+
 func TestPluginEnv_PATHIsResolvedPATH(t *testing.T) {
 	got := pluginEnv([]string{"PATH=/old", "KEEP=1", "HIVE_PLUGIN_ID=x"}, "PATH=/new", "HIVE_PLUGIN_ID=y")
 	var paths []string

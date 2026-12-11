@@ -788,10 +788,12 @@ func pluginEnv(base []string, add ...string) []string {
 	out := make([]string, 0, len(base)+len(add))
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(kv, "HIVE_SOCKET=") || strings.HasPrefix(kv, "HIVE_SESSION_ID=") ||
-			strings.HasPrefix(kv, "HIVE_SESSION_TOKEN=") ||
-			strings.HasPrefix(strings.ToUpper(kv), "HIVE_WF_") || // the workflows plugin's test seam: never inherited, never forged (any case: Windows env names are case-insensitive)
-			strings.HasPrefix(kv, "HIVE_PLUGIN_") || replaced[strings.ToUpper(k)] {
+		// Env names are case-insensitive on Windows, so every match is on the upper-cased entry.
+		up := strings.ToUpper(kv)
+		if strings.HasPrefix(up, "HIVE_SOCKET=") || strings.HasPrefix(up, "HIVE_SESSION_ID=") ||
+			strings.HasPrefix(up, "HIVE_SESSION_TOKEN=") ||
+			strings.HasPrefix(up, "HIVE_WF_") || // the workflows plugin's test seam: never inherited, never forged
+			strings.HasPrefix(up, "HIVE_PLUGIN_") || replaced[strings.ToUpper(k)] {
 			continue
 		}
 		out = append(out, kv)

@@ -131,7 +131,7 @@ func TestDeleteArchived_RootFailureKeepsDirtyWorktree(t *testing.T) {
 			e := archivedWorktreeSession(t, r, p)
 			file := filepath.Join(e.WorktreePath, "wip.txt")
 			mustWriteFile(t, file, "unfinished\n")
-			if err := r.Archive(e.ID, ""); err != nil {
+			if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 				t.Fatal(err)
 			}
 			repo := p.Cwd
@@ -210,7 +210,7 @@ func TestDeleteArchived_StatusFailureRefusesWithoutForce(t *testing.T) {
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
 	mustWriteFile(t, filepath.Join(wt, "wip.txt"), "unfinished\n")
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	corruptWorktree(t, wt)

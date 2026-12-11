@@ -37,7 +37,7 @@ func TestArchiveWritesRecordAndStopsSession(t *testing.T) {
 	id, name, color := e.ID, e.Name, e.Color
 	sess := e.sess
 
-	if err := r.Archive(id, ""); err != nil {
+	if err := r.Archive(id, ArchiveGuard{}); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	if r.Get(id) != nil {
@@ -79,7 +79,7 @@ func TestArchiveRecordSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	_ = r.Close()
@@ -106,7 +106,7 @@ func TestArchiveRecordWriteFailureLeavesSessionRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := r.Archive(id, ""); err == nil {
+	if err := r.Archive(id, ArchiveGuard{}); err == nil {
 		t.Fatal("Archive succeeded although the record could not be written")
 	}
 	got := r.Get(id)
@@ -133,20 +133,20 @@ func TestArchiveRefusesBusySession(t *testing.T) {
 	r.mu.Lock()
 	e.Phase = wire.PhaseSpawning
 	r.mu.Unlock()
-	if err := r.Archive(e.ID, ""); !errors.Is(err, ErrArchiveBusy) {
+	if err := r.Archive(e.ID, ArchiveGuard{}); !errors.Is(err, ErrArchiveBusy) {
 		t.Errorf("Archive of a spawning session = %v, want ErrArchiveBusy", err)
 	}
 	r.mu.Lock()
 	e.Phase = wire.PhaseReady
 	e.awaitingChoice = true
 	r.mu.Unlock()
-	if err := r.Archive(e.ID, ""); !errors.Is(err, ErrArchiveBusy) {
+	if err := r.Archive(e.ID, ArchiveGuard{}); !errors.Is(err, ErrArchiveBusy) {
 		t.Errorf("Archive of a session parked on a choice = %v, want ErrArchiveBusy", err)
 	}
 	if r.Get(e.ID) == nil {
 		t.Error("a refused archive removed the session")
 	}
-	if err := r.Archive("nope", ""); !errors.Is(err, ErrNotFound) {
+	if err := r.Archive("nope", ArchiveGuard{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Archive of an unknown id = %v, want ErrNotFound", err)
 	}
 }
@@ -207,7 +207,7 @@ func TestArchiveKeepsPristineWorktree(t *testing.T) {
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
 
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	// A plain Kill removes a pristine worktree; archive must not.
@@ -223,7 +223,7 @@ func TestArchiveKeepsDirtyWorktreeWithoutGuard(t *testing.T) {
 	wip := filepath.Join(e.WorktreePath, "wip.txt")
 	mustWriteFile(t, wip, "unfinished\n")
 
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatalf("Archive of a dirty worktree = %v, want nil (no ErrWorktreeDirty)", err)
 	}
 	b, err := os.ReadFile(wip)
@@ -237,7 +237,7 @@ func TestOrphanReclaimSkipsArchivedWorktree(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.worktreeClaimed(wt) {
@@ -254,7 +254,7 @@ func TestUnarchiveRebuildsEntry(t *testing.T) {
 	r := freshRegistry(t)
 	e := createShell(t, r)
 	id, name, color, created := e.ID, e.Name, e.Color, e.Created
-	if err := r.Archive(id, ""); err != nil {
+	if err := r.Archive(id, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -282,7 +282,7 @@ func TestUnarchiveTwiceSecondFails(t *testing.T) {
 	skipNonPosix(t)
 	r := freshRegistry(t)
 	e := createShell(t, r)
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := r.Unarchive(e.ID, shellOpts()); err != nil {
@@ -311,7 +311,7 @@ func TestUnarchiveWorktreeGoneRecreatesFromBranch(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	id, wt := e.ID, e.WorktreePath
-	if err := r.Archive(id, ""); err != nil {
+	if err := r.Archive(id, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	root, err := worktree.Root(p.Cwd)
@@ -343,7 +343,7 @@ func TestArchiveSnapshotsProjectNameAndUnarchiveSurvivesProjectDeletion(t *testi
 		t.Fatal(err)
 	}
 	e := createShellIn(t, r, p)
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ListArchived(); len(got) != 1 || got[0].ProjectName != "doomed" {
@@ -399,7 +399,7 @@ func TestDeleteArchivedDiscardsRecordKeepsWorktreeByDefault(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	kept, err := r.DeleteArchived(e.ID, false, false)
@@ -419,7 +419,7 @@ func TestDeleteArchivedRemovesManagedWorktreeWhenAsked(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	kept, err := r.DeleteArchived(e.ID, true, false)
@@ -437,7 +437,7 @@ func TestDeleteArchivedRefusesDirtyWorktreeWithoutForce(t *testing.T) {
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
 	mustWriteFile(t, filepath.Join(wt, "wip.txt"), "unfinished\n")
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.DeleteArchived(e.ID, true, false); !errors.Is(err, ErrWorktreeDirty) {
@@ -462,7 +462,7 @@ func TestDeleteArchivedKeepsWorktreeHeldByAnotherRecord(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	sib := Tombstone{Meta: MetaFile{ID: "sibling", Name: "sibling", WorktreePath: wt, ProjectID: p.ID}, ArchivedAt: time.Now().UTC()}
@@ -483,7 +483,7 @@ func TestRemoveWorktreeRefusedWhenArchivedRecordHoldsIt(t *testing.T) {
 	r, p := freshRegistryWithProject(t)
 	e := archivedWorktreeSession(t, r, p)
 	wt := e.WorktreePath
-	if err := r.Archive(e.ID, ""); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.RemoveWorktree(p.ID, wt, true, false, false); !errors.Is(err, ErrWorktreeInUse) {
@@ -500,7 +500,7 @@ func TestUnarchiveDeleteArchivedRace(t *testing.T) {
 		r, p := freshRegistryWithProject(t)
 		e := archivedWorktreeSession(t, r, p)
 		id, wt := e.ID, e.WorktreePath
-		if err := r.Archive(id, ""); err != nil {
+		if err := r.Archive(id, ArchiveGuard{}); err != nil {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -566,13 +566,67 @@ func TestArchiveExpectedKindMismatchRefused(t *testing.T) {
 	skipNonPosix(t)
 	r := freshRegistry(t)
 	e := createShell(t, r) // a pty session
-	if err := r.Archive(e.ID, wire.KindACP); !errors.Is(err, ErrKindMismatch) {
+	if err := r.Archive(e.ID, ArchiveGuard{Kind: wire.KindACP}); !errors.Is(err, ErrKindMismatch) {
 		t.Fatalf("Archive(expect acp) = %v, want ErrKindMismatch", err)
 	}
 	if r.Get(e.ID) == nil {
 		t.Fatal("session was archived despite the mismatch")
 	}
-	if err := r.Archive(e.ID, wire.KindPTY); err != nil {
+	if err := r.Archive(e.ID, ArchiveGuard{Kind: wire.KindPTY}); err != nil {
 		t.Fatalf("Archive(expect pty) = %v", err)
+	}
+}
+
+// ABA: a session taken over, worked in and handed back is acp again, but
+// its kind generation moved, so a caller holding the old generation is
+// refused although the kind matches.
+func TestArchiveKindGenerationRefusesTakeoverHandback(t *testing.T) {
+	skipNonPosix(t)
+	r := freshRegistry(t)
+	e := createShell(t, r)
+	if got := r.Get(e.ID).Info().KindGen; got != 0 {
+		t.Fatalf("a new session has kind_gen %d, want 0", got)
+	}
+	zero := 0
+	// pty -> acp -> pty: the kind is what it was, the generation is not.
+	for _, k := range []string{wire.KindACP, wire.KindPTY} {
+		if err := r.persistKind(e.ID, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.Get(e.ID).Info().KindGen; got != 2 {
+		t.Fatalf("kind_gen = %d after two switches, want 2", got)
+	}
+	if err := r.Archive(e.ID, ArchiveGuard{Kind: wire.KindPTY, Gen: &zero}); !errors.Is(err, ErrKindMismatch) {
+		t.Fatalf("Archive(kind ok, stale gen) = %v, want ErrKindMismatch", err)
+	}
+	if r.Get(e.ID) == nil {
+		t.Fatal("the session was archived despite the stale generation")
+	}
+	two := 2
+	if err := r.Archive(e.ID, ArchiveGuard{Kind: wire.KindPTY, Gen: &two}); err != nil {
+		t.Fatalf("Archive(current gen) = %v", err)
+	}
+}
+
+// A takeover that wins the gap between an archive's Closing phase and its
+// commit refuses the archive, and the refusal must not overwrite the phase
+// the takeover's restart set.
+func TestArchiveRefusedAtCommitKeepsTheNewPhase(t *testing.T) {
+	skipNonPosix(t)
+	r := freshRegistry(t)
+	e := createShell(t, r)
+	archiveCommitHook = func(id string) {
+		r.mu.Lock()
+		r.entries[id].Kind = wire.KindACP
+		r.entries[id].Phase = wire.PhaseRestarting
+		r.mu.Unlock()
+	}
+	t.Cleanup(func() { archiveCommitHook = nil })
+	if err := r.Archive(e.ID, ArchiveGuard{Kind: wire.KindPTY}); !errors.Is(err, ErrKindMismatch) {
+		t.Fatalf("Archive = %v, want ErrKindMismatch", err)
+	}
+	if got := r.Get(e.ID).Info().Phase; got != wire.PhaseRestarting {
+		t.Fatalf("phase = %q after the refusal, want %q kept", got, wire.PhaseRestarting)
 	}
 }

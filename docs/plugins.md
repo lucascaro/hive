@@ -159,9 +159,10 @@ event schema, the IR and the engine's design are in
 - **Run end.** Its node sessions are archived (with `expected_kind: "acp"`,
   so a session the user took over is kept) and worktrees nothing used are
   removed; branches are always kept.
-- **Test seam.** `test.start-run` and the pause points exist only when the
-  daemon's environment carries `HIVE_WF_*`, which `hived` strips from every
-  plugin, so the shipped plugin cannot be given them.
+- **Test seam.** `test.start-run` and the pause points turn on when the
+  plugin's own environment carries `HIVE_WF_*`. `hived` always strips those
+  variables from a plugin's environment, so under `hived` the seam can never
+  be on; only the e2e harness, which runs the plugin differently, reaches it.
 
 ## Lifecycle
 
@@ -300,7 +301,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `RESTART_SESSION` | `RestartSessionReq` | `SESSION_EVENT`; with a `req_id`, also `ACK` once the restart succeeded |
 | `RESTORE_SESSION` | `RestoreSessionReq` | `SESSION_RESTORED`, `CLOSED` |
 | `LIST_CLOSED` | `ListClosedReq` | `CLOSED` |
-| `ARCHIVE_SESSION` | `ArchiveSessionReq` | `SESSION_EVENT` (removed), `ARCHIVED`; with a `req_id`, also `ACK` carrying the `session_id`. `expected_kind` (`acp` or `pty`) makes the daemon refuse with `kind_mismatch` when the session's kind differs, so a plugin that listed a session as `acp` never archives a terminal the user has since taken over; a session mid kind switch is `archive_busy` |
+| `ARCHIVE_SESSION` | `ArchiveSessionReq` | `SESSION_EVENT` (removed), `ARCHIVED`; with a `req_id`, also `ACK` carrying the `session_id`. `expected_kind` (`acp` or `pty`; anything else is `bad_request`) makes the daemon refuse with `kind_mismatch` when the session's kind differs, so a plugin that listed a session as `acp` never archives a terminal the user has since taken over. `expected_kind_gen` (with `expected_kind`) also refuses when it differs from the session's `kind_gen`, the count of kind switches since the daemon started: a session taken over and handed back is `acp` again but no longer generation 0. A session mid kind switch is `archive_busy` |
 | `LIST_ARCHIVED` | `ListArchivedReq` | `ARCHIVED` |
 | `UNARCHIVE_SESSION` | `UnarchiveSessionReq` | `SESSION_RESTORED`, `ARCHIVED` |
 | `DELETE_ARCHIVED` | `DeleteArchivedReq` | `ARCHIVED` |

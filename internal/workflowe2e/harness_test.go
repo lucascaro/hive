@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,6 +154,7 @@ type fixture struct {
 	seq      int
 	ready    int // "workflows: ready" lines seen so far
 	node     string
+	builtin  fs.FS // the bundled plugins the daemon is given; nil means the shipped ones
 }
 
 // newFixture starts a daemon, installs and enables the plugin, and waits for
@@ -188,7 +190,7 @@ func newFixtureFrom(t *testing.T, embedded bool) *fixture {
 	}
 	if !embedded {
 		// The patched copy stands in for the shipped one: the daemon materializes it as the bundled plugin.
-		t.Cleanup(daemon.SetBuiltinForTest(os.DirFS(pluginCopy(t, patch))))
+		f.builtin = os.DirFS(pluginCopy(t, patch))
 	}
 	f.start()
 	t.Cleanup(f.stop)
@@ -204,7 +206,7 @@ func newFixtureFrom(t *testing.T, embedded bool) *fixture {
 func (f *fixture) start() {
 	t := f.t
 	t.Helper()
-	d, err := daemon.New(daemon.Config{SocketPath: filepath.Join(f.sockDir, "s"), StateDir: f.stateDir})
+	d, err := daemon.New(daemon.Config{SocketPath: filepath.Join(f.sockDir, "s"), StateDir: f.stateDir, Builtin: f.builtin})
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
 	}

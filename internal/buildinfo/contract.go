@@ -31,8 +31,9 @@ package buildinfo
 //	45 — Workflow engine embed (spec 529, P4). ARCHIVE_SESSION gains
 //	    expected_kind: the daemon refuses with kind_mismatch when the
 //	    session's kind differs (it was taken over in a terminal since the
-//	    caller listed it), and refuses a session that is mid kind switch as
-//	    archive_busy. The workflows plugin now ships inside hived and sends
+//	    caller listed it) or its kind generation (SessionInfo.kind_gen,
+//	    expected_kind_gen: taken over and handed back) differs, and refuses a
+//	    session that is mid kind switch as archive_busy. The workflows plugin now ships inside hived and sends
 //	    it on every run-end archive; an older daemon would drop the field
 //	    and archive a taken-over terminal. Plugins also no longer inherit
 //	    HIVE_WF_* from the daemon's environment.

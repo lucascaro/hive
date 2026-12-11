@@ -168,6 +168,10 @@ type Entry struct {
 	// ErrACPBusy until it ends. In-memory only. Guarded by r.mu.
 	switching bool
 
+	// kindGen counts kind switches (persistKind bumps it). In-memory only,
+	// so a daemon restart starts every session at 0 again. Guarded by r.mu.
+	kindGen int
+
 	// Phase is the lifecycle phase surfaced to clients (see the
 	// wire.Phase* constants). In-memory only: never persisted, so a
 	// daemon restart can't strand an entry mid-create. The zero value
@@ -361,11 +365,15 @@ func needsAttention(state string) bool {
 func (e *Entry) Alive() bool { return e.sess != nil || e.acp != nil }
 
 // isACP reports whether the entry is an ACP session.
+// archiveCommitHook, when set by a test, runs between an archive's Closing
+// phase and its commit: the gap a concurrent SetKind can land in.
+var archiveCommitHook func(id string)
+
 // archiveGuardLocked is the archive caller's condition, checked under r.mu
 // next to the removal: the session is still the kind the caller listed, and
 // is not mid kind switch. r.mu must be held.
-func archiveGuardLocked(e *Entry, archive bool, expectedKind string) error {
-	if expectedKind != "" && kindOrPTY(e.Kind) != expectedKind {
+func archiveGuardLocked(e *Entry, archive bool, g ArchiveGuard) error {
+	if g.Kind != "" && (kindOrPTY(e.Kind) != g.Kind || (g.Gen != nil && e.kindGen != *g.Gen)) {
 		return ErrKindMismatch
 	}
 	if archive && e.switching {
@@ -424,6 +432,7 @@ func (e *Entry) Info() wire.SessionInfo {
 		PinCount:         e.pinCount(),
 
 		Kind:      e.Kind,
+		KindGen:   e.kindGen,
 		SpawnedBy: e.SpawnedBy,
 	}
 }
@@ -1892,7 +1901,7 @@ func (r *Registry) sessionGoneLocked(e *Entry) {
 // returns ErrWorktreeDirty without modifying any state. Callers can
 // retry with force=true after confirming with the user.
 func (r *Registry) Kill(id string, force bool) error {
-	return r.kill(id, force, false, false, "")
+	return r.kill(id, force, false, false, ArchiveGuard{})
 }
 
 // KillAndRemoveWorktree closes the session AND deletes its worktree,
@@ -1901,7 +1910,7 @@ func (r *Registry) Kill(id string, force bool) error {
 // the user asked for exactly that in the close dialog — the ordinary
 // Kill deliberately keeps anything holding work.
 func (r *Registry) KillAndRemoveWorktree(id string, force bool) error {
-	return r.kill(id, force, true, false, "")
+	return r.kill(id, force, true, false, ArchiveGuard{})
 }
 
 // testHookKillTeardown, when set by a test, runs during kill's
@@ -1917,7 +1926,7 @@ func SetKillTeardownHookForTest(fn func(id string)) { testHookKillTeardown = fn 
 // archive record replaces the tombstone, the worktree is never disposed,
 // tombstone retention is not run, and a failed record write aborts
 // before any teardown (the record is the only copy).
-func (r *Registry) kill(id string, force, removeWorktree, archive bool, expectedKind string) error {
+func (r *Registry) kill(id string, force, removeWorktree, archive bool, g ArchiveGuard) error {
 	// A session parked on a worktree-setup question can be killed from
 	// under the dialog. Its worktree (if the add half-succeeded) is not
 	// on the entry yet, so the cleanup below cannot see it, and its
@@ -1944,7 +1953,7 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool, expected
 		r.mu.Unlock()
 		return ErrNotFound
 	}
-	if err := archiveGuardLocked(e, archive, expectedKind); err != nil {
+	if err := archiveGuardLocked(e, archive, g); err != nil {
 		r.mu.Unlock()
 		return err
 	}
@@ -2026,6 +2035,9 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool, expected
 	// delete below there is nothing left for List() to return, so a
 	// client connecting mid-kill would otherwise see nothing at all.
 	r.setPhase(id, wire.PhaseClosing)
+	if archiveCommitHook != nil {
+		archiveCommitHook(id)
+	}
 
 	r.mu.Lock()
 	// Re-resolve the entry — the world may have changed while we were
@@ -2037,9 +2049,10 @@ func (r *Registry) kill(id string, force, removeWorktree, archive bool, expected
 	}
 	// Asked again: the lock was released since the first check, and a
 	// takeover that started in that gap must still win.
-	if err := archiveGuardLocked(e, archive, expectedKind); err != nil {
+	if err := archiveGuardLocked(e, archive, g); err != nil {
 		r.mu.Unlock()
-		r.setPhase(id, wire.PhaseReady)
+		// Only our own Closing: a SetKind that won the gap has moved the phase on (Restarting).
+		r.setPhaseIf(id, wire.PhaseClosing, wire.PhaseReady)
 		return err
 	}
 	// Record the close before anything is destroyed — in memory or on

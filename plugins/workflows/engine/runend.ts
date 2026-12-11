@@ -141,7 +141,7 @@ async function archive(engine: Engine, sid: string, waitMs: number, lost: () => 
     if (lost()) return 'lost';
     if (taken) return 'taken';
     try {
-      await engine.hive.request('ARCHIVE_SESSION', { session_id: sid, expected_kind: 'acp' }, { timeoutMs: 60_000 });
+      await engine.hive.request('ARCHIVE_SESSION', { session_id: sid, expected_kind: 'acp', expected_kind_gen: 0 }, { timeoutMs: 60_000 });
       return 'archived';
     } catch (err) {
       if (lost()) return 'lost';
