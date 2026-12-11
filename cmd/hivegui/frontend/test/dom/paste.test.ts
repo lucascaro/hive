@@ -34,6 +34,7 @@ vi.mock('../../src/bridge.js', () => {
     ConnectControl: fn(),
     OpenSession: fn(),
     CloseAttach: fn(),
+    NoteInteraction: fn(),
     WriteStdin: vi.fn((_id: string, b64: string) => {
       writes.push(atob(b64));
       return Promise.resolve();
@@ -290,5 +291,50 @@ describe('xterm native paste path (evidence for the duplicate)', () => {
     // This is the second write the user saw. It is reachable only when
     // the Ctrl+Shift+V keydown leaves its default action intact.
     expect(writes).toEqual(['CLIP']);
+  });
+});
+
+// Spec 609: the keys this terminal writes itself never reach xterm's
+// onKey, so each reports the user's interaction explicitly; focus and
+// the terminal's own replies report nothing.
+describe('interaction reports from the terminal', () => {
+  const noted = async (id: string) => {
+    const bridge = await import('../../src/bridge.js');
+    return vi
+      .mocked(bridge.NoteInteraction)
+      .mock.calls.filter((c) => c[0] === id).length;
+  };
+
+  it('reports a Ctrl+Shift+V paste', async () => {
+    clipboardText = 'x';
+    const { st, textarea } = mount();
+    textarea.dispatchEvent(ctrlShiftKey('v'));
+    await settle();
+    expect(await noted(st.info.id)).toBe(1);
+  });
+
+  it('reports a Shift+Enter newline', async () => {
+    const { st, textarea } = mount();
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        code: 'Enter',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(writes.length).toBeGreaterThan(0);
+    expect(await noted(st.info.id)).toBe(1);
+  });
+
+  it('does not report focus or a terminal reply', async () => {
+    const { st, textarea } = mount();
+    textarea.dispatchEvent(new FocusEvent('focus'));
+    // A program asking for focus events: xterm answers on focus by itself.
+    await new Promise<void>((r) => st.term.write('\x1b[?1004h', r));
+    textarea.dispatchEvent(new FocusEvent('focus'));
+    st.term.focus();
+    expect(await noted(st.info.id)).toBe(0);
   });
 });

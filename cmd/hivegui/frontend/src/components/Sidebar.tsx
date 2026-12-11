@@ -40,6 +40,8 @@ import {
   SetWorktreeLabel,
 } from '../bridge.js';
 import { updateOrCheck } from '../app/banners.js';
+import { useShortcutLabel } from '../app/bindings.js';
+import { runCommand } from '../app/command-registry.js';
 import { flashStatus, reportFailure } from '../app/dom.js';
 import { beginInlineRename } from '../app/inline-rename.js';
 import { openLauncher } from '../app/modals/launcher.js';
@@ -48,7 +50,7 @@ import { openHelp } from '../app/modals/help.js';
 import { openWhatsNew } from '../app/modals/whats-new.js';
 import { openWorktrees } from '../app/modals/worktrees.js';
 import { openIdeaInbox } from '../app/modals/idea-inbox.js';
-import { activeProjectId, orderedSessions } from '../app/selectors.js';
+import { activeProjectId, numberedSessions } from '../app/selectors.js';
 import type { IdeaInfo, ProjectInfo, SessionInfo } from '../app/state.js';
 import { noteLocalClose } from '../app/undo-close.js';
 import { moveIndex } from '../lib/agent-order.js';
@@ -58,6 +60,13 @@ import { hasUnread, latestVersion } from '../lib/whats-new.js';
 import { revealRow } from '../lib/reveal-row.js';
 import { COLLAPSE_MS } from '../lib/use-collapse.js';
 import { readProjectId } from '../lib/wire.js';
+import {
+  DAY_BUCKET_LABELS,
+  type DayBucket,
+  dayBucket,
+  interactionTime,
+  recentOrder,
+} from '../lib/recent-order.js';
 import {
   appStore,
   ideaForSession,
@@ -106,13 +115,13 @@ export interface SidebarProps {
 
 // keyHints maps a session id to the key hint shown on its row: the digit
 // ⌘n selects it with. The switch-N command (app/commands.ts) resolves it
-// against orderedSessions()[n-1], so the hint has to be read off the same
+// against numberedSessions()[n-1], so the hint has to be read off the same
 // list — a per-project counter would label rows with keys that jump
 // somewhere else entirely. A switch-N the user rebound shows its new key
 // instead, and one with no key shows nothing (spec 477).
 function keyHints(keymap: Keymap): Map<string, string> {
   const hints = new Map<string, string>();
-  orderedSessions()
+  numberedSessions()
     .slice(0, 9)
     .forEach((s, i) => {
       const id = `switch-${i + 1}`;
@@ -234,6 +243,10 @@ interface SessionItemProps {
   worktreeShared: number;
   /** Inside a group panel whose header already states this row's name. */
   titleOnly: boolean;
+  /** Recent sort (spec 609): no drag, and the row names its project. */
+  recent: boolean;
+  projectName: string;
+  projectColor: string;
 }
 
 // memo, and every other prop a primitive or the session's own object
@@ -267,19 +280,21 @@ const SessionItem = memo(function SessionItem(p: SessionItemProps) {
   // Shared by the row's own drop handler and the placeholder's: an
   // "insert above" spacer sits under the cursor, so the release often
   // lands on the spacer rather than on any row.
-  const drag = dragRowProps({
-    mime: 'text/x-hive-session',
-    id,
-    onCommit: (sid, target, above) => {
-      const targetSID = target.dataset.sid ?? '';
-      if (!targetSID || sid === targetSID) return;
-      const dragged = appData().sessions.find((x) => x.id === sid);
-      const dropped = appData().sessions.find((x) => x.id === targetSID);
-      if (!dragged || !dropped) return;
-      if (readProjectId(dragged) !== readProjectId(dropped)) return;
-      reorderDroppedSession(sid, targetSID, above);
-    },
-  });
+  const drag = p.recent
+    ? undefined
+    : dragRowProps({
+        mime: 'text/x-hive-session',
+        id,
+        onCommit: (sid, target, above) => {
+          const targetSID = target.dataset.sid ?? '';
+          if (!targetSID || sid === targetSID) return;
+          const dragged = appData().sessions.find((x) => x.id === sid);
+          const dropped = appData().sessions.find((x) => x.id === targetSID);
+          if (!dragged || !dropped) return;
+          if (readProjectId(dragged) !== readProjectId(dropped)) return;
+          reorderDroppedSession(sid, targetSID, above);
+        },
+      });
 
   return (
     <SessionRow
@@ -331,6 +346,11 @@ const SessionItem = memo(function SessionItem(p: SessionItemProps) {
         });
       }}
       drag={drag}
+      project={
+        p.recent
+          ? { name: p.projectName, color: p.projectColor || undefined }
+          : undefined
+      }
     />
   );
 });
@@ -352,6 +372,8 @@ interface ProjectItemProps {
   ideaCount: number;
   /** Every idea, for the per-row "started from an idea" glyph. */
   ideas: IdeaInfo[];
+  /** Rendering inside the Recent list (spec 609). */
+  recent?: boolean;
 }
 
 // The rows of one project card, with each run of worktree-sharing
@@ -395,6 +417,9 @@ function renderRows(
       worktreeShared={sharedCount(s)}
       titleOnly={titleOnly}
       sidebar={o.props}
+      recent={!!o.recent}
+      projectName={o.recent ? (o.project.name ?? '') : ''}
+      projectColor={o.recent ? (o.project.color ?? '') : ''}
     />
   );
 
@@ -572,6 +597,91 @@ function ProjectItem(o: ProjectItemProps) {
   );
 }
 
+// ---------- the Recent list (spec 609) ----------
+
+interface RecentListProps {
+  projects: ProjectInfo[];
+  sessions: SessionInfo[];
+  props: SidebarProps;
+  hints: Map<string, string>;
+  minimizedSessions: ReadonlySet<string>;
+  minimizedProjects: ReadonlySet<string>;
+  activeId: string | null;
+  gridSelection: readonly string[];
+  ideas: IdeaInfo[];
+}
+
+// Every project's sessions in one list, newest interaction first, under
+// local calendar-day headings. A shared-worktree group is one unit: it is
+// placed and bucketed by its newest member and keeps its panel. No drag,
+// no project cards: minimize and manual order belong to Project sort.
+function RecentList(o: RecentListProps) {
+  const now = Date.now();
+  const byId = new Map(o.projects.map((p) => [p.id, p]));
+  const rows = recentOrder(o.sessions).filter(
+    (s) =>
+      !o.minimizedProjects.has(readProjectId(s)) &&
+      (!o.minimizedSessions.has(s.id) || s.id === o.activeId),
+  );
+  // Units: a run of rows sharing a project and a worktree.
+  const units: { pid: string; rows: SessionInfo[]; time: number }[] = [];
+  for (const s of rows) {
+    const pid = readProjectId(s);
+    const last = units.at(-1);
+    const key = worktreeKey(s);
+    if (last && key && last.pid === pid && worktreeKey(last.rows[0]) === key) {
+      last.rows.push(s);
+      last.time = Math.max(last.time, interactionTime(s));
+    } else {
+      units.push({ pid, rows: [s], time: interactionTime(s) });
+    }
+  }
+  const sections = new Map<DayBucket, typeof units>();
+  for (const u of units) {
+    const b = dayBucket(u.time, now);
+    const list = sections.get(b);
+    if (list) list.push(u);
+    else sections.set(b, [u]);
+  }
+  const itemPropsFor = (pid: string): ProjectItemProps => {
+    const project = byId.get(pid) ?? ({ id: pid, name: '' } as ProjectInfo);
+    return {
+      project,
+      sessions: o.sessions.filter((s) => readProjectId(s) === pid),
+      activePID: '',
+      collapsed: false,
+      props: o.props,
+      hints: o.hints,
+      minimizedSessions: o.minimizedSessions,
+      activeId: o.activeId,
+      gridSelection: o.gridSelection,
+      ideaCount: 0,
+      ideas: o.ideas,
+      recent: true,
+    };
+  };
+  const out: ReactNode[] = [];
+  for (const bucket of ['today', 'yesterday', 'week', 'older'] as const) {
+    const list = sections.get(bucket);
+    if (!list) continue;
+    const nodes: ReactNode[] = [];
+    for (const u of list) {
+      nodes.push(...renderRows(itemPropsFor(u.pid), u.rows, null).nodes);
+    }
+    out.push(
+      <section
+        key={bucket}
+        className="recent-list__section"
+        data-bucket={bucket}
+      >
+        <h3 className="recent-list__heading">{DAY_BUCKET_LABELS[bucket]}</h3>
+        <ul className="hv-project-card__rows recent-list__rows">{nodes}</ul>
+      </section>,
+    );
+  }
+  return <div className="recent-list">{out}</div>;
+}
+
 // ---------- the sidebar ----------
 
 // Keeps the active session's row in view (#563). One reveal per change of
@@ -624,6 +734,7 @@ export function Sidebar(props: SidebarProps) {
   // The raw slice; each card filters its own out of it (openIdeasOf's
   // note explains why the filtering is not in the selector).
   const ideas = useAppStore((s) => s.ideas);
+  const sidebarSort = useAppStore((s) => s.sidebarSort);
   // activeProjectId() reads currentProjectId / view / gridProjectId /
   // activeId off the store rather than taking them as arguments,
   // so it is subscribed as a derived string: the selector re-runs on
@@ -652,24 +763,39 @@ export function Sidebar(props: SidebarProps) {
 
   return (
     <>
-      {visible.map((p) => (
-        <ProjectItem
-          key={p.id}
-          project={p}
-          sessions={clusterSessions(
-            sessions.filter((s) => readProjectId(s) === p.id),
-          )}
-          activePID={activePID}
-          collapsed={collapsed.has(p.id)}
+      {sidebarSort === 'recent' ? (
+        <RecentList
+          projects={projects}
+          sessions={sessions}
           props={props}
           hints={hints}
           minimizedSessions={minimized}
+          minimizedProjects={minimizedProjects}
           activeId={activeId}
           gridSelection={gridSelection}
-          ideaCount={openIdeasOf(ideas, p.id).length}
           ideas={ideas}
         />
-      ))}
+      ) : null}
+      {sidebarSort === 'recent'
+        ? null
+        : visible.map((p) => (
+            <ProjectItem
+              key={p.id}
+              project={p}
+              sessions={clusterSessions(
+                sessions.filter((s) => readProjectId(s) === p.id),
+              )}
+              activePID={activePID}
+              collapsed={collapsed.has(p.id)}
+              props={props}
+              hints={hints}
+              minimizedSessions={minimized}
+              activeId={activeId}
+              gridSelection={gridSelection}
+              ideaCount={openIdeasOf(ideas, p.id).length}
+              ideas={ideas}
+            />
+          ))}
       {tray
         ? createPortal(
             minimizedList.map((p) => {
@@ -744,6 +870,8 @@ export function SidebarHeaderControls(): ReactNode {
   // card shows. A number selector, so the header re-renders only when it
   // changes.
   const total = useAppStore((s) => s.sessions.length);
+  const recent = useAppStore((s) => s.sidebarSort === 'recent');
+  const sortKey = useShortcutLabel('toggle-sidebar-sort');
   const newProjectBtn = document.getElementById('new-project-btn');
   const header = newProjectBtn?.parentElement;
   if (!newProjectBtn || !header) return null;
@@ -768,6 +896,21 @@ export function SidebarHeaderControls(): ReactNode {
           brand,
         )}
       {createPortal(<Icon name="plus" />, newProjectBtn)}
+      {/* Spec 609: the sort toggle. Pressed while the sidebar is in Recent
+          sort; the label carries the key, per the discoverability rule. */}
+      {createPortal(
+        <IconButton
+          id="sidebar-sort-btn"
+          icon="clock"
+          label={`Sort sidebar by recent use${sortKey ? ` (${sortKey})` : ''}`}
+          size={22}
+          pressed={recent}
+          // Through the command registry: app/sidebar-sort.ts reaches
+          // grid-layout.ts, which builds a ResizeObserver at import time.
+          onClick={() => runCommand('toggle-sidebar-sort')}
+        />,
+        header,
+      )}
       {createPortal(
         <IconButton
           id="check-updates-btn"

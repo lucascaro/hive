@@ -80,6 +80,7 @@ describe('the sidebar help button', () => {
     );
     expect(ids).toEqual([
       'new-project-btn',
+      'sidebar-sort-btn',
       'check-updates-btn',
       'whats-new-btn',
       'help-btn',

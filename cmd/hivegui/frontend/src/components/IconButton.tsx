@@ -27,6 +27,8 @@ export interface IconButtonProps {
    *  more at rest than its accessible name does. */
   title?: string;
   disabled?: boolean;
+  /** A toggle's state, as aria-pressed. Absent for a plain button. */
+  pressed?: boolean;
 }
 
 export function IconButton({
@@ -41,6 +43,7 @@ export function IconButton({
   hidden,
   title,
   disabled,
+  pressed,
 }: IconButtonProps) {
   // Accessibility is not a soft requirement here: the icon carries the
   // whole meaning, so an empty label is a bug, not a default.
@@ -54,6 +57,7 @@ export function IconButton({
       title={title ?? label}
       hidden={hidden}
       disabled={disabled}
+      aria-pressed={pressed}
       data-size={size === 24 ? undefined : String(size)}
       data-action={action}
       onClick={onClick}

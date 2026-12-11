@@ -488,6 +488,15 @@ export function restoreProject(id: string | null) {
   }
 }
 
+// snapshotGridOrder freezes a grid's tile order while it is open in
+// Recent sort (spec 609): an interaction re-sorts the sidebar live but
+// must not move a tile. Single view, or Project sort, clears it.
+export function snapshotGridOrder(view: ViewMode = appData().view) {
+  store.setGridOrder(null);
+  if (view === 'single' || appData().sidebarSort !== 'recent') return;
+  store.setGridOrder(gridScopeFor(view, activeProjectId()).map((s) => s.id));
+}
+
 // gridWouldTile: whether entering `view` would give a real grid rather
 // than setView's downgrade to single (a grid of one tile).
 export function gridWouldTile(view: ViewMode): boolean {
@@ -519,6 +528,7 @@ export function setView(view: ViewMode, opts: { persist?: boolean } = {}) {
     if (view === 'grid-project') {
       store.setGridProjectId(activeProjectId());
     }
+    snapshotGridOrder(view);
     // The ad-hoc grid tiles only its selection, which the active session
     // may not be in (marks survive a switch in manual mode; a minimized
     // session can be active in single view). Hand focus to a tile rather

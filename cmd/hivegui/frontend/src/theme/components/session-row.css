@@ -599,3 +599,20 @@
   .hv-session-row__sub {
   color: var(--on-accent);
 }
+
+/* The owning project, on line 2 in Recent sort (spec 609), where rows from
+   every project share one list. The swatch is the project's colour. */
+.hv-session-row__project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 6px;
+  color: var(--fg-muted);
+}
+.hv-session-row__project::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 2px; /* ui-lint: allow — same hairline as the project swatch */
+  background: var(--project-color, var(--fg-subtle));
+}

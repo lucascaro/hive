@@ -18,6 +18,7 @@ import {
   ConnectControl,
   LogFrontend,
   SetSessionAttention,
+  NoteInteraction,
   ResolveWorktreeChoice,
 } from '../bridge.js';
 import {
@@ -188,7 +189,8 @@ interface SessionEvent {
     | 'title'
     | 'attention'
     | 'state'
-    | 'idle_ping';
+    | 'idle_ping'
+    | 'interaction';
   session: SessionInfo;
 }
 
@@ -314,10 +316,37 @@ function syncAttentionClass(session: SessionInfo, silent = false) {
 //
 // Cheap on the hot path by design: this runs per keystroke, and the
 // common case is that the session doesn't need attention.
+//
+// It is also the Recent sidebar sort's typing signal (spec 609): the
+// daemon cannot tell keystrokes from xterm's own replies on the attach
+// stream (focus-in/out, cursor reports), so the GUI reports them.
 export function noteUserInput(sessionId: string) {
+  reportInteraction(sessionId);
   const s = appData().sessions.find((x) => x.id === sessionId);
   if (!s || !readNeedsAttention(s)) return;
   clearAttention(sessionId);
+}
+
+// The daemon coalesces repeats inside a second anyway; this keeps a held
+// key from sending one control frame per keystroke. Leading edge, per
+// session, so typing into a new session reports at once.
+export const INTERACTION_REPORT_MS = 1000;
+const lastReport = new Map<string, number>();
+
+export function reportInteraction(sessionId: string, now = Date.now()) {
+  const last = lastReport.get(sessionId);
+  if (last !== undefined && now - last < INTERACTION_REPORT_MS) return;
+  lastReport.set(sessionId, now);
+  NoteInteraction(sessionId).catch(() => {
+    // Fire-and-forget: a missed report costs one row's position, and the
+    // next keystroke after the window retries it.
+    lastReport.delete(sessionId);
+  });
+}
+
+/** Test seam: forget the throttle's per-session state. */
+export function resetInteractionReports() {
+  lastReport.clear();
 }
 
 export function clearAttention(sessionId: string) {
@@ -1112,6 +1141,12 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // imperative sidebar needed a whole second patch path here — a
     // rebuild at the child process's redraw rate ate dblclick pairs.)
     if (ev.kind === 'title') {
+      if (i >= 0) updateSession(ev.session);
+      return;
+    }
+    // The user interacted with the session, in any window (spec 609).
+    // Narrow like 'title': the Recent sort re-derives from the new stamp.
+    if (ev.kind === 'interaction') {
       if (i >= 0) updateSession(ev.session);
       return;
     }

@@ -615,6 +615,9 @@ export async function SendToSession(id: string, text: string, queue: boolean) {
 export async function SetSessionOrchestrator(id: string, want: boolean) {
   return call('SetSessionOrchestrator', { session_id: id, want: !!want });
 }
+export async function NoteInteraction(id: string) {
+  return call('NoteInteraction', { session_id: id });
+}
 export async function ReportFocusedSession(id: string) {
   return call('ReportFocusedSession', { session_id: id });
 }

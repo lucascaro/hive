@@ -102,6 +102,15 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
     },
     command: 'toggle-archived',
   },
+  // Sidebar sort, Project or Recent (spec 609). Same shape as the Archived
+  // toggle: Ctrl+Shift+R off macOS would be the terminal's.
+  {
+    keys: {
+      mac: ['Mod+Shift+R', 'Mod+Shift+[KeyR]'],
+      other: ['Ctrl+Alt+Shift+R', 'Ctrl+Alt+Shift+[KeyR]'],
+    },
+    command: 'toggle-sidebar-sort',
+  },
   {
     keys: {
       mac: ['Mod+Shift+J', 'Mod+Shift+[KeyJ]'],

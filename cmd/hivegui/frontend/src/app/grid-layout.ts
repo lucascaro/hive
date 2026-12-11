@@ -25,10 +25,12 @@ import { appStore } from '../store/store.js';
 import { termsHost } from './dom.js';
 import {
   adHocGridSessions,
+  applyGridOrder,
   orderedSessions,
   activeProjectId,
 } from './selectors.js';
 import { clusterSessions } from '../lib/worktree-groups.js';
+import { recentOrder } from '../lib/recent-order.js';
 import { getTerm, termsMap } from '../store/terms.js';
 import {
   buildGridLayout,
@@ -298,10 +300,12 @@ export function applyGridLayout() {
 // before it commits to the mode.
 export function gridScopeFor(view: ViewMode, projectId?: string) {
   if (view === 'grid-all') {
-    return filterHidden(
-      orderedSessions(),
-      appData().minimized,
-      appData().minimizedProjects,
+    return applyGridOrder(
+      filterHidden(
+        orderedSessions(),
+        appData().minimized,
+        appData().minimizedProjects,
+      ),
     );
   }
   if (view === 'grid-select') return adHocGridSessions();
@@ -311,15 +315,16 @@ export function gridScopeFor(view: ViewMode, projectId?: string) {
     // here would tile one project's grid in a different order from the same
     // sessions in grid-all and from the sidebar rows beside them.
     // patterns.md > One order.
-    const scoped = clusterSessions(
-      appData().sessions.filter(
-        (s) => (s.projectId ?? s.project_id) === projectId,
-      ),
+    // In Recent sort the project's tiles follow Recent too (spec 609).
+    const members = appData().sessions.filter(
+      (s) => (s.projectId ?? s.project_id) === projectId,
     );
-    return filterHidden(
-      scoped,
-      appData().minimized,
-      appData().minimizedProjects,
+    const scoped =
+      appData().sidebarSort === 'recent'
+        ? recentOrder(members)
+        : clusterSessions(members);
+    return applyGridOrder(
+      filterHidden(scoped, appData().minimized, appData().minimizedProjects),
     );
   }
   return [];

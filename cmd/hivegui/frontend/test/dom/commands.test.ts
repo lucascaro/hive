@@ -154,6 +154,7 @@ describe('the palette', () => {
       'session-finder',
       'archived-sessions',
       'toggle-archived',
+      'toggle-sidebar-sort',
       'reopen-closed-session',
       'new-window',
       'open-os-terminal',

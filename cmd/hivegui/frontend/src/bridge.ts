@@ -37,6 +37,7 @@ export {
   SetSessionAttention,
   SendToSession,
   ReportFocusedSession,
+  NoteInteraction,
   SetGlobalHotkey,
   SetHandyAutoStart,
   HandyInstalled,

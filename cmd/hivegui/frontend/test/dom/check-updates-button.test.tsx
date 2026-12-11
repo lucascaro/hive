@@ -87,9 +87,11 @@ describe('sidebar check-for-updates button', () => {
     expect(el.dataset.size).toBe('22');
     expect(el.getAttribute('aria-label')).toBe('Check for updates');
     expect(el.title).toBe('Check for updates');
-    expect(document.getElementById('new-project-btn')?.nextElementSibling).toBe(
-      el,
-    );
+    // Spec 609's sort toggle sits between them: both act on the sidebar.
+    expect(
+      document.getElementById('new-project-btn')?.nextElementSibling
+        ?.nextElementSibling,
+    ).toBe(el);
     // The icon comes from the shared sprite, never inline SVG paths.
     const use = el.querySelector('svg.hv-icon use');
     expect(use?.getAttribute('href')).toBe('#hv-download');
@@ -254,5 +256,22 @@ describe('check-for-updates pip', () => {
       await settle();
     });
     expect(bridge.StartUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// Spec 609: the sidebar sort toggle sits beside New project, shows its key
+// (derived from the keymap, never hard-coded) and reports its state.
+describe('sidebar sort toggle', () => {
+  it('shows the derived key and is pressed only in Recent sort', async () => {
+    await mount(true);
+    const sort = document.getElementById('sidebar-sort-btn');
+    expect(sort?.getAttribute('aria-label')).toMatch(
+      /^Sort sidebar by recent use \((⇧⌘R|Ctrl\+Alt\+Shift\+R)\)$/,
+    );
+    expect(sort?.getAttribute('aria-pressed')).toBe('false');
+    const { setSidebarSort } = await import('../../src/store/store.js');
+    act(() => setSidebarSort('recent'));
+    expect(sort?.getAttribute('aria-pressed')).toBe('true');
+    expect(sort?.querySelector('use')?.getAttribute('href')).toBe('#hv-clock');
   });
 });

@@ -106,7 +106,11 @@ export interface SessionRowProps {
   onDoubleClick: () => void;
   nameRef: Ref<HTMLSpanElement>;
   // Drag-to-reorder handlers from lib/drag-row.ts, spread onto the row.
-  drag: DragRowProps;
+  // Absent in Recent sort (spec 609), where there is no manual order.
+  drag?: DragRowProps;
+  /** The owning project, shown on the row's second line in Recent sort
+      (spec 609), where rows from every project share one list. */
+  project?: { name: string; color?: string };
   /** The idea this session was started from, when it came from one. */
   ideaText: string;
   /** Render the window title as the row's PRIMARY line and drop the
@@ -218,7 +222,7 @@ export function SessionRow(p: SessionRowProps) {
       data-in-selection={p.inSelection ? '' : undefined}
       data-minimized={p.minimized ? '' : undefined}
       data-wt-shared={shared > 1 ? '' : undefined}
-      data-drag-row=""
+      data-drag-row={p.drag ? '' : undefined}
       {...p.drag}
       style={style}
       onClick={(e) => {
@@ -301,9 +305,21 @@ export function SessionRow(p: SessionRowProps) {
             than rendering a row with no line at all. */}
         {p.titleOnly && sub ? sub : name}
       </span>
-      {p.titleOnly ? null : (
+      {p.titleOnly && !p.project ? null : (
         <span className="hv-session-row__sub" title={sub}>
-          {sub}
+          {p.project ? (
+            <span
+              className="hv-session-row__project"
+              style={
+                p.project.color
+                  ? ({ '--project-color': p.project.color } as CSSProperties)
+                  : undefined
+              }
+            >
+              {p.project.name}
+            </span>
+          ) : null}
+          {p.titleOnly ? null : sub}
         </span>
       )}
       {/* The worktree control is NOT in `meta`: meta is the half of the

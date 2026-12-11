@@ -42,6 +42,7 @@ export const ICON_NAMES = [
   'pin',
   'copy',
   'bell',
+  'clock',
   'orchestrator',
   'state-running',
   'state-working',

@@ -34,6 +34,7 @@ vi.mock('../../src/bridge.js', () => {
     DuplicateSession: fn(),
     KillSession: fn(),
     SetSessionAttention: fn(),
+    NoteInteraction: fn(),
     RestartSession: fn(),
     UpdateSession: fn(),
     ListAgents: fn(),
@@ -358,5 +359,32 @@ describe('typing into a session clears its attention', () => {
     noteUserInput('sess-7');
 
     expect(setAttention).not.toHaveBeenCalled();
+  });
+});
+
+// Spec 609: typing is also the Recent sort's signal. Reported to the
+// daemon at most once a second per session, leading edge.
+describe('typing reports an interaction', () => {
+  it('throttles to one report per second per session', async () => {
+    const { reportInteraction, resetInteractionReports } = await import(
+      '../../src/app/events.js'
+    );
+    resetInteractionReports();
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    reportInteraction('s-a', 10_000);
+    reportInteraction('s-a', 10_500);
+    reportInteraction('s-b', 10_600);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b']]);
+    reportInteraction('s-a', 11_001);
+    expect(note.mock.calls).toEqual([['s-a'], ['s-b'], ['s-a']]);
+  });
+
+  it('noteUserInput reports even for a session not asking for attention', () => {
+    const note = vi.mocked(bridge.NoteInteraction);
+    note.mockClear();
+    emit('session:list', JSON.stringify({ sessions: [{ id: 'sess-8' }] }));
+    noteUserInput('sess-8');
+    expect(note).toHaveBeenCalledWith('sess-8');
   });
 });

@@ -25,7 +25,7 @@ import {
 } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
 import {
-  appStore,
+  type appStore,
   removeSession,
   resetStore,
   updateSession,

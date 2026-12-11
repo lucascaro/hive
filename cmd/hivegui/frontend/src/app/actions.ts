@@ -36,6 +36,7 @@ import { blurTerminals } from './focus.js';
 import { flashStatus, reportFailure } from './dom.js';
 import {
   adHocGridSessions,
+  numberedSessions,
   orderedSessions,
   activeProjectId,
   nextAttentionId,
@@ -390,8 +391,10 @@ export function navForward() {
   navGo(id);
 }
 
+// ⌘n counts visible rows only (numberedSessions), so it never lands on a
+// minimized session the sidebar does not show.
 export function switchToNthSession(n: number) {
-  const ord = orderedSessions();
+  const ord = numberedSessions();
   if (n - 1 < ord.length) switchTo(ord[n - 1].id);
 }
 
@@ -603,6 +606,11 @@ export function moveActiveSession(delta: number, reorder: boolean) {
     // the walk below exists to prevent.
     const first = ord.find((s) => !isSessionHidden(s.id));
     if (first) switchTo(first.id);
+    return;
+  }
+  if (reorder && appData().sidebarSort === 'recent') {
+    // Recent sort has no manual order to move a row within (spec 609).
+    flashStatus('Reordering is off in Recent sort');
     return;
   }
   if (reorder) {

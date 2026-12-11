@@ -94,6 +94,7 @@ import {
 } from './modals/archived-sessions.js';
 import { closeMessageSession } from './modals/message-session.js';
 import { archiveActiveSession, toggleShowArchived } from './archive.js';
+import { toggleSidebarSort } from './sidebar-sort.js';
 import { dismissSettings, openSettings } from './modals/settings.js';
 import { openWhatsNew, closeWhatsNew } from './modals/whats-new.js';
 import { closeWorktrees } from './modals/worktrees.js';
@@ -103,7 +104,7 @@ import {
   workflowsBack,
 } from './workflows.js';
 import { closeSessionView } from './plugin-host.js';
-import { orderedSessions, activeCwd } from './selectors.js';
+import { numberedSessions, activeCwd } from './selectors.js';
 import { isModalOpen } from '../store/store.js';
 import { closeActiveSession, reopenLastClosedSession } from './undo-close.js';
 import { shiftActiveProject } from './view.js';
@@ -242,6 +243,12 @@ const PALETTE: readonly Command[] = [
     title: 'Toggle Archived Section in Sidebar',
     run: () => toggleShowArchived(),
   },
+  // Spec 609: Project or Recent sidebar sort.
+  {
+    id: 'toggle-sidebar-sort',
+    title: 'Toggle Sidebar Sort: Project / Recent',
+    run: () => toggleSidebarSort(),
+  },
   {
     id: 'reopen-closed-session',
     title: 'Reopen Closed Session',
@@ -362,7 +369,7 @@ const PALETTE: readonly Command[] = [
     title: `Switch to Session ${i + 1}`,
     // Declines past the last session, leaving ⌘9 to the terminal.
     run: () => {
-      if (i >= orderedSessions().length) return false;
+      if (i >= numberedSessions().length) return false;
       switchToNthSession(i + 1);
     },
   })),

@@ -10,6 +10,7 @@ import { readNeedsAttention } from './state.js';
 import { appStore } from '../store/store.js';
 import { clusterSessions } from '../lib/worktree-groups.js';
 import { filterHidden } from '../lib/minimized.js';
+import { recentOrder } from '../lib/recent-order.js';
 
 // Live read of the store. A function, not a destructured snapshot: this
 // module runs inside event handlers and must never cache a slice across
@@ -27,7 +28,12 @@ const appData = () => appStore.getState();
 // r.order while the rows on screen sat in a different one. Clustering in one
 // place is what keeps every consumer honest; see the header comment in
 // lib/worktree-groups.ts on why two orders is the bug.
+//
+// In Recent sort (spec 609) the painted order is one list across projects,
+// newest interaction first, so every consumer follows that instead.
 export function orderedSessions(): SessionInfo[] {
+  if (appData().sidebarSort === 'recent')
+    return recentOrder(appData().sessions);
   const projOrder = new Map(appData().projects.map((p, i) => [p.id, i]));
   const byProject = new Map<string, SessionInfo[]>();
   const pids: string[] = [];
@@ -45,6 +51,30 @@ export function orderedSessions(): SessionInfo[] {
   for (const pid of pids)
     out.push(...clusterSessions(byProject.get(pid) ?? []));
   return out;
+}
+
+// numberedSessions is what ⌘1–9 and the sidebar's [n] hints count: the
+// painted order minus minimized sessions and sessions of minimized
+// projects, so a number always names a visible row.
+export function numberedSessions(): SessionInfo[] {
+  return filterHidden(
+    orderedSessions(),
+    appData().minimized,
+    appData().minimizedProjects,
+  );
+}
+
+// applyGridOrder orders a grid's tiles by the snapshot taken when the grid
+// opened in Recent sort (spec 609), so an interaction moves no tile. Ids
+// the snapshot lacks (new sessions) go at the end, in their live order.
+export function applyGridOrder<T extends { id: string }>(list: T[]): T[] {
+  const snap = appData().gridOrder;
+  if (!snap) return list;
+  const at = new Map(snap.map((id, i) => [id, i]));
+  return list
+    .map((s, i) => ({ s, k: at.get(s.id) ?? snap.length + i }))
+    .sort((a, b) => a.k - b.k)
+    .map((x) => x.s);
 }
 
 // nextAttentionId returns the id of the next session with an unread
@@ -135,9 +165,11 @@ export function resolveSessionCwd(
 // grid-layout.ts builds a ResizeObserver at import time.
 export function adHocGridSessions(): SessionInfo[] {
   const picked = new Set(appData().gridSelection);
-  return filterHidden(
-    orderedSessions().filter((s) => picked.has(s.id)),
-    appData().minimized,
-    appData().minimizedProjects,
+  return applyGridOrder(
+    filterHidden(
+      orderedSessions().filter((s) => picked.has(s.id)),
+      appData().minimized,
+      appData().minimizedProjects,
+    ),
   );
 }
