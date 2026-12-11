@@ -97,8 +97,8 @@ func execKeyRuleFor(key string) (execKeyRule, bool) {
 		}
 		return named(map[string]string{"command": "", "textconv": ""})
 	case "merge":
-		// Not "": an empty driver exits 0 and git reads that as a clean
-		// merge that kept our side. `false` makes it a conflict.
+		// `false`, not "": it always ends in a conflict, whatever a given
+		// git does with an empty driver command.
 		return named(map[string]string{"driver": "false"})
 	case "filter":
 		return named(map[string]string{"clean": "", "smudge": "", "process": ""})

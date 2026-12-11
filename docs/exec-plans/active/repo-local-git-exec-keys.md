@@ -124,10 +124,15 @@ by a trap: its config keys are classified, not fired.
 - `gitconfigtrust_test.go`: `repoConfigTrusted` for a trusted project, a good
   and a foreign worktree, a stranger dir and a trust flip; and the real
   `HasUncommitted` against a planted clean filter across untrust and re-trust.
-- Mutations, each run on committed work: dropping the override application in
-  `gitCmd`, the `--upload-pack` / `--receive-pack` pins, the `GIT_PROXY_COMMAND`
-  pin, `--includes`, the credential reset, the worktree-trust check, and making
-  the gate return true each fail named tests.
+- Mutations, each run on committed work, each fails named tests: dropping the
+  override application in `gitCmd` (ssh, credential, askpass variants), the
+  upload-pack pin, the receive-pack pin, the `GIT_PROXY_COMMAND` pin, the
+  credential reset, the always-trusted gate (worktree and registry), skipping
+  project trust, skipping worktree provenance, the recursion switches, and the
+  `untrustedCtx` check (infinite recursion, a timeout). Two mutations survive
+  and are equivalent on git 2.55: `--includes` (it is the default for a
+  listing with no file, kept explicit) and the merge-driver neutral value (an
+  empty driver also ends in a conflict).
 
 ## Decision log
 
