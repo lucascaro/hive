@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,12 +86,23 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
-// pluginCopy copies plugins/workflows (without its tests) for installation,
+// seamShim is prepended to the installed copy's main.mjs. The daemon strips
+// every HIVE_WF_* variable from a plugin's environment (a plugin must not be
+// able to turn the test seam on), so a test sets WFE2E_HIVE_WF_* instead and
+// this copy, which is never the shipped plugin, maps it back.
+const seamShim = `for (const [k, v] of Object.entries(process.env)) if (k.startsWith('WFE2E_HIVE_WF_')) process.env[k.slice(6)] = v;
+`
+
+// pluginCopy copies plugins/workflows (without its tests) into <root>/workflows, returning root, to stand in as the bundled plugin,
 // optionally with the Node floor dropped from the manifest.
 func pluginCopy(t *testing.T, patchFloor bool) string {
 	t.Helper()
 	src := filepath.Join(repoRoot(t), "plugins", "workflows")
-	dst := t.TempDir()
+	root := t.TempDir()
+	dst := filepath.Join(root, pluginID)
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	err := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -119,12 +131,15 @@ func pluginCopy(t *testing.T, patchFloor bool) string {
 				return err
 			}
 		}
+		if rel == "main.mjs" {
+			b = append([]byte(seamShim), b...)
+		}
 		return os.WriteFile(filepath.Join(dst, rel), b, 0o644)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dst
+	return root
 }
 
 type fixture struct {
@@ -139,14 +154,23 @@ type fixture struct {
 	seq      int
 	ready    int // "workflows: ready" lines seen so far
 	node     string
+	builtin  fs.FS // the bundled plugins the daemon is given; nil means the shipped ones
 }
 
 // newFixture starts a daemon, installs and enables the plugin, and waits for
 // it to be ready. The test seam is on: a run starts from an IR until
 // run.start arrives (B4).
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureFrom(t, false) }
+
+// newFixtureFrom is newFixture; embedded runs the plugin hived ships (the
+// builtin it materializes itself, enabled by the test) instead of a patched
+// local copy, so the test seam is off and the Node 26 floor applies as is.
+func newFixtureFrom(t *testing.T, embedded bool) *fixture {
 	t.Helper()
 	node, patch := requireNode(t)
+	if embedded && patch {
+		t.Skip("the embedded plugin keeps its Node 26 floor; this machine has an older Node")
+	}
 	sockDir, err := os.MkdirTemp("/tmp", "wfe2e")
 	if err != nil {
 		t.Fatal(err)
@@ -155,22 +179,22 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, sockDir: sockDir, stateDir: filepath.Join(sockDir, "state"), node: node}
 	t.Setenv("HIVE_SOCKET", filepath.Join(sockDir, "s"))
 	t.Setenv("HIVE_STATE_DIR", f.stateDir)
-	t.Setenv("HIVE_WF_TEST_SEAM", "1")
+	if !embedded {
+		t.Setenv("WFE2E_HIVE_WF_TEST_SEAM", "1")
+	}
 	// The test machine's git config must not bring identity, hooks or signing into the daemon's git calls.
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(sockDir, "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	if err := testclient.RequireIsolation(); err != nil {
 		t.Fatal(err)
 	}
+	if !embedded {
+		// The patched copy stands in for the shipped one: the daemon materializes it as the bundled plugin.
+		f.builtin = os.DirFS(pluginCopy(t, patch))
+	}
 	f.start()
 	t.Cleanup(f.stop)
 
-	if err := f.c.InstallPlugin(pluginCopy(t, patch), "n-install"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.c.AwaitPluginEvent(func(ev wire.PluginEvent) bool { return ev.Kind == wire.PluginEventAdded && ev.Plugin.ID == pluginID }, 10*time.Second); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.c.SetPluginEnabled(pluginID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +206,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) start() {
 	t := f.t
 	t.Helper()
-	d, err := daemon.New(daemon.Config{SocketPath: filepath.Join(f.sockDir, "s"), StateDir: f.stateDir})
+	d, err := daemon.New(daemon.Config{SocketPath: filepath.Join(f.sockDir, "s"), StateDir: f.stateDir, Builtin: f.builtin})
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)
 	}

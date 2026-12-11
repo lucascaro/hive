@@ -1229,6 +1229,7 @@ func (r *Registry) persistKind(id, kind string) error {
 		return ErrNotFound
 	}
 	e.Kind = acpKind(kind)
+	e.kindGen++
 	r.persistEntryLoggedLocked(e, "kind")
 	info := e.Info()
 	r.mu.Unlock()

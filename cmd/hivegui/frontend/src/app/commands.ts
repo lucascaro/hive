@@ -166,10 +166,7 @@ const PALETTE: readonly Command[] = [
     title: 'Worktrees…',
     run: () => openWorktreesForActiveProject(),
   },
-  // Workflows (spec 530) ships dark until the engine is bundled: no
-  // title (so not in the palette), no default chord, no menu item and no
-  // help row. The embed phase restores all four.
-  { id: 'workflows', run: () => toggleWorkflows() },
+  { id: 'workflows', title: 'Workflows…', run: () => toggleWorkflows() },
   { id: 'whats-new', title: "What's New…", run: () => openWhatsNew() },
   { id: 'help', title: 'Help…', run: () => openHelp() },
   // About lives in the Help modal (its last section); this is the palette
@@ -439,6 +436,7 @@ export const MENU_COMMANDS: Readonly<Record<string, string>> = {
   'menu:worktrees': 'worktrees',
   'menu:quick-idea': 'quick-idea',
   'menu:idea-inbox': 'idea-inbox',
+  'menu:workflows': 'workflows',
   'menu:close-session': 'close-session',
   'menu:reopen-closed-session': 'reopen-closed-session',
   'menu:zoom-in': 'zoom-in',

@@ -69,6 +69,8 @@ class AgentRun {
   #ws: Workspace | undefined;
   #sid: string | undefined;
   #ack: { prompt_id: number; epoch: number } | undefined;
+  /** The last usage figure emitted, serialized: an unchanged one is not an event. */
+  #usage: string | undefined;
   /** The PROMPT_ACP in flight, until its ack has been recorded: a stop that arrives meanwhile must cancel the turn that ack names. */
   #sending: Promise<unknown> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -436,6 +438,12 @@ class AgentRun {
         if (!tx || tx.epoch !== ack.epoch || tx.prompt_id !== ack.prompt_id) return;
         this.#permission(tx.permission);
         if (!this.#live('running', 'waiting')) return finish(undefined);
+        // One event per change of the adapter's usage figure; the latest is what the row keeps.
+        const used = tx.usage === undefined ? undefined : JSON.stringify(tx.usage);
+        if (used !== undefined && used !== this.#usage) {
+          this.#usage = used;
+          this.#engine.usageNode(this.#ctx.run_id, this.#ctx.key, sid, tx.usage);
+        }
         if (tx.stop_reason) finish(outcomeOf(tx));
       };
       const unsub = feed.subscribe(sid, look);

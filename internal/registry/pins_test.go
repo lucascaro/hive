@@ -426,7 +426,7 @@ func TestPinsFollowArchiveAndUnarchive(t *testing.T) {
 	e := createShell(t, r)
 	id := e.ID
 	mustPin(t, r, id, "x")
-	if err := r.Archive(id); err != nil {
+	if err := r.Archive(id, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(pinRecordDir(ArchivedDir(r.stateDir), id)); err != nil {
@@ -450,7 +450,7 @@ func TestDiscardRecordRemovesPins(t *testing.T) {
 	if err := r.Kill(closed.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Archive(archived.ID); err != nil {
+	if err := r.Archive(archived.ID, ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	r.discardTombstone(closed.ID)
@@ -582,7 +582,7 @@ func TestUnpinConcurrentWithArchive(t *testing.T) {
 			wg.Add(1)
 			go func() { defer wg.Done(); _ = r.Unpin(id, p.ID) }()
 		}
-		_ = r.Archive(id)
+		_ = r.Archive(id, ArchiveGuard{})
 		wg.Wait()
 		close(done)
 	}()

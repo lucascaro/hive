@@ -39,6 +39,15 @@ const ARCHIVED_ROW_608 = {
     label: 'Sidebar: show or hide archived sessions',
   },
 } as const;
+// Spec 530 (re-enabled by the embed phase) adds the Workflows row, after
+// "Worktrees in the active project".
+const WORKFLOWS_ROW_530 = {
+  mac: { keys: '⇧⌘R', label: 'Workflows: start and watch multi-agent runs' },
+  other: {
+    keys: 'Ctrl+Shift+R',
+    label: 'Workflows: start and watch multi-agent runs',
+  },
+} as const;
 type Row = { keys: string; label: string };
 type Group = { title: string; items: Row[] };
 // Spec 553 adds the menu bar's dictation HUD on macOS: its system-wide
@@ -76,6 +85,8 @@ function expectedGroups(name: 'mac' | 'other', groups: Group[]): Group[] {
         return [{ ...r, keys }, FINDER_ROW_544[name]];
       if (r.label === 'Toggle sidebar')
         return [{ ...r, keys }, ARCHIVED_ROW_608[name]];
+      if (r.label === 'Worktrees in the active project')
+        return [{ ...r, keys }, WORKFLOWS_ROW_530[name]];
       return [{ ...r, keys }];
     }),
   }));

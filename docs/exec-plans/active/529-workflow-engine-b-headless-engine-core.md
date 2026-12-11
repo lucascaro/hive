@@ -2897,6 +2897,62 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     until user `.ts` workflows return in P5.
   - **Still dark.** None of the five entry points #543 removed is back.
 
+- **2026-12-10, P4 embed (branch `feat/workflow-engine-p4`; review §5/§7).**
+  One `DaemonContract` bump (44 to 45); `wire.PROTOCOL_VERSION` is untouched.
+  - **Embedding.** `plugins/embed.go` adds the plugin file by file
+    (`hive-plugin.json`, `main.mjs`, the SDK copy, `package.json`, README,
+    `engine/`, `ir/`, `sdk/`, `bundled/`), not `all:workflows` as B5 wrote:
+    that would ship `test/` (about half the tree) and the dev tools.
+    `plugins/embed_test.go` fails if an embedded file imports one that is not
+    embedded. It arrives disabled, like `plan-review`; the modal's "Turn on"
+    button and Settings → Plugins enable it.
+  - **F1.** `pluginEnv` drops every `HIVE_WF_*` variable, so a plugin neither
+    inherits nor forges the test seam (`TestPluginEnv_DropsWorkflowSeam`). The
+    e2e harness needed the seam, so it sets `WFE2E_HIVE_WF_*` instead and its
+    local plugin copy (never the shipped one) gets a one-line shim mapping
+    them back.
+  - **`ARCHIVE_SESSION` expected kind.** `ArchiveSessionReq.expected_kind`
+    (`acp`/`pty`, empty = no guard). `Registry.Archive(id, expectedKind)`
+    passes it to `kill`, which checks it under the same `r.mu` hold that
+    removes the entry, so no takeover lands between check and kill (the
+    LIST_SESSIONS window P2 left). A mismatch is `kind_mismatch`; a session
+    mid kind switch (`e.switching`) is now `archive_busy`. `runend.ts` always
+    sends `expected_kind: "acp"` and treats `kind_mismatch` as `taken`. The GUI
+    and `hived-ws-bridge` build the same struct and send no guard, so neither
+    needed a code change; `testclient` gained `ArchiveSessionExpecting`.
+  - **Entry points back.** File → Workflows… and ⇧⌘R (Ctrl+Shift+R elsewhere)
+    in `bindings.ts`, `menu_darwin.go`, `menu-default-accelerators.json`, a
+    `shortcuts.ts` help row, the `workflows` palette title, the README
+    Keybinds row, `site/features.json` `shipped` with `since: "Unreleased"`,
+    and the `bump: minor` changeset. The parity tests take the new chord as an
+    approved delta (W) and the help row as spec 530's delta.
+  - **E2E.** `internal/workflowe2e/embedded_test.go` runs the plugin hived
+    ships (materialized by the daemon, no seam) against `acptest`:
+    `workflows.list` offers the three bundled workflows, `test.start-run`
+    does nothing, and a `review-loop` run started with `run.start` ends
+    `done` with its sessions archived (spec criterion 2).
+  - **`agent.usage` (R5).** `TranscriptState` keeps the message's `usage`;
+    the agent node emits one `agent.usage {session_id, usage}` per change of
+    it during its turn (a `usage` transition, event only, no row change), and
+    a repeated figure is no event (`R5: one agent.usage event per change...`).
+  - **`seq` contract test.** Already present as `test/merge.test.ts` (a
+    `run.nodes` page plus the events after its `last_seq` equals the final
+    node state, B-12); nothing to add.
+  - **Security review fixes (Opus, on #617).** The guard also carries a kind
+    generation (`SessionInfo.kind_gen`, bumped by `persistKind`;
+    `expected_kind_gen`), because kind alone cannot tell "never touched" from
+    "taken over and handed back"; the engine always sends generation 0, the
+    one an engine-created session starts at. The commit-time refusal resets
+    the phase only if it is still Closing. `expected_kind` is validated
+    (`bad_request`). `pluginEnv` matches every strip prefix on the
+    upper-cased entry. The bundled set is injected through
+    `daemon.Config.Builtin`, replacing the global test setter. Limit: the
+    generation is in memory, so a daemon restart resets it to 0.
+  - **Merge hold (user, 2026-12-10).** The two prerequisites review §7.5 puts
+    before P4, `explicit-folder-trust` (#611) and `repo-local-git-exec-keys`,
+    land first. #611 also bumps `DaemonContract` to 45: whichever merges
+    second takes 46.
+
 ## Progress
 
 - **2026-10-25:** Research complete. Plan drafted against A at `7410f6b7`.

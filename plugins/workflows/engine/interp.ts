@@ -54,6 +54,8 @@ export type Transition =
   | { t: 'wait'; key: string; waiting: Data }
   | { t: 'resume'; key: string; reason: 'permission' }
   | { t: 'turn'; key: string }
+  /** The adapter's latest `usage_update` for the node's turn (R5): an event, no row change. */
+  | { t: 'usage'; key: string; session_id: string; usage: unknown }
   /** An agent turn was started (the PROMPT_ACP ack): which transcript item and epoch it is, and which daemon boot (B3). */
   | { t: 'ack'; key: string; prompt_id: number; epoch: number; boot_id?: string; again?: boolean }
   | { t: 'run.fail' }
@@ -480,6 +482,9 @@ export function apply(m: Model, t: Transition, deps: ApplyDeps): Applied {
     }
     case 'ack':
       put(get(t.key), { prompt_id: t.prompt_id, epoch: t.epoch, reprompted: t.again ? true : undefined, ...(t.boot_id ? { boot_id: t.boot_id } : {}) });
+      break;
+    case 'usage':
+      ev(get(t.key), 'agent.usage', { session_id: t.session_id, usage: t.usage });
       break;
     case 'turn': {
       const r = get(t.key);

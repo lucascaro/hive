@@ -351,6 +351,10 @@ type SessionInfo struct {
 
 	// Kind is KindPTY or KindACP; empty means KindPTY.
 	Kind string `json:"kind,omitempty"`
+	// KindGen counts the kind switches this session has had since the
+	// daemon started (0 for one never switched). A kind alone cannot tell
+	// "never touched" from "taken over and handed back"; the pair can.
+	KindGen int `json:"kind_gen,omitempty"`
 	// SpawnedBy is the principal that created the session ("" = the
 	// user): "plugin:<id>", "session:<id>" or "workflow:<run-id>".
 	SpawnedBy string `json:"spawned_by,omitempty"`
@@ -539,6 +543,16 @@ type ArchiveSessionReq struct {
 	// ReqID asks for an ACK{req_id, session_id} after the ARCHIVED
 	// refresh. A request without one is answered exactly as before.
 	ReqID int `json:"req_id,omitempty"`
+	// ExpectedKind, when set (KindACP or KindPTY), makes the daemon refuse
+	// with kind_mismatch if the session's kind differs at archive time: a
+	// plugin that listed it as acp must not archive a terminal the user
+	// has since taken over.
+	ExpectedKind string `json:"expected_kind,omitempty"`
+	// ExpectedKindGen, when set with ExpectedKind, must equal the session's
+	// SessionInfo.KindGen too: a session taken over and handed back is
+	// acp again but is no longer the one the caller listed. Absent means
+	// the generation is not checked.
+	ExpectedKindGen *int `json:"expected_kind_gen,omitempty"`
 }
 
 // ListArchivedReq is the LIST_ARCHIVED payload.

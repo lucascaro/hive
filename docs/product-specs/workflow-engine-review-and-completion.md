@@ -42,6 +42,7 @@ Which of the remaining B3a, B3d, B4 and B5 items survive the review. How phase C
 
 ## Decision log
 - **2026-12-09:** The review pass (Desired behavior, step 1) is done. The report is [workflow-engine-review-2026-12](../design-docs/workflow-engine-review-2026-12.md). It finds that "bundled workflow" is not in the design: every workflow is a user `.ts` file, which needs all of B4. It proposes shipping pre-emitted IR instead, which takes B4 off the critical path. It also lists seven verified findings, among them an unstripped `HIVE_WF_TEST_SEAM`, which blocks B5, and a default agent mode that cannot write files. It ends with ten decisions. **All ten decisions are pending the user.** No phase starts until they are made.
+- **2026-12-10, P4 embed built (PR pending merge).** The plugin ships in `hived`, off by default; `HIVE_WF_*` is stripped from plugin environments; `ARCHIVE_SESSION` takes `expected_kind`; the five GUI entry points are back; one e2e test runs a bundled workflow against `acptest` (criterion 2). Merge waits on the two prerequisites of decision 5.
 - **2026-12-10:** The user made all ten decisions; they are recorded in §7 of the report. The stage moves from PLAN to IMPLEMENT. The plan of record is the report's §5 phase sequence. The B exec plan supplies detail where it still holds.
 
   The decisions:

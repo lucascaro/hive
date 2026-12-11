@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lucascaro/hive/internal/registry"
 	"github.com/lucascaro/hive/internal/wire"
 )
 
@@ -278,7 +279,7 @@ func TestRemoveWorktree_ArchivedHolderStillInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.reg.Archive(e.ID); err != nil {
+	if err := d.reg.Archive(e.ID, registry.ArchiveGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := pluginConn(t, d, "wf", "wf")
@@ -289,5 +290,54 @@ func TestRemoveWorktree_ArchivedHolderStillInUse(t *testing.T) {
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Errorf("worktree removed from under an archived session: %v", err)
+	}
+}
+
+func TestArchiveSession_ExpectedKindMismatchRefused(t *testing.T) {
+	d, _ := startDaemonInRepo(t)
+	id := r7Archivable(t, d) // a pty session
+	c := controlConn(t, d)
+
+	send(t, c, wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ReqID: 71, ExpectedKind: wire.KindACP})
+	e := readFrameWhere(t, c, "ERROR", isAckOrError)
+	if e.ft != wire.FrameError || e.err(t).Code != "kind_mismatch" || e.err(t).ReqID != 71 {
+		t.Fatalf("got %v %s, want kind_mismatch echoing 71", e.ft, e.payload)
+	}
+	if d.reg.Get(id) == nil {
+		t.Fatal("session archived despite the mismatch")
+	}
+}
+
+func TestArchiveSession_BadExpectedKindIsBadRequest(t *testing.T) {
+	d, _ := startDaemonInRepo(t)
+	id := r7Archivable(t, d)
+	c := controlConn(t, d)
+
+	send(t, c, wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ReqID: 81, ExpectedKind: "bogus"})
+	e := readFrameWhere(t, c, "ERROR", isAckOrError)
+	if e.ft != wire.FrameError || e.err(t).Code != "bad_request" {
+		t.Fatalf("got %v %s, want bad_request", e.ft, e.payload)
+	}
+	if d.reg.Get(id) == nil {
+		t.Fatal("session archived despite the bad request")
+	}
+}
+
+func TestArchiveSession_ExpectedKindGenMismatchRefused(t *testing.T) {
+	d, _ := startDaemonInRepo(t)
+	id := r7Archivable(t, d) // a pty session at generation 0
+	c := controlConn(t, d)
+
+	one := 1
+	send(t, c, wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ReqID: 82, ExpectedKind: wire.KindPTY, ExpectedKindGen: &one})
+	e := readFrameWhere(t, c, "ERROR", isAckOrError)
+	if e.ft != wire.FrameError || e.err(t).Code != "kind_mismatch" {
+		t.Fatalf("got %v %s, want kind_mismatch", e.ft, e.payload)
+	}
+	zero := 0
+	send(t, c, wire.FrameArchiveSession, wire.ArchiveSessionReq{SessionID: id, ReqID: 83, ExpectedKind: wire.KindPTY, ExpectedKindGen: &zero})
+	readFrameWhere(t, c, "ARCHIVED", isFrame(wire.FrameArchived))
+	if d.reg.Get(id) != nil {
+		t.Fatal("the matching generation was refused")
 	}
 }

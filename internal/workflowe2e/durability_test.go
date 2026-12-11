@@ -391,7 +391,7 @@ func TestDurability_ResultThenHivedRestart_InterruptedByDesign(t *testing.T) {
 
 func TestDurability_CreateInFlight_OrphanAdopted(t *testing.T) {
 	// The plugin holds each created session for 6 s before recording it, so a crash lands between the daemon's CREATE and the row.
-	t.Setenv("HIVE_WF_TEST_PAUSE", "after-create:6000")
+	t.Setenv("WFE2E_HIVE_WF_TEST_PAUSE", "after-create:6000")
 	f, dir := newAgentFixture(t, acptest.FlagGate)
 	pid, _ := f.project()
 	run := f.startRun(pid, oneAgent("orphan"))
@@ -425,7 +425,7 @@ func TestDurability_CreateInFlight_OrphanAdopted(t *testing.T) {
 
 func TestDurability_CrashBeforePromptAck_SendsTurnOnce(t *testing.T) {
 	// The plugin holds the node after it recorded its session and before it sends the first turn.
-	t.Setenv("HIVE_WF_TEST_PAUSE", "before-prompt:6000")
+	t.Setenv("WFE2E_HIVE_WF_TEST_PAUSE", "before-prompt:6000")
 	f, dir := newAgentFixture(t, acptest.FlagGate)
 	pid, _ := f.project()
 	run := f.startRun(pid, oneAgent("noack"))
@@ -450,7 +450,7 @@ func TestDurability_CrashBeforePromptAck_SendsTurnOnce(t *testing.T) {
 
 func TestDurability_LostPromptAck_AdoptsTranscriptTurn(t *testing.T) {
 	// The plugin holds the node after the daemon acked its turn and before it wrote the ack down: the ack is lost with the crash.
-	t.Setenv("HIVE_WF_TEST_PAUSE", "after-prompt:6000")
+	t.Setenv("WFE2E_HIVE_WF_TEST_PAUSE", "after-prompt:6000")
 	f, dir := newAgentFixture(t, acptest.FlagGate)
 	pid, _ := f.project()
 	run := f.startRun(pid, oneAgent("lostack"))

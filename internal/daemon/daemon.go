@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -55,6 +56,10 @@ type Config struct {
 	// BootstrapSession, if non-zero, makes the daemon create a default
 	// session at startup so a fresh GUI has something to attach to.
 	BootstrapSession session.Options
+	// Builtin is the set of bundled plugins (one top-level directory per
+	// id) the daemon materializes at start. Nil means the ones that ship
+	// with Hive (plugins.Builtin); tests inject their own.
+	Builtin fs.FS
 }
 
 // Daemon owns the listener and the registry.
@@ -431,7 +436,7 @@ func New(cfg Config) (*Daemon, error) {
 	// Plugins load now (a file read) and start in Run, once clients can
 	// connect: a plugin that dials before the listener accepts would
 	// count its refused connect as a crash.
-	mgr, err := plugin.New(plugin.Config{StateDir: stateDir, Listen: d.listenPlugin, Builtin: builtinPlugins})
+	mgr, err := plugin.New(plugin.Config{StateDir: stateDir, Listen: d.listenPlugin, Builtin: d.builtin()})
 	if err != nil {
 		log.Printf("hived: plugins disabled: %v", err)
 	} else {
@@ -1999,13 +2004,21 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		if !ok {
 			return false
 		}
+		switch req.ExpectedKind {
+		case "", wire.KindACP, wire.KindPTY:
+		default:
+			ops.sendError("bad_request", "expected_kind must be acp or pty")
+			return false
+		}
 		d.runOp(func() {
-			if err := d.reg.Archive(req.SessionID); err != nil {
+			if err := d.reg.Archive(req.SessionID, registry.ArchiveGuard{Kind: req.ExpectedKind, Gen: req.ExpectedKindGen}); err != nil {
 				switch {
 				case errors.Is(err, registry.ErrNotFound):
 					ops.sendError("no_such_session", "that session no longer exists")
 				case errors.Is(err, registry.ErrArchiveBusy):
 					ops.sendError("archive_busy", err.Error())
+				case errors.Is(err, registry.ErrKindMismatch):
+					ops.sendError("kind_mismatch", err.Error())
 				default:
 					ops.sendError("archive_failed", err.Error())
 				}

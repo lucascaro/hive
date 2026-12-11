@@ -72,6 +72,40 @@ test('an agent node creates a session with an explicit least permissive mode and
   }
 });
 
+test('R5: one agent.usage event per change of the adapter usage, none for a repeat, each keyed to its node', async () => {
+  const r = rig((_, __, sess) => {
+    const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    void (async () => {
+      await wait(40);
+      sess.usage = { used: 5, size: 100 };
+      sess.send();
+      await wait(40);
+      sess.usage = { used: 9, size: 100 };
+      sess.send();
+      await wait(40);
+      sess.send(); // the same figure again: not an event
+      await wait(40);
+      sess.submit(ok('fine'));
+      sess.end();
+    })();
+  });
+  try {
+    const id = r.start(one());
+    await waitFor(() => runState(r.h, id) === 'done', 'the run');
+    const usage = events(r.h, id).filter((e) => e.type === 'agent.usage');
+    assert.deepEqual(
+      usage.map((e) => e.data),
+      [
+        { session_id: 's1', usage: { used: 5, size: 100 } },
+        { session_id: 's1', usage: { used: 9, size: 100 } },
+      ],
+    );
+    assert.ok(usage.every((e) => e.key === 'a' && e.node_id === 'a'));
+  } finally {
+    r.h.close();
+  }
+});
+
 test('a turn that ends before its ack is read still finishes the node', async () => {
   const r = rig(
     (_, __, sess) => {

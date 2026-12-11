@@ -28,6 +28,15 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	46 — Workflow engine embed (spec 529, P4). ARCHIVE_SESSION gains
+//	    expected_kind: the daemon refuses with kind_mismatch when the
+//	    session's kind differs (it was taken over in a terminal since the
+//	    caller listed it) or its kind generation (SessionInfo.kind_gen,
+//	    expected_kind_gen: taken over and handed back) differs, and refuses a
+//	    session that is mid kind switch as archive_busy. The workflows plugin now ships inside hived and sends
+//	    it on every run-end archive; an older daemon would drop the field
+//	    and archive a taken-over terminal. Plugins also no longer inherit
+//	    HIVE_WF_* from the daemon's environment.
 //	45 — Explicit per-project folder trust (spec explicit-folder-trust).
 //	    ProjectInfo gains folder_trusted / revoked_worktrees /
 //	    revoked_heads, project requests a folder_trusted grant,
@@ -380,7 +389,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 45
+const DaemonContract = 46
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a

@@ -141,12 +141,13 @@ async function archive(engine: Engine, sid: string, waitMs: number, lost: () => 
     if (lost()) return 'lost';
     if (taken) return 'taken';
     try {
-      await engine.hive.request('ARCHIVE_SESSION', { session_id: sid }, { timeoutMs: 60_000 });
+      await engine.hive.request('ARCHIVE_SESSION', { session_id: sid, expected_kind: 'acp', expected_kind_gen: 0 }, { timeoutMs: 60_000 });
       return 'archived';
     } catch (err) {
       if (lost()) return 'lost';
       const code = codeOf(err);
       if (code === 'no_such_session') return 'gone';
+      if (code === 'kind_mismatch') return 'taken';
       if (code !== 'archive_busy' || Date.now() + delay > until) {
         console.error(`workflows: could not archive the session ${sid}: ${msgOf(err)}`);
         return 'kept';

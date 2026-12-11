@@ -436,6 +436,7 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⇧⌘B | Jump back to where you were before the first ⌘B |
 | ⌘[ / ⌘] | Previous / next project |
 | ⌘E | Worktrees in the active project (browse, resume, delete) |
+| ⇧⌘R | Workflows: start a multi-agent run and watch it (turn the Workflows plugin on in Settings → Plugins first) |
 | ⌘I | Capture an idea for later (note, kind, project) |
 | ⇧⌘I | Ideas captured for the active project |
 | ⌃⌥Space | Dictate into a session from any app (system-wide, opens the capture box — see [The menu bar](#the-menu-bar-macos); Ctrl+Shift+Space on Windows, while a Hive window is open) |
