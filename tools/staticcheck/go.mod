@@ -1,6 +1,6 @@
 module github.com/lucascaro/hive/tools/staticcheck
 
-go 1.27.4
+go 1.27.5
 
 require honnef.co/go/tools v0.8.1
 
