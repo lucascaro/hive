@@ -546,6 +546,11 @@ type Registry struct {
 	projects     map[string]*Project
 	projectOrder []string
 
+	// wtTrust caches worktree provenance verdicts for repoConfigTrusted;
+	// unregTrust withdraws this registry from worktree's trust authority.
+	wtTrust    wtVerdicts
+	unregTrust func()
+
 	// ideas is the whole idea inventory, keyed by id. No order slice:
 	// ideas sort newest-first on read, so there is nothing for an
 	// index file to be the authority over.
@@ -1322,6 +1327,7 @@ func Open(stateDir string) (*Registry, error) {
 		return nil, fmt.Errorf("registry: load: %w", err)
 	}
 	r.dictation = r.loadDictation()
+	r.unregTrust = worktree.RegisterRepoConfigTrust(r.repoConfigTrusted)
 	go r.tickStates()
 	r.startClassifier()
 	return r, nil
@@ -2293,6 +2299,9 @@ func (r *Registry) Update(req wire.UpdateSessionReq) (*Entry, error) {
 // Close terminates every live session and clears listeners. The on-disk
 // metadata is preserved.
 func (r *Registry) Close() error {
+	if r.unregTrust != nil {
+		r.unregTrust()
+	}
 	// Nil for a Registry built literally rather than through Open; a
 	// close(nil) would panic where the old Close simply worked.
 	if r.tickStop != nil {
