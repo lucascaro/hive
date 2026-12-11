@@ -309,8 +309,8 @@ func TestGetTranscriptLinesRejectsNegativeCenter(t *testing.T) {
 // connection. The quick request's answer has to arrive first.
 func TestSlowTranscriptSearchDoesNotBlockTheControlLoop(t *testing.T) {
 	skipOnWindows(t)
-	transcriptTestDelay = 600 * time.Millisecond
-	t.Cleanup(func() { transcriptTestDelay = 0 })
+	transcriptTestDelay.Store(600 * time.Millisecond)
+	t.Cleanup(func() { transcriptTestDelay.Store(0) })
 
 	d := startTestDaemon(t)
 	c := dial(t, d)

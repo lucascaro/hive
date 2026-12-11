@@ -56,9 +56,9 @@ func TestControlFramePanicClosesOnlyThatConnection(t *testing.T) {
 // fatal path, not in a daemon that answers nobody.
 func TestControlFramePanicLeavingLockHeldIsFatal(t *testing.T) {
 	skipOnWindows(t)
-	old := lockProbeTimeout
-	lockProbeTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { lockProbeTimeout = old })
+	old := lockProbeTimeout.Load()
+	lockProbeTimeout.Store(300 * time.Millisecond)
+	t.Cleanup(func() { lockProbeTimeout.Store(old) })
 
 	d := startTestDaemon(t)
 	wedged := make(chan string, 1)

@@ -66,7 +66,7 @@ const (
 )
 
 // backpressureMax is a var so tests can shorten it.
-var backpressureMax = 2 * time.Second
+var backpressureMax = newDurVar(2 * time.Second)
 
 // wait spends cost from the plugin's budget, sleeping when it is spent.
 // It gives up — and the caller drops the connection — when the daemon
@@ -91,7 +91,7 @@ func (t *pluginTag) wait(cost float64) (release func(), err error) {
 	}
 	// The deadline covers time queued behind another plugin's pressure
 	// wait too, so no request waits on readers past backpressureMax.
-	deadline := time.Now().Add(backpressureMax)
+	deadline := time.Now().Add(backpressureMax.Load())
 	release = noop
 	if t.gate != nil {
 		select {

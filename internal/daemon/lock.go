@@ -27,4 +27,4 @@ var ErrAlreadyRunning = errors.New("another hived is already running against thi
 // A var, not a const, so the tests can shrink it. Declared here rather
 // than beside the POSIX implementation so the tests that shrink it
 // still compile on Windows, where acquireStateLock is a no-op.
-var stateLockBudget = 5 * time.Second
+var stateLockBudget = newDurVar(5 * time.Second)

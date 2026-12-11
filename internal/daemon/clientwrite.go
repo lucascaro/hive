@@ -41,6 +41,14 @@ func init() {
 	attachBacklogLimit.Store(8 << 20)
 }
 
+// durVar is a time.Duration tests may change while daemon goroutines from
+// an earlier test are still reading it, so it is atomic, not a plain var.
+type durVar struct{ v atomic.Int64 }
+
+func newDurVar(d time.Duration) *durVar { x := new(durVar); x.v.Store(int64(d)); return x }
+func (x *durVar) Load() time.Duration   { return time.Duration(x.v.Load()) }
+func (x *durVar) Store(d time.Duration) { x.v.Store(int64(d)) }
+
 func writeTimeout() time.Duration { return time.Duration(clientWriteTimeout.Load()) }
 
 var (

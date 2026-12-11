@@ -342,9 +342,9 @@ func TestPlanReviewCancelledOnDaemonStop(t *testing.T) {
 func TestPlanReviewCancelledOnTimeout(t *testing.T) {
 	skipOnWindows(t)
 	planReviewEnv(t)
-	prev := planReviewMaxWait
-	planReviewMaxWait = 100 * time.Millisecond
-	t.Cleanup(func() { planReviewMaxWait = prev })
+	prev := planReviewMaxWait.Load()
+	planReviewMaxWait.Store(100 * time.Millisecond)
+	t.Cleanup(func() { planReviewMaxWait.Store(prev) })
 	d := startTestDaemon(t)
 	enableReview(t, d, "")
 	id := bootstrapSessionID(t, d)

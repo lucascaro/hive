@@ -409,9 +409,9 @@ func TestNewRefusesASecondDaemonOnOneStateDir(t *testing.T) {
 	skipOnWindows(t)
 	// Shrink the retry budget: this test is about the refusal, and the
 	// production budget would make it sit here for five seconds.
-	orig := stateLockBudget
-	stateLockBudget = 200 * time.Millisecond
-	t.Cleanup(func() { stateLockBudget = orig })
+	orig := stateLockBudget.Load()
+	stateLockBudget.Store(200 * time.Millisecond)
+	t.Cleanup(func() { stateLockBudget.Store(orig) })
 
 	tmp := shortTempDir(t)
 	state := filepath.Join(tmp, "state")
@@ -514,9 +514,9 @@ func TestSessionModeIdleDeadlineHangsUpQuietConnections(t *testing.T) {
 // must wait rather than exit.
 func TestStateLockWaitsOutAClosingDaemon(t *testing.T) {
 	skipOnWindows(t)
-	orig := stateLockBudget
-	stateLockBudget = 3 * time.Second
-	t.Cleanup(func() { stateLockBudget = orig })
+	orig := stateLockBudget.Load()
+	stateLockBudget.Store(3 * time.Second)
+	t.Cleanup(func() { stateLockBudget.Store(orig) })
 
 	tmp := shortTempDir(t)
 	state := filepath.Join(tmp, "state")

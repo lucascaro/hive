@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/lucascaro/hive/internal/registry"
@@ -24,7 +25,7 @@ var defaultWaitStates = []string{"idle", wire.StateExited, wire.StateError}
 // waitEventHook, when set, runs after drainWait takes an event for the
 // target. Var, not inlined, so a test can hold the consumer still while
 // events pile up and the registry drops its listener.
-var waitEventHook func()
+var waitEventHook atomic.Pointer[func()]
 
 // waitSession serves WAIT_SESSION for a ModeSession connection: block
 // until the target — a sibling in the caller's project — reaches one of
@@ -212,8 +213,8 @@ func (d *Daemon) nextWake(ctx context.Context, listener registry.Listener, timer
 			if ev.Session.ID != id {
 				continue
 			}
-			if waitEventHook != nil {
-				waitEventHook()
+			if h := waitEventHook.Load(); h != nil {
+				(*h)()
 			}
 			return "", wakeEvent
 		case <-timer.C:
