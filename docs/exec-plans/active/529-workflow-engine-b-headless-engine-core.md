@@ -2864,6 +2864,39 @@ download, the accepted sandbox gap, and `LIST_ACP_AGENTS`.
     stay in the sidebar and a stale turn keeps running (no durable "cleaned"
     marker; that would be a store change).
 
+- **2026-12-10, P3 bundled IR, start and the GUI start flow (branch
+  `feat/workflow-engine-p3`; review §5/§7).** No daemon or wire change, so no
+  DaemonContract bump. Dark: P4 turns the entry points back on.
+  - **Bundled workflows.** `sdk/bundled.ts` builds three from `library.ts`
+    (`plan-implement-verify`, `review-loop`, `fan-out-then-verify`); `tools/emit.ts --bundled` writes
+    them to `bundled/<id>.json` and `test/bundled.test.ts` fails on drift (it
+    runs in CI with the rest of the plugin suite). Each is a *template*: an agent
+    node's `agent` is a role name (`planner`, `implementer`, `reviewer`) and a
+    check node's argv is a placeholder. Writing nodes carry mode `ceiling`;
+    reading nodes name no mode (the adapter's least permissive).
+  - **Topics.** `workflows.list` (no request fields) answers
+    `{workflows: [{id, title, description, roles: [{id, writes}], has_check,
+    input_schema, ir}]}`, roles and `has_check` derived from the IR. `run.start
+    {project_id, workflow, input, agents: {role: agent_id}, check?: argv}`
+    swaps roles for agents and the check argv in a copy of the template, and
+    starts it through `startRunFromIR` with `file` `bundled:<id>`. It goes
+    through `Topics.preflight`, so the daemon's catalog is asked about the
+    *resolved* IR first (`invalid_ir`). `check` is an argv array, never a
+    string the engine splits: 1 to 64 non-empty strings, no NUL, 4 KiB each,
+    and refused for a workflow with no check node. A workflow with a check
+    node is refused on Windows with `check_unsupported` (decision 6).
+  - **GUI.** The #543 modal's list now shows the bundled workflows; the review
+    view became the start form: input, one agent select per role (ACP agents
+    from `ListAgents`; unavailable and experimental ones listed but disabled
+    with their reason), and a check-command field. The command is split in the
+    GUI (`lib/workflow-start.ts`, quotes and backslashes only, no expansion)
+    and shown word by word as "Will run exactly:" beside Start; the same
+    argv is what is sent. Nothing is preselected: a write-capable agent is an
+    explicit choice. `workflow.build` and the file-based start are gone from the
+    GUI; the trust view and its `workflow-trust` key scope stay, unreachable
+    until user `.ts` workflows return in P5.
+  - **Still dark.** None of the five entry points #543 removed is back.
+
 ## Progress
 
 - **2026-10-25:** Research complete. Plan drafted against A at `7410f6b7`.

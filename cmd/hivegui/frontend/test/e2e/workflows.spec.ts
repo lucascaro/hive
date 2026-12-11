@@ -5,6 +5,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { examples } from '../../../../../plugins/workflows/tools/examples.ts';
 import { boot, prepare } from './fixtures/key-sweep.js';
+import { bundledList } from './fixtures/workflows-bundled.js';
 import {
   openWorkflowsModal,
   overlayStates,
@@ -18,16 +19,6 @@ import type { MockEvent } from './workflows-engine.js';
 // asserted here, in real Chromium: vitest is CSS-blind.
 
 const wf = (page: Page) => page.locator('#workflows');
-const BUILD = () => {
-  const ir = shipIr();
-  return {
-    name: 'ship',
-    ir,
-    input_schema: ir.input,
-    source_hash: 'h1',
-  };
-};
-
 const push = (page: Page, runId: string, events: Partial<MockEvent>[]) =>
   page.evaluate(
     ([id, evs]) => window.__hive.pushRunEvents?.(id as string, evs as never),
@@ -39,15 +30,11 @@ test.beforeEach(async ({ page }) => {
   await boot(page);
 });
 
-test('turn on, list, trust, review, start, live overlay, human answer, reopen finished run', async ({
+test('turn on, list, pick agents and a check, start, live overlay, human answer, reopen finished run', async ({
   page,
 }) => {
   await page.evaluate((s) => window.__hive.seedWorkflows?.(s), {
-    trust: 'none',
-    folder: '/work/p1/.hive/workflows',
-    files: [{ path: 'ship.ts', bytes: 2150 }],
-    workflows: [{ file: 'ship.ts' }],
-    builds: { 'ship.ts': BUILD() },
+    bundled: bundledList(),
     startedRun: { run_id: 'run', workflow: 'ship', ir: shipIr() },
   } as never);
   // Off by default: the panel offers Turn on.
@@ -56,26 +43,29 @@ test('turn on, list, trust, review, start, live overlay, human answer, reopen fi
   await expect(wf(page)).toContainText('Workflows are off.');
   await wf(page).getByRole('button', { name: 'Turn on' }).click();
 
-  // Not trusted yet: rows inert, Review & trust offered.
-  await expect(wf(page)).toContainText('not trusted');
-  await expect(
-    wf(page).getByRole('button', { name: /ship\.ts/ }),
-  ).toBeDisabled();
-  await wf(page).getByRole('button', { name: 'Review & trust…' }).click();
-  await expect(wf(page)).toContainText('Contents');
-  await expect(wf(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await expect(
-    wf(page).getByRole('button', { name: 'Trust and continue' }),
-  ).toHaveAttribute('data-kind', 'danger');
-  await page.keyboard.press('y');
-
-  // Trusted: open the file, fill the form, start.
-  await expect(wf(page)).toContainText('trusted');
+  // The bundled workflows are offered, nothing to trust first.
   await wf(page)
-    .getByRole('button', { name: /ship\.ts/ })
+    .getByRole('button', { name: /Plan, implement, verify/ })
     .click();
-  await wf(page).getByLabel(/task/).fill('fix the bug');
-  await wf(page).getByLabel('strict').check();
+  await wf(page).getByLabel(/spec/).fill('fix the bug');
+  // Each role needs an agent, and the check is shown as it will run.
+  await wf(page).getByRole('button', { name: 'Start run' }).click();
+  await expect(wf(page)).toContainText('Choose an agent for the planner role');
+  for (const role of ['planner', 'implementer', 'reviewer']) {
+    await wf(page)
+      .getByLabel(new RegExp(`^${role}`))
+      .selectOption('claude');
+  }
+  const planner = wf(page).getByLabel(/^planner/);
+  await expect(planner.locator('option', { hasText: 'Codex' })).toBeDisabled();
+  await wf(page)
+    .getByLabel(/Check command/)
+    .fill('go test "./my pkg/..."');
+  await expect(wf(page).locator('.hv-wf-arg')).toHaveText([
+    'go',
+    'test',
+    './my pkg/...',
+  ]);
   await wf(page).getByRole('button', { name: 'Start run' }).click();
 
   // The run opens; the engine reports events live.

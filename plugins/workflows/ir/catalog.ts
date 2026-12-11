@@ -8,7 +8,7 @@
 // reads agent settings itself. The daemon refuses the same cases at CREATE;
 // this surfaces them before a run starts.
 
-import type { AgentNode, IR, Node } from '../sdk/dsl.ts';
+import type { AgentNode, CheckNode, IR, Node } from '../sdk/dsl.ts';
 
 /** One entry of ACP_AGENTS.agents (internal/wire/request.go AcpAgentInfo). */
 export interface AcpAgentInfo {
@@ -39,6 +39,27 @@ export function* agentNodes(nodes: Node[]): Generator<AgentNode> {
     else if ('nodes' in n) yield* agentNodes(n.nodes);
   }
 }
+
+export interface Role {
+  id: string;
+  /** The role's nodes write: their mode is the user's ceiling for the agent picked. */
+  writes: boolean;
+}
+
+export function* checkNodes(nodes: Node[]): Generator<CheckNode> {
+  for (const n of nodes) {
+    if (n.kind === 'check') yield n;
+    else if ('nodes' in n) yield* checkNodes(n.nodes);
+  }
+}
+
+export function roles(ir: IR): Role[] {
+  const out = new Map<string, Role>();
+  for (const n of agentNodes(ir.nodes)) out.set(n.agent, { id: n.agent, writes: (out.get(n.agent)?.writes ?? false) || n.mode === CEILING_MODE });
+  return [...out.values()];
+}
+
+export const hasCheck = (ir: IR): boolean => !checkNodes(ir.nodes).next().done;
 
 /** Why one agent node cannot run under `list`, or undefined when it can. */
 export function refusal(node: AgentNode, list: readonly AcpAgentInfo[]): string | undefined {

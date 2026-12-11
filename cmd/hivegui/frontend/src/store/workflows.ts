@@ -47,12 +47,22 @@ export interface NodeHistory {
 
 export type Drafts = Record<string, { [name: string]: Raw }>;
 
+/** What the start form holds besides the workflow's input. */
+export interface StartForm {
+  /** Role id -> agent id. */
+  agents: Record<string, string>;
+  /** The check command as typed. */
+  check: string;
+}
+
 interface WorkflowsData {
   view: WorkflowsView;
+  /** The workflow in view: a bundled id. */
   file: string | null;
   runId: string | null;
   selectedKey: string | null;
   drafts: Drafts;
+  startForms: Record<string, StartForm>;
   run: RunView | null;
   history: NodeHistory | null;
   waiting: WaitingRun[];
@@ -64,6 +74,7 @@ const initial = (): WorkflowsData => ({
   runId: null,
   selectedKey: null,
   drafts: {},
+  startForms: {},
   run: null,
   history: null,
   waiting: [],
@@ -101,11 +112,17 @@ export function dropDraft(id: string): void {
   set({ drafts: rest });
 }
 
-export const startDraftId = (
-  projectId: string,
-  file: string,
-  sourceHash: string,
-): string => `start\u0000${projectId}\u0000${file}\u0000${sourceHash}`;
+export function setStartForm(id: string, form: StartForm): void {
+  set({ startForms: { ...get().startForms, [id]: form } });
+}
+
+export function dropStartForm(id: string): void {
+  const { [id]: _gone, ...rest } = get().startForms;
+  set({ startForms: rest });
+}
+
+export const startDraftId = (projectId: string, workflow: string): string =>
+  `start\u0000${projectId}\u0000${workflow}`;
 
 export const answerDraftId = (runId: string, key: string): string =>
   `answer\u0000${runId}\u0000${key}`;

@@ -108,8 +108,8 @@ export class WorkflowError extends Error {
 // own refusal carries no nonce, so it would surface only as a timeout.
 export const MAX_MESSAGE_BYTES = 48 * 1024;
 export const REQUEST_TIMEOUT_MS = 15_000;
-// The first build may download the type checker.
-export const BUILD_TIMEOUT_MS = 180_000;
+// run.start waits for the engine's catalog check (up to 30 s) before it answers.
+export const START_TIMEOUT_MS = 45_000;
 
 interface Pending {
   resolve: (data: unknown) => void;

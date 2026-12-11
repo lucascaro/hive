@@ -20,14 +20,16 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { useShortcutLabel } from '../../app/bindings.js';
 import { openChoiceDialog } from '../../app/modals/choice-dialog.js';
+import { ListAgents } from '../../bridge.js';
 import {
-  BUILD_TIMEOUT_MS,
+  START_TIMEOUT_MS,
   WorkflowError,
   closeWorkflows,
   loadRunState,
@@ -47,19 +49,33 @@ import {
   plainText,
   showControls,
 } from '../../lib/workflow-text.js';
+import { isWindows } from '../../lib/platform.js';
+import {
+  type AgentChoice,
+  type PickableAgent,
+  type Split,
+  agentChoices,
+  blockedOnWindows,
+  splitCommand,
+  startProblems,
+} from '../../lib/workflow-start.js';
 import type {
-  BuildReply,
+  BundledWorkflow,
   RunSummary,
   TrustDescribe,
   WorkflowsList,
 } from '../../lib/workflow-types.js';
 import { useAppStore } from '../../store/store.js';
 import {
+  type StartForm,
   dropDraft,
+  dropStartForm,
   setDraft,
+  setStartForm,
   setView,
   startDraftId,
   useWorkflows,
+  workflowsStore,
 } from '../../store/workflows.js';
 import { Button } from '../Button.js';
 import { Kbd } from '../Kbd.js';
@@ -203,8 +219,8 @@ function PluginGate({ plugin }: { plugin: PluginInfo | undefined }): ReactNode {
           />
         }
       >
-        Workflows run agents on your project, one step at a time, from
-        TypeScript files you review first.
+        Workflows run agents on your project, one step at a time, with the
+        agents and check command you choose.
       </Notice>
     );
   }
@@ -255,7 +271,7 @@ function ListView({ projectId }: { projectId: string }): ReactNode {
     void tick; // a Refresh re-runs the load
     let live = true;
     setError(null);
-    request<WorkflowsList>('workflows.list', { project_id: projectId })
+    request<WorkflowsList>('workflows.list')
       .then((l) => live && setList(l))
       .catch((e: unknown) => live && setError(e));
     request<{ runs: RunSummary[] }>('runs.list', {
@@ -274,20 +290,10 @@ function ListView({ projectId }: { projectId: string }): ReactNode {
     };
   }, [projectId, tick]);
 
-  const usable = list?.trust === 'trusted';
   return (
     <div className="hv-wf-list">
       <div className="hv-wf-list__head">
-        <div>
-          <span className="hv-wf-folder">
-            {list ? showControls(list.folder) : ''}
-          </span>
-          {list ? (
-            <span className="hv-wf-chip" data-trust={list.trust}>
-              {trustWord(list.trust)}
-            </span>
-          ) : null}
-        </div>
+        <h5 className="hv-wf-section">Start a workflow</h5>
         <Button label="Refresh" onClick={() => setTick(tick + 1)} />
       </div>
       {error ? <ErrorLine error={error} /> : null}
@@ -296,42 +302,30 @@ function ListView({ projectId }: { projectId: string }): ReactNode {
           <span className="phase-spinner" />
         </div>
       ) : null}
-      {list?.trust === 'invalid' ? (
-        <p className="hv-wf-error" role="alert">
-          {plainText(
-            list.invalid_reason ?? 'The workflows folder is not usable.',
-          )}
-        </p>
-      ) : null}
-      {list && !usable && list.trust !== 'invalid' ? (
-        <div className="hv-wf-actions">
-          <Button
-            label="Review & trust…"
-            kind="primary"
-            onClick={() => setView('trust', { file: null })}
-          />
-        </div>
-      ) : null}
       {list ? (
         <ul className="hv-wf-files" aria-label="Workflows">
           {list.workflows.length === 0 ? (
-            <li className="hv-wf-muted">No workflow files in this folder.</li>
+            <li className="hv-wf-muted">No workflows are available.</li>
           ) : null}
-          {list.workflows.map((w) => (
-            <li key={w.file}>
-              <button
-                type="button"
-                className="hv-wf-row"
-                disabled={!usable}
-                onClick={() => setView('review', { file: w.file })}
-              >
-                <span className="hv-wf-row__main">{showControls(w.file)}</span>
-                <span className="hv-wf-row__sub">
-                  {w.name ? plainText(w.name) : '(not built yet)'}
-                </span>
-              </button>
-            </li>
-          ))}
+          {list.workflows.map((w) => {
+            const blocked = unsupportedHere(w);
+            return (
+              <li key={w.id}>
+                <button
+                  type="button"
+                  className="hv-wf-row"
+                  disabled={blocked}
+                  data-workflow={w.id}
+                  onClick={() => setView('review', { file: w.id })}
+                >
+                  <span className="hv-wf-row__main">{plainText(w.title)}</span>
+                  <span className="hv-wf-row__sub">
+                    {blocked ? CHECK_ON_WINDOWS : plainText(w.description)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       <h5 className="hv-wf-section">Recent runs</h5>
@@ -365,18 +359,12 @@ function ListView({ projectId }: { projectId: string }): ReactNode {
   );
 }
 
-function trustWord(t: WorkflowsList['trust']): string {
-  switch (t) {
-    case 'trusted':
-      return 'trusted';
-    case 'changed':
-      return 'changed since trusted';
-    case 'invalid':
-      return 'invalid';
-    default:
-      return 'not trusted';
-  }
-}
+const CHECK_ON_WINDOWS =
+  'Needs a check step, which is not supported on Windows yet.';
+
+/** The engine refuses it too; the list says so up front. */
+const unsupportedHere = (w: BundledWorkflow): boolean =>
+  blockedOnWindows(w, isWindows);
 
 // ---------- trust ----------
 
@@ -535,17 +523,13 @@ function trustProblem(code: string, message: string): string {
 
 // ---------- review & start ----------
 
-type Build =
-  | { status: 'loading' }
-  | { status: 'ready'; b: BuildReply }
-  | { status: 'error'; e: WorkflowError | Error };
+const NO_FORM: StartForm = { agents: {}, check: '' };
 
 function ReviewView({ projectId }: { projectId: string }): ReactNode {
-  const file = useWorkflows((s) => s.file) ?? '';
-  const [build, setBuild] = useState<Build>({ status: 'loading' });
-  const [slow, setSlow] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
+  const id = useWorkflows((s) => s.file) ?? '';
+  const [list, setList] = useState<WorkflowsList | null>(null);
+  const [agents, setAgents] = useState<PickableAgent[] | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const alive = useRef(true);
@@ -557,92 +541,88 @@ function ReviewView({ projectId }: { projectId: string }): ReactNode {
   );
 
   useEffect(() => {
-    void tick; // a changed source rebuilds
     let live = true;
-    setBuild({ status: 'loading' });
-    setSlow(false);
-    const t = setTimeout(() => live && setSlow(true), 5000);
-    request<BuildReply>(
-      'workflow.build',
-      { project_id: projectId, file },
-      { timeoutMs: BUILD_TIMEOUT_MS },
-    )
-      .then((b) => live && setBuild({ status: 'ready', b }))
-      .catch((e: unknown) => {
-        if (!live) return;
-        if (
-          e instanceof WorkflowError &&
-          (e.code === 'untrusted' || e.code === 'changed')
-        ) {
-          setView('trust', { file });
-          return;
-        }
-        setBuild({
-          status: 'error',
-          e: e instanceof Error ? e : new Error(String(e)),
-        });
-      })
-      .finally(() => clearTimeout(t));
+    request<WorkflowsList>('workflows.list')
+      .then((l) => live && setList(l))
+      .catch((e: unknown) => live && setLoadError(e));
+    ListAgents()
+      .then((a) => live && setAgents(a as unknown as PickableAgent[]))
+      .catch((e: unknown) => live && setLoadError(e));
     return () => {
       live = false;
-      clearTimeout(t);
     };
-  }, [projectId, file, tick]);
+  }, []);
 
-  const b = build.status === 'ready' ? build.b : null;
-  const draftId = b ? startDraftId(projectId, file, b.source_hash) : '';
-  const draft = useWorkflows((s) => (draftId ? s.drafts[draftId] : undefined));
+  const w = list?.workflows.find((x) => x.id === id);
+  const draftId = startDraftId(projectId, id);
+  const draft = useWorkflows((s) => s.drafts[draftId]);
+  const form = useWorkflows((s) => s.startForms[draftId]) ?? NO_FORM;
+  const choices = agents ? agentChoices(agents) : [];
+  const problems = w
+    ? startProblems({
+        roles: w.roles,
+        picks: form.agents,
+        choices,
+        hasCheck: w.has_check,
+        check: form.check,
+      })
+    : [];
 
   const start = (ev: FormEvent) => {
     ev.preventDefault();
-    if (!b) return;
+    if (!w) return;
     const { value, errors } = toValue(
-      b.input_schema,
-      draft ?? initialRaw(describe(b.input_schema)),
+      w.input_schema,
+      draft ?? initialRaw(describe(w.input_schema)),
     );
-    if (errors.length) {
-      setProblem(errors.join('\n'));
+    const all = [...problems, ...errors];
+    if (all.length) {
+      setProblem(all.join('\n'));
       return;
     }
+    const cmd = w.has_check ? splitCommand(form.check) : null;
     setProblem(null);
     setStarting(true);
-    request<{ run_id: string }>('run.start', {
-      project_id: projectId,
-      file,
-      input: value,
-      source_hash: b.source_hash,
-    })
+    request<{ run_id: string }>(
+      'run.start',
+      {
+        project_id: projectId,
+        workflow: w.id,
+        input: value,
+        agents: form.agents,
+        ...(cmd && 'argv' in cmd ? { check: cmd.argv } : {}),
+      },
+      { timeoutMs: START_TIMEOUT_MS },
+    )
       .then((r) => {
-        dropDraft(draftId);
+        // Clear what was submitted, not edits made since (the modal may have
+        // been reopened on the same workflow while the engine answered).
+        const now = workflowsStore.getState();
+        if (now.startForms[draftId] === form) dropStartForm(draftId);
+        if (now.drafts[draftId] === draft) dropDraft(draftId);
         if (!alive.current) return;
         void loadRunState(r.run_id);
         setView('run', { runId: r.run_id, selectedKey: null });
       })
       .catch((e: unknown) => {
-        if (e instanceof WorkflowError && e.code === 'changed') {
-          setNotice('The workflow changed since you reviewed it.');
-          setTick((t) => t + 1);
-        } else {
-          setProblem(e instanceof Error ? e.message : String(e));
-        }
+        setProblem(e instanceof Error ? e.message : String(e));
       })
       .finally(() => setStarting(false));
   };
 
-  if (build.status === 'loading') {
+  if (loadError) return <ErrorLine error={loadError} />;
+  if (!list || !agents) {
     return (
       <div className="hv-wf-center">
         <span className="phase-spinner" />
-        <p>
-          Building {showControls(file)}
-          {slow ? '. The first build may download the type checker.' : '...'}
-        </p>
       </div>
     );
   }
-  if (build.status === 'error') {
-    return <BuildError e={build.e} />;
+  if (!w) {
+    return <p className="hv-wf-muted">That workflow is not available.</p>;
   }
+  const blocked = unsupportedHere(w);
+  const cmd = w.has_check ? splitCommand(form.check) : null;
   return (
     <form
       className="hv-wf-review"
@@ -650,21 +630,44 @@ function ReviewView({ projectId }: { projectId: string }): ReactNode {
       aria-label="Review and start"
     >
       <div className="hv-wf-review__graph">
-        {notice ? (
-          <p className="hv-wf-error" role="alert">
-            {notice}
-          </p>
-        ) : null}
-        <h4 className="hv-wf-section">{plainText(build.b.name)}</h4>
-        <WorkflowGraph ir={build.b.ir} />
+        <h4 className="hv-wf-section">{plainText(w.title)}</h4>
+        <p className="hv-wf-muted">{plainText(w.description)}</p>
+        <WorkflowGraph ir={w.ir} />
       </div>
       <div className="hv-wf-review__form">
         <h5 className="hv-wf-section">Input</h5>
         <SchemaForm
-          schema={build.b.input_schema}
+          schema={w.input_schema}
           value={draft}
           onChange={(v) => setDraft(draftId, v)}
         />
+        <h5 className="hv-wf-section">Agents</h5>
+        {w.roles.map((r) => (
+          <RolePicker
+            key={r.id}
+            role={r}
+            choices={choices}
+            value={form.agents[r.id] ?? ''}
+            onChange={(a) =>
+              setStartForm(draftId, {
+                ...form,
+                agents: { ...form.agents, [r.id]: a },
+              })
+            }
+          />
+        ))}
+        {w.has_check ? (
+          <CheckField
+            value={form.check}
+            parsed={cmd}
+            onChange={(c) => setStartForm(draftId, { ...form, check: c })}
+          />
+        ) : null}
+        {blocked ? (
+          <p className="hv-wf-error" role="alert">
+            {CHECK_ON_WINDOWS}
+          </p>
+        ) : null}
         {problem ? (
           <p className="hv-wf-error" role="alert">
             {plainText(problem)}
@@ -675,7 +678,7 @@ function ReviewView({ projectId }: { projectId: string }): ReactNode {
             type="submit"
             className="hv-button"
             data-kind="primary"
-            disabled={starting}
+            disabled={starting || blocked}
           >
             <span className="hv-button__label">Start run</span>
           </button>
@@ -685,40 +688,87 @@ function ReviewView({ projectId }: { projectId: string }): ReactNode {
   );
 }
 
-function BuildError({ e }: { e: Error }): ReactNode {
-  const we = e instanceof WorkflowError ? e : null;
-  if (we?.type_errors?.length) {
-    return (
-      <div className="hv-wf-build-errors">
-        <h5 className="hv-wf-section">Type errors</h5>
-        <ul>
-          {we.type_errors.map((t) => (
-            <li key={`${t.file}:${t.line}:${t.col}:${t.message}`}>
-              <code>
-                {showControls(t.file)}:{t.line}:{t.col}
-              </code>{' '}
-              {plainText(t.message)}
-            </li>
+function RolePicker({
+  role,
+  choices,
+  value,
+  onChange,
+}: {
+  role: { id: string; writes: boolean };
+  choices: AgentChoice[];
+  value: string;
+  onChange: (agent: string) => void;
+}): ReactNode {
+  const id = useId();
+  return (
+    <div className="hv-field">
+      <label className="hv-field__label" htmlFor={id}>
+        {plainText(role.id)} *
+      </label>
+      <select
+        id={id}
+        className="hv-input"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">-</option>
+        {choices.map((c) => (
+          <option key={c.id} value={c.id} disabled={!!c.disabled}>
+            {plainText(c.label)}
+            {c.disabled ? ` (${plainText(c.disabled)})` : ''}
+          </option>
+        ))}
+      </select>
+      <span className="hv-field__hint">
+        {role.writes
+          ? 'Edits files in its own worktree, up to the permission level you allow this agent in Settings.'
+          : 'Starts in the agent’s least permissive mode; not every agent enforces one.'}
+      </span>
+    </div>
+  );
+}
+
+function CheckField({
+  value,
+  parsed,
+  onChange,
+}: {
+  value: string;
+  parsed: Split | null;
+  onChange: (v: string) => void;
+}): ReactNode {
+  const id = useId();
+  return (
+    <div className="hv-field">
+      <label className="hv-field__label" htmlFor={id}>
+        Check command *
+      </label>
+      <input
+        id={id}
+        className="hv-input hv-input--mono"
+        type="text"
+        value={value}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <span className="hv-field__hint">
+        Runs in the finished worktree, with no shell: <code>$VAR</code>,{' '}
+        <code>|</code> and <code>&amp;&amp;</code> are passed as plain text.
+      </span>
+      {parsed && 'argv' in parsed ? (
+        <p className="hv-wf-argv">
+          <span className="hv-wf-muted">Will run exactly:</span>
+          {parsed.argv.map((a, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the argv is a positional list that can repeat a word
+            <code key={i} className="hv-wf-arg">
+              {showControls(a)}
+            </code>
           ))}
-        </ul>
-      </div>
-    );
-  }
-  if (we?.errors?.length) {
-    return (
-      <div className="hv-wf-build-errors">
-        <h5 className="hv-wf-section">
-          {we.code === 'invalid_ir' ? 'Invalid workflow' : 'Build failed'}
-        </h5>
-        <ul>
-          {we.errors.map((m) => (
-            <li key={m}>{plainText(m)}</li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
-  return <ErrorLine error={e} />;
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 // ---------- run ----------

@@ -13,7 +13,7 @@
 // reducer that is deliberately independent of the GUI's (lib/workflow-
 // overlay.ts), so a test can compare the GUI's final graph with it.
 
-import type { IR, JsonSchema } from '../../src/lib/workflow-types.js';
+import type { BundledWorkflow, IR } from '../../src/lib/workflow-types.js';
 
 type Json = Record<string, unknown>;
 
@@ -53,21 +53,14 @@ export interface MockRunSpec {
   events?: Partial<MockEvent>[];
 }
 
-export interface MockBuild {
-  name: string;
-  ir: IR;
-  input_schema: JsonSchema;
-  source_hash: string;
-}
-
 export interface MockWorkflowsSpec {
   folder?: string;
   trust?: 'none' | 'trusted' | 'changed' | 'invalid';
-  invalid_reason?: string;
   files?: { path: string; bytes: number }[];
-  workflows?: { file: string; name?: string }[];
-  /** A build per file, or an error for it. */
-  builds?: Record<string, MockBuild | { error: Json }>;
+  /** What `workflows.list` offers (the bundled workflows). */
+  bundled?: BundledWorkflow[];
+  /** `run.start` is refused with this code and message (check_unsupported, invalid_ir). */
+  startError?: { code: string; message: string };
   /** Trust describe fails with this code (symlink, too_large, missing). */
   describeError?: string;
   runs?: MockRunSpec[];
@@ -107,8 +100,6 @@ export class WorkflowsEngine {
   private holdNodesAt = 0;
   private nodesCalls = 0;
   private started = 0;
-  /** When set, run.start refuses a source_hash that differs (`changed`). */
-  currentHash: string | null = null;
 
   constructor(private send: Send) {}
 
@@ -276,14 +267,7 @@ export class WorkflowsEngine {
     const runOf = () => this.runs.get(String(data.run_id));
     switch (topic) {
       case 'workflows.list':
-        return this.reply(topic, n, {
-          folder: this.spec.folder ?? '/work/p1/.hive/workflows',
-          trust: this.trust,
-          ...(this.spec.invalid_reason
-            ? { invalid_reason: this.spec.invalid_reason }
-            : {}),
-          workflows: this.spec.workflows ?? [],
-        });
+        return this.reply(topic, n, { workflows: this.spec.bundled ?? [] });
       case 'workflow.trust.describe':
         if (this.spec.describeError)
           return this.fail(topic, n, this.spec.describeError, 'refused');
@@ -297,31 +281,17 @@ export class WorkflowsEngine {
           return this.fail(topic, n, 'changed', 'changed');
         this.trust = 'trusted';
         return this.reply(topic, n, {});
-      case 'workflow.build': {
-        if (this.trust !== 'trusted')
-          return this.fail(topic, n, 'untrusted', 'not trusted');
-        const b = this.spec.builds?.[String(data.file)];
-        if (!b)
-          return this.fail(topic, n, 'build_failed', 'no such file', {
-            errors: ['no such file'],
-          });
-        if ('error' in b) {
-          const { code, message, ...extra } = b.error as Json;
+      case 'run.start': {
+        const tpl = this.spec.startedRun;
+        if (this.spec.startError)
           return this.fail(
             topic,
             n,
-            String(code),
-            String(message ?? code),
-            extra,
+            this.spec.startError.code,
+            this.spec.startError.message,
           );
-        }
-        return this.reply(topic, n, { ...b });
-      }
-      case 'run.start': {
-        const tpl = this.spec.startedRun;
-        if (!tpl) return this.fail(topic, n, 'build_failed', 'no run template');
-        if (this.currentHash && data.source_hash !== this.currentHash)
-          return this.fail(topic, n, 'changed', 'changed');
+        if (!tpl)
+          return this.fail(topic, n, 'invalid_request', 'no run template');
         this.started += 1;
         const run_id = `${tpl.run_id}-${this.started}`;
         this.addRun({ ...tpl, run_id });
