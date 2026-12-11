@@ -1048,6 +1048,17 @@ func (a *App) SendToSession(sessionID, text string, queue bool) error {
 	return cs.WriteJSON(wire.FrameSendToSession, wire.SendToSessionReq{SessionID: sessionID, Text: text, Queue: queue})
 }
 
+// NoteInteraction reports that the user typed or pasted into a session
+// (spec 609); the daemon stamps it with its own clock for the Recent
+// sidebar sort. Fire-and-forget, like ReportFocusedSession.
+func (a *App) NoteInteraction(sessionID string) error {
+	cs, err := a.requireControl()
+	if err != nil {
+		return err
+	}
+	return cs.WriteJSON(wire.FrameNoteInteraction, wire.NoteInteractionReq{SessionID: sessionID})
+}
+
 // ReportFocusedSession tells the daemon which session this window is
 // showing the user (spec 553), so the menu bar's capture HUD can offer
 // it as the default target. Fire-and-forget: a report that misses (no

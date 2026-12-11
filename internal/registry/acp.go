@@ -734,6 +734,7 @@ func (r *Registry) AnswerPermission(id, requestID, optionID string) error {
 			p.answered = true
 			e.acp.userMode = e.acp.spec.ModeOptions[optionID]
 			p.answer <- acp.Selected(optionID) // buffered, never blocks: first and only send
+			r.noteInteractionLocked(e)         // spec 609: answering is interacting
 			return nil
 		}
 	}

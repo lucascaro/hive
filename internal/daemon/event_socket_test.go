@@ -158,6 +158,8 @@ func TestSessionModeRefusesEveryOtherVerb(t *testing.T) {
 		{wire.FrameKillSession, wire.KillSessionReq{SessionID: id}},
 		{wire.FrameListProjects, wire.ListProjectsReq{}},
 		{wire.FrameShutdown, struct{}{}},
+		// Spec 609: an agent cannot bump itself up the Recent list.
+		{wire.FrameNoteInteraction, wire.NoteInteractionReq{SessionID: id}},
 	} {
 		if err := wire.WriteJSON(c, tc.frame, tc.body); err != nil {
 			t.Fatalf("%s: write: %v", tc.frame, err)

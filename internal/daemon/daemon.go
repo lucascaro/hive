@@ -1555,6 +1555,7 @@ var pluginRefusedFrames = map[wire.FrameType]string{
 	wire.FrameShutdown:              "stopping Hive ends every session",
 	wire.FrameUnpin:                 "which pins to keep is the user's choice",
 	wire.FrameUnpinAll:              "which pins to keep is the user's choice",
+	wire.FrameNoteInteraction:       "only the user's own typing moves a session up the Recent list",
 }
 
 // pluginRefusal is why principal (a plugin) may not send ft with this
@@ -2101,6 +2102,11 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		if err != nil {
 			sendACPError(ops, err, req.SessionID)
 			return false
+		}
+		if origin == wire.OriginUser {
+			// Spec 609: the user's own prompt is an interaction; a
+			// plugin's or a workflow's is not.
+			_ = d.reg.NoteInteraction(req.SessionID)
 		}
 		ops.ack(wire.AckMsg{SessionID: req.SessionID, PromptID: promptID, Epoch: epoch})
 	case wire.FrameCancelAcp:
@@ -2671,6 +2677,14 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		d.handlePluginFrame(ctx, ops, ft, payload)
 	case wire.FrameSetFocusedSession, wire.FrameSetDictation:
 		d.handleHUDFrame(ops, ft, payload)
+	case wire.FrameNoteInteraction:
+		req, ok := decodeReq[wire.NoteInteractionReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		if err := d.reg.NoteInteraction(req.SessionID); err != nil {
+			_ = ops.writeJSON(wire.FrameError, wire.Error{Code: "no_such_session", Message: err.Error(), SessionID: req.SessionID})
+		}
 	case wire.FrameSetClientUI:
 		req, ok := decodeReq[wire.SetClientUIReq](payload, ops.sendError)
 		if ok && ops.announceUI != nil {

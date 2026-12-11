@@ -532,6 +532,13 @@ func (s *session) dispatch(req rpcReq) {
 			return
 		}
 		s.respond(req.ID, "", s.controlWriteJSON(wire.FrameSendToSession, p))
+	case "NoteInteraction":
+		var p wire.NoteInteractionReq
+		if err := parseParams(req.Params, &p); err != nil {
+			s.respond(req.ID, nil, err)
+			return
+		}
+		s.respond(req.ID, "", s.controlWriteJSON(wire.FrameNoteInteraction, p))
 	case "ReportFocusedSession":
 		var p wire.SetFocusedSessionReq
 		if err := parseParams(req.Params, &p); err != nil {

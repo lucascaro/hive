@@ -108,7 +108,18 @@ func sanitizeInput(s string) (string, error) {
 // SendToSession delivers text to a session. origin says who sent it
 // (wire.OriginUser, or a principal); only the ACP path records it today.
 // Returns the wire.Delivery* kind.
+//
+// A delivered message is an interaction with its target (spec 609),
+// whoever sent it. A queued one stamps later, when drainOne types it.
 func (r *Registry) SendToSession(id, text string, queue bool, origin string) (string, error) {
+	kind, err := r.sendToSession(id, text, queue, origin)
+	if err == nil && kind != wire.DeliveryQueued {
+		_ = r.NoteInteraction(id)
+	}
+	return kind, err
+}
+
+func (r *Registry) sendToSession(id, text string, queue bool, origin string) (string, error) {
 	clean, err := sanitizeInput(text)
 	if err != nil {
 		return "", err
@@ -319,7 +330,9 @@ func (r *Registry) drainOne(id string) {
 		// The message was popped before the write: a failure here loses
 		// it, so say so rather than dropping it silently.
 		log.Printf("registry: typing a queued message into %s: %v", id, err)
+		return
 	}
+	_ = r.NoteInteraction(id)
 }
 
 // stopDrainTimers stops every pending drain timer. Registry.Close calls
