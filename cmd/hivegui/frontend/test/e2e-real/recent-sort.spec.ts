@@ -85,4 +85,21 @@ test('typing moves a session to the top of the Recent list; focus does not', asy
         ?.last_interaction ?? 0,
   );
   expect(stamp).toBeGreaterThan(0);
+
+  // Criterion 6: a GUI reload rebuilds the same order and headings from
+  // the daemon's stamps.
+  const headingOf = (name: string) =>
+    page
+      .locator('.recent-list__section')
+      .filter({
+        has: page.locator('.hv-session-row__name', { hasText: name }),
+      })
+      .getAttribute('data-bucket');
+  const headingsBefore = await Promise.all(NAMES.map(headingOf));
+  await page.reload();
+  await expect(page.locator('.recent-list')).toBeVisible();
+  await expect
+    .poll(() => ownOrder(page), { timeout: 10000 })
+    .toEqual(['recent-a', 'recent-c', 'recent-b']);
+  expect(await Promise.all(NAMES.map(headingOf))).toEqual(headingsBefore);
 });

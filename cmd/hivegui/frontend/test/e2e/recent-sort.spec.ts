@@ -74,3 +74,37 @@ test('Recent sort: toggles, reorders on typing only, and persists', async ({
   await expect(page.locator('.recent-list')).toHaveCount(0);
   await expect(page.locator('.hv-project-card').first()).toBeVisible();
 });
+
+// Criterion 11: the #608 Archived section stays at the bottom of the
+// sidebar in Recent, below every Recent row.
+test('Recent sort keeps the Archived section at the bottom', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('hive.sidebarSort', 'recent'),
+  );
+  await boot(page);
+  await page.evaluate(() => {
+    window.__hive.addSession?.('keep-1');
+    window.__hive.addSession?.('keep-2');
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll('#projects .hv-session-row').length >= 3,
+  );
+  // Archive one, from the palette, so the section has a row to show.
+  await page.locator('#projects .hv-session-row').first().click();
+  await page.locator('#app').click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press(`${mod}+Shift+p`);
+  await page.locator('#command-palette-input').fill('Archive Session');
+  await page.keyboard.press('Enter');
+  const section = page.locator('#archived-sessions-sidebar');
+  await expect(section).not.toBeEmpty();
+  await expect(page.locator('.recent-list')).toBeVisible();
+  const lastRow = await page
+    .locator('.recent-list .hv-session-row')
+    .last()
+    .boundingBox();
+  const box = await section.boundingBox();
+  if (!lastRow || !box) throw new Error('not laid out');
+  expect(box.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height - 1);
+});
