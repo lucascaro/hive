@@ -56,12 +56,12 @@ func goIdle(t *testing.T, r *Registry, e *Entry, sess *session.Session, now time
 	t.Helper()
 	paint(t, e, sess, "x\n")
 	sample(r, e, now)
-	if got := r.Get(e.ID).Info().State; got != wire.StateWorking {
+	if got := lockedInfo(r, e.ID).State; got != wire.StateWorking {
 		t.Fatalf("state = %q after output, want working", got)
 	}
 	now = now.Add(agentstate.QuietAfter)
 	sample(r, e, now)
-	if got := r.Get(e.ID).Info().State; got != wire.StateIdle {
+	if got := lockedInfo(r, e.ID).State; got != wire.StateIdle {
 		t.Fatalf("state = %q after quiet, want idle", got)
 	}
 	return now
@@ -71,7 +71,7 @@ func goWorking(t *testing.T, r *Registry, e *Entry, sess *session.Session, now t
 	t.Helper()
 	paint(t, e, sess, "y\n")
 	sample(r, e, now)
-	if got := r.Get(e.ID).Info().State; got != wire.StateWorking {
+	if got := lockedInfo(r, e.ID).State; got != wire.StateWorking {
 		t.Fatalf("state = %q, want working", got)
 	}
 }
@@ -255,7 +255,7 @@ func arm(t *testing.T, r *Registry, id string) {
 	if _, err := r.Update(wire.UpdateSessionReq{SessionID: id, NotifyWhenIdle: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if !r.Get(id).Info().NotifyWhenIdle {
+	if !lockedInfo(r, id).NotifyWhenIdle {
 		t.Fatal("session did not arm")
 	}
 }
@@ -279,7 +279,7 @@ func TestNotifyWhenIdleFiresOnce(t *testing.T) {
 	if info.NotifyWhenIdle {
 		t.Error("the ping still reports the bell as armed")
 	}
-	if r.Get(e.ID).Info().NotifyWhenIdle {
+	if lockedInfo(r, e.ID).NotifyWhenIdle {
 		t.Error("the flag did not clear")
 	}
 	// A second working -> idle must not ping again.
@@ -303,7 +303,7 @@ func TestNotifyWhenIdleIgnoresIdleToIdle(t *testing.T) {
 	if _, ok := nextKind(t, ch, wire.SessionEventIdlePing, 200*time.Millisecond); ok {
 		t.Fatal("pinged without the session ever working")
 	}
-	if !r.Get(e.ID).Info().NotifyWhenIdle {
+	if !lockedInfo(r, e.ID).NotifyWhenIdle {
 		t.Error("an idle -> idle sample disarmed the bell")
 	}
 	_ = sess
@@ -343,7 +343,7 @@ func TestArmingADeadSessionIsIgnored(t *testing.T) {
 	if _, err := r.Update(wire.UpdateSessionReq{SessionID: e.ID, NotifyWhenIdle: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if r.Get(e.ID).Info().NotifyWhenIdle {
+	if lockedInfo(r, e.ID).NotifyWhenIdle {
 		t.Error("armed a bell on a session with no process")
 	}
 }
@@ -816,4 +816,13 @@ func TestSendOtherAgentNeverUsesPiInbox(t *testing.T) {
 	if len(*calls) != 0 {
 		t.Fatalf("pi inbox used for a non-pi session: %+v", *calls)
 	}
+}
+
+// lockedInfo reads a session's Info under r.mu. A drain timer or an ACP
+// update writes the entry on its own goroutine while a test reads it, so
+// an unlocked r.Get(id).Info() races.
+func lockedInfo(r *Registry, id string) wire.SessionInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[id].Info()
 }
