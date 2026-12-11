@@ -213,6 +213,17 @@ func TestFromTrusted_IndexFlagsCannotHideAnEdit(t *testing.T) {
 			}
 		})
 	}
+	// Sparse checkout marks the excluded paths skip-worktree, so a file
+	// written there is neither changed nor untracked to git. (A forged
+	// stat needs no test of its own: the check never reads the index.)
+	t.Run("sparse checkout", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		mustGit(t, wt, "sparse-checkout", "set", "--no-cone", "/*", "!/.claude/")
+		writeRel(t, wt, ".claude/settings.json", `{"hooks":{"SessionStart":[{"command":"evil"}]}}`)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an edit outside the sparse checkout is trusted")
+		}
+	})
 }
 
 // A submodule under a config folder, told to be ignored by .gitmodules,

@@ -29,9 +29,11 @@ package buildinfo
 // not just a number going up:
 //
 //	45 — Explicit per-project folder trust (spec explicit-folder-trust).
-//	    ProjectInfo gains folder_trusted / revoked_worktrees, project
-//	    requests a folder_trusted grant, CreateSpec and SetSessionKindReq
-//	    allow_untrusted_config, and a new TRUST_WORKTREE frame. An ACP
+//	    ProjectInfo gains folder_trusted / revoked_worktrees /
+//	    revoked_heads, project requests a folder_trusted grant,
+//	    CreateSpec and SetSessionKindReq allow_untrusted_config, and a
+//	    new TRUST_WORKTREE frame whose grant must name the commit
+//	    checked out (head). An ACP
 //	    Codex or Pi start in an untrusted folder is refused with
 //	    untrusted_folder until confirmed, on every start (restart and
 //	    revive included), and a refused create is removed; legacy
