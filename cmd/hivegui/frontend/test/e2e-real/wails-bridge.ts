@@ -172,6 +172,8 @@ export interface CreateSessionOpts {
   ideaId: string;
   kind: string;
   orchestrator: boolean;
+  allowUntrustedConfig: boolean;
+  reqId: number;
 }
 export async function CreateSession(o: Partial<CreateSessionOpts> = {}) {
   // camelCase in, snake_case out: the bridge speaks the wire's
@@ -194,6 +196,8 @@ export async function CreateSession(o: Partial<CreateSessionOpts> = {}) {
     initial_prompt: o.initialPrompt || '',
     idea_id: o.ideaId || '',
     orchestrator: !!o.orchestrator,
+    allow_untrusted_config: !!o.allowUntrustedConfig,
+    req_id: o.reqId || 0,
   });
 }
 // Ideas. Forwarded for real — the daemon owns them, and the fan-out
@@ -448,6 +452,22 @@ export async function UpdateProject() {
 export async function SetProjectWorktreeHooks() {
   return '';
 }
+export async function SetProjectFolderTrust() {
+  return '';
+}
+export async function TrustWorktree(
+  projectID: string,
+  path: string,
+  trust: boolean,
+  head: string,
+) {
+  return call('TrustWorktree', {
+    project_id: projectID || '',
+    path,
+    trust,
+    head,
+  });
+}
 export async function LaunchDir() {
   return '';
 }
@@ -559,8 +579,16 @@ export async function GetAcpTranscript(id: string) {
 export async function PromptAcp(id: string, text: string) {
   return call('PromptAcp', { session_id: id, text });
 }
-export async function SetSessionKind(id: string, kind: string) {
-  return call('SetSessionKind', { session_id: id, kind });
+export async function SetSessionKind(
+  id: string,
+  kind: string,
+  allowUntrusted = false,
+) {
+  return call('SetSessionKind', {
+    session_id: id,
+    kind,
+    allow_untrusted_config: allowUntrusted,
+  });
 }
 
 export async function AnswerPermission(

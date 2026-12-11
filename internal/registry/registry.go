@@ -136,6 +136,14 @@ type Entry struct {
 	// ResultSchema is CreateSpec.ResultSchema, persisted: the schema an
 	// ACP session's submit_result data must satisfy. nil = none.
 	ResultSchema json.RawMessage
+	// UntrustedConfigOK is the user's confirmation that this Codex or
+	// Pi session may run in a folder they have not trusted (spec
+	// explicit-folder-trust). Persisted: startACP refuses every start —
+	// create, restart, revive, hand-back — without it.
+	UntrustedConfigOK bool
+	// preTrust: the session.json had no untrusted_config_ok key, so a
+	// daemon from before explicit folder trust wrote it. Load only.
+	preTrust bool
 	// Orchestrator is the user's grant letting this session message its
 	// siblings (spec 389). Persisted; read fresh on every send.
 	Orchestrator bool
@@ -278,6 +286,21 @@ type Project struct {
 	// RunWorktreeHooks opts the project in to the repo's own git hooks
 	// on the worktree-creating `git worktree add` (see worktree.WithHooks).
 	RunWorktreeHooks bool
+	// FolderTrust is folderTrusted or folderUntrusted (see trust.go).
+	// Never empty after load: a project written before the setting
+	// existed is resolved by migration.
+	FolderTrust string
+	// TrustedCommits are commits the user trusted with TRUST_WORKTREE.
+	// A worktree whose HEAD descends from one inherits the project's
+	// trust while its agent config equals that commit's
+	// (worktree.FromTrusted).
+	TrustedCommits []string
+	// RevokedWorktrees are worktree paths migration found failing the
+	// provenance rule, until the user answers TRUST_WORKTREE for each.
+	RevokedWorktrees []string
+	// RevokedHeads is, per RevokedWorktrees path, the commit last seen
+	// checked out there (wire.ProjectInfo.RevokedHeads).
+	RevokedHeads map[string]string
 }
 
 // Info renders the project as a wire.ProjectInfo.
@@ -295,6 +318,9 @@ func (p *Project) Info() wire.ProjectInfo {
 		// it while SetWorktreeLabel writes to it.
 		WorktreeLabels:   maps.Clone(p.WorktreeLabels),
 		RunWorktreeHooks: p.RunWorktreeHooks,
+		FolderTrusted:    p.trusted(),
+		RevokedWorktrees: slices.Clone(p.RevokedWorktrees),
+		RevokedHeads:     maps.Clone(p.RevokedHeads),
 	}
 }
 
@@ -592,6 +618,14 @@ type Registry struct {
 	// classifier is the Laya classifier loop's state (spec 458). See
 	// classify.go.
 	classifier classifierState
+
+	// trustMigrate lists the projects load() resolved from a
+	// project.json written before explicit folder trust; drained by
+	// MigrateFolderTrust. Guarded by r.mu.
+	trustMigrate []string
+	// trustAware is true once MigrateFolderTrust has run on this state
+	// directory: from then on a missing folder_trust means untrusted.
+	trustAware bool
 }
 
 // Phase reports the entry's current lifecycle phase (wire.Phase*), or
@@ -1373,6 +1407,9 @@ func (r *Registry) load() error {
 	}
 
 	sweepStaleTemps(dir, pdir)
+	if _, err := os.Stat(trustAwareMarker(r.stateDir)); err == nil {
+		r.trustAware = true
+	}
 
 	// Load projects first, so session->project lookups during
 	// migration succeed.
@@ -1386,11 +1423,7 @@ func (r *Registry) load() error {
 		}
 		// Index position wins over meta.Order — see the session
 		// loader below for why the per-entity copy is advisory.
-		r.projects[meta.ID] = &Project{
-			ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
-			Order: len(r.projectOrder), Created: meta.Created,
-			WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
-		}
+		r.projects[meta.ID] = r.projectFromMeta(meta, len(r.projectOrder))
 		r.projectOrder = append(r.projectOrder, meta.ID)
 		pseen[meta.ID] = true
 	}
@@ -1404,11 +1437,7 @@ func (r *Registry) load() error {
 				continue
 			}
 			meta.Order = len(r.projectOrder)
-			r.projects[meta.ID] = &Project{
-				ID: meta.ID, Name: meta.Name, Color: meta.Color, Cwd: meta.Cwd,
-				Order: meta.Order, Created: meta.Created,
-				WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
-			}
+			r.projects[meta.ID] = r.projectFromMeta(meta, meta.Order)
 			r.projectOrder = append(r.projectOrder, meta.ID)
 		}
 	}
@@ -1456,6 +1485,20 @@ func (r *Registry) load() error {
 			ent.Order = len(r.order)
 			r.entries[meta.ID] = ent
 			r.order = append(r.order, meta.ID)
+		}
+	}
+	// Explicit folder trust: an ACP session from before it ran with a
+	// warning and no question, so it keeps running (as its project keeps
+	// its trust) rather than being refused at the next revive. Only one
+	// an older daemon wrote: a session this build wrote carries the key,
+	// so a lost trust marker cannot grandfather a session the user was
+	// asked about and refused.
+	if !r.trustAware {
+		for _, e := range r.entries {
+			if e.Kind == wire.KindACP && e.preTrust && !e.UntrustedConfigOK {
+				e.UntrustedConfigOK = true
+				r.persistEntryLoggedLocked(e, "folder trust migration")
+			}
 		}
 	}
 	// Pins (spec 566): headers only, before any revive. Then drop pins
@@ -2375,6 +2418,7 @@ func metaFromEntry(e *Entry) MetaFile {
 		ACPMode:                e.ACPMode,
 		ResultSchema:           e.ResultSchema,
 		Orchestrator:           e.Orchestrator,
+		UntrustedConfigOK:      new(e.UntrustedConfigOK),
 	}
 }
 
@@ -2386,16 +2430,18 @@ func entryFromMeta(meta MetaFile) *Entry {
 	return &Entry{
 		ID: meta.ID, Name: meta.Name, Color: meta.Color,
 		Created: meta.Created, Agent: meta.Agent,
-		ProjectID:      meta.ProjectID,
-		WorktreePath:   meta.WorktreePath,
-		WorktreeBranch: meta.WorktreeBranch,
-		AgentSessionID: meta.AgentSessionID,
-		awaitingChoice: meta.AwaitingWorktreeChoice,
-		Kind:           meta.Kind,
-		SpawnedBy:      meta.SpawnedBy,
-		ACPMode:        meta.ACPMode,
-		ResultSchema:   meta.ResultSchema,
-		Orchestrator:   meta.Orchestrator,
+		ProjectID:         meta.ProjectID,
+		WorktreePath:      meta.WorktreePath,
+		WorktreeBranch:    meta.WorktreeBranch,
+		AgentSessionID:    meta.AgentSessionID,
+		awaitingChoice:    meta.AwaitingWorktreeChoice,
+		Kind:              meta.Kind,
+		SpawnedBy:         meta.SpawnedBy,
+		ACPMode:           meta.ACPMode,
+		UntrustedConfigOK: meta.UntrustedConfigOK != nil && *meta.UntrustedConfigOK,
+		preTrust:          meta.UntrustedConfigOK == nil,
+		ResultSchema:      meta.ResultSchema,
+		Orchestrator:      meta.Orchestrator,
 	}
 }
 
@@ -2405,6 +2451,8 @@ func (r *Registry) persistProjectLocked(p *Project) error {
 		ID: p.ID, Name: p.Name, Color: p.Color, Cwd: p.Cwd,
 		Order: p.Order, Created: p.Created,
 		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
+		FolderTrust: p.FolderTrust, TrustedCommits: p.TrustedCommits,
+		RevokedWorktrees: p.RevokedWorktrees, RevokedHeads: p.RevokedHeads,
 	})
 }
 

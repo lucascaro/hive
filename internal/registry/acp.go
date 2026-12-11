@@ -82,6 +82,9 @@ var acpCommand = func(def agent.Def) (argv, env []string) {
 type acpSession struct {
 	agent *acp.Agent
 	spec  *agent.ACPSpec
+	// untrusted: the folder's agent config is held back for this start
+	// (Claude's settingSources, Pi's --no-approve shim).
+	untrusted bool
 	// mode is the mode set after session/new and session/load, and the
 	// one an unrequested escalation is reset to; ceiling is the rank of
 	// the user's ceiling, which a mode switch may reach on its own.
@@ -267,7 +270,7 @@ func (r *Registry) acpExtras(id string, spec *agent.ACPSpec, as *acpSession, sch
 		hive = append(hive, "HIVE_SUBMIT_SCHEMA="+string(schema))
 	}
 	if spec.NoApprovalGate {
-		shim, err := agent.PiACPShim(stateDir)
+		shim, err := agent.PiACPShim(stateDir, as.untrusted)
 		if err != nil {
 			log.Printf("registry: acp %s: no Pi shim (%v); this session cannot submit a result", id, err)
 			return nil, nil
@@ -330,6 +333,14 @@ func (r *Registry) finishCreateACP(e *Entry, spec wire.CreateSpec, p createPlan)
 
 	r.setPhase(p.id, wire.PhaseSpawning)
 	if err := r.startACP(p.id, p.cwd, ""); err != nil {
+		if errors.Is(err, ErrUntrustedFolder) {
+			// Refused, not failed: the client asks the user and sends the
+			// create again, so nothing of this attempt may remain — not
+			// the entry, and not a worktree it made.
+			r.removeEntry(p.id)
+			r.discardWorktree(p)
+			return err
+		}
 		r.setPhaseIf(p.id, wire.PhaseSpawning, wire.PhaseReady)
 		return err
 	}
@@ -362,7 +373,7 @@ func (r *Registry) startACP(id, cwd, loadID string) error {
 		r.mu.Unlock()
 		return ErrNotFound
 	}
-	agentID, requested, schema := e.Agent, e.ACPMode, e.ResultSchema
+	agentID, requested, schema, confirmed := e.Agent, e.ACPMode, e.ResultSchema, e.UntrustedConfigOK
 	r.mu.Unlock()
 
 	fail := func(err error) error {
@@ -390,7 +401,20 @@ func (r *Registry) startACP(id, cwd, loadID string) error {
 		return fail(fmt.Errorf("%w: %s", ErrACPRefused, reason))
 	}
 	spec := def.ACP()
-	as := &acpSession{spec: spec, nonce: newNonce(32), server: "hive-" + newNonce(6), tools: map[string]acp.Update{}}
+	// Project-scoped agent config (hooks, .mcp.json, env) runs unprompted
+	// in an ACP session, so a folder nobody trusted gets none of it that
+	// Hive can hold back (issue 505, spec explicit-folder-trust). Decided
+	// once per start and before the adapter launches, so the Pi shim,
+	// session/new and session/load agree, and a change of mind applies
+	// at the next restart.
+	trusted := r.acpFolderTrusted(e, cwd, def.ID == agent.IDClaude)
+	// Codex and Pi run the folder's config whatever Hive says, so only
+	// the user's confirmation lets them start there. Every start path
+	// comes through here, so a restart or revive cannot skip it.
+	if !trusted && needsUntrustedConfirm(def.ID) && !confirmed {
+		return fail(ErrUntrustedFolder)
+	}
+	as := &acpSession{spec: spec, nonce: newNonce(32), server: "hive-" + newNonce(6), tools: map[string]acp.Update{}, untrusted: !trusted}
 	as.mode, as.ceiling = acpModeFor(spec, st.ACPCeiling(def.ID), requested)
 	argv, env := acpCommand(def)
 	// Pins (spec 566) for Claude only: ACP Pi is out of scope, and the
@@ -440,11 +464,6 @@ func (r *Registry) startACP(id, cwd, loadID string) error {
 	if err != nil {
 		return abort(fmt.Errorf("acp initialize: %w", err))
 	}
-	// Project-scoped agent config (hooks, .mcp.json, env) runs unprompted
-	// in an ACP session, so a folder nobody trusted gets none of it
-	// (issue 505). Decided per start, so session/new and session/load
-	// agree and a change of mind applies at the next restart.
-	trusted := r.acpFolderTrusted(e, cwd, def.ID == agent.IDClaude)
 	var opts *acp.ClaudeOptions
 	if def.ID == agent.IDClaude && !trusted {
 		opts = &acp.ClaudeOptions{SettingSources: []string{"user"}}
@@ -1082,7 +1101,10 @@ var takeoverTranscriptExists = func(def agent.Def, sessionID, cwd string) bool {
 // sure to reopen this conversation rather than start a new one. A
 // failed hand-back reverts to a terminal and restarts it once, so the
 // user is never left with neither.
-func (r *Registry) SetKind(id, kind string) error {
+//
+// allowUntrusted is the user's confirmation for a hand-back to Codex or
+// Pi in an untrusted folder (see untrustedRefusal); ignored otherwise.
+func (r *Registry) SetKind(id, kind string, allowUntrusted bool) error {
 	if kind != wire.KindACP && kind != wire.KindPTY {
 		return fmt.Errorf("%w %q", ErrBadKind, kind)
 	}
@@ -1135,6 +1157,15 @@ func (r *Registry) SetKind(id, kind string) error {
 		}
 	} else if reason := def.ACPRefusal(agent.SpawnSettings()); reason != "" {
 		return fmt.Errorf("%w: %s", ErrACPRefused, reason)
+	} else if err := r.untrustedRefusal(e, def.ID, cwd, allowUntrusted); err != nil {
+		return err
+	} else if allowUntrusted {
+		r.mu.Lock()
+		if cur, ok := r.entries[id]; ok && cur == e {
+			e.UntrustedConfigOK = true
+			r.persistEntryLoggedLocked(e, "hand back (confirmed)")
+		}
+		r.mu.Unlock()
 	}
 
 	if err := r.persistKind(id, kind); err != nil {
@@ -1226,13 +1257,31 @@ func (r *Registry) ACPNonceForTest(id string) string {
 	return ""
 }
 
-// untrustedNotice is the transcript line for a session started in a
-// folder nobody trusted. Claude is held back; Codex's and Pi's adapters
-// have no setting that does that (codex-acp marks every cwd trusted, and
-// pi loads <cwd>/.pi unconditionally), so for them it is only a warning.
-func untrustedNotice(id agent.ID) string {
-	if id == agent.IDClaude {
-		return "This folder isn't trusted, so its Claude hooks and .mcp.json servers will not run. Your own user settings, including your hooks, still apply. Add the folder as a Hive project, or accept Claude's trust dialog for it in a terminal session, to let them run."
+// untrustedRefusal is ErrUntrustedFolder for a hand-back of a Codex or
+// Pi session to ACP in a folder the user has not trusted, unless they
+// confirm it now or did for this session before. Checked before the
+// switch so a refusal leaves the session as it was; startACP enforces
+// the same rule on every start. Must not be called with r.mu held.
+func (r *Registry) untrustedRefusal(e *Entry, id agent.ID, cwd string, allow bool) error {
+	r.mu.Lock()
+	allow = allow || e.UntrustedConfigOK
+	r.mu.Unlock()
+	if allow || !needsUntrustedConfirm(id) || r.acpFolderTrusted(e, cwd, false) {
+		return nil
 	}
-	return "This folder isn't a Hive project. The agent may run the folder's own hooks, MCP servers and extensions without asking, so only continue in a repository you trust."
+	return ErrUntrustedFolder
+}
+
+// untrustedNotice is the transcript line for a session started in a
+// folder the user has not trusted. Claude is held back. Pi is started
+// with --no-approve, which pi 0.79 and later honour. Codex's adapter
+// marks every cwd trusted, so for it this is only a warning.
+func untrustedNotice(id agent.ID) string {
+	switch id {
+	case agent.IDClaude:
+		return "This folder isn't trusted, so its Claude hooks, .mcp.json servers and apiKeyHelper will not run. Your own user settings, including your hooks, still apply. Trust the folder in the project's settings to let them run."
+	case agent.IDPi:
+		return "This folder isn't trusted, so Pi was told to skip its project-local extensions and settings (Pi 0.79 or later; an older Pi loads them anyway). Trust the folder in the project's settings to let them load."
+	}
+	return "This folder isn't trusted. The agent may run the folder's own hooks, MCP servers and extensions without asking, so only continue in a repository you trust."
 }

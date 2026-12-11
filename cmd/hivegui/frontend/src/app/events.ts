@@ -99,6 +99,7 @@ import {
 } from '../store/acp.js';
 import { appStore } from '../store/store.js';
 import { setStatus, flashStatus, reportFailure, setBootState } from './dom.js';
+import { retryRefusedCreate, retryRefusedHandBack } from './folder-trust.js';
 import { adHocGridSessions, orderedSessions } from './selectors.js';
 import { handleWorktreesPayload } from './modals/worktrees.js';
 import {
@@ -206,6 +207,8 @@ interface ControlError {
   project_id?: string;
   // Echoes an INSTALL_PLUGIN nonce on plugin_install_failed.
   nonce?: string;
+  // Echoes the req_id of the request this error answers.
+  req_id?: number;
 }
 
 interface PtyError {
@@ -1544,6 +1547,32 @@ export function wireDaemonEvents(injected: EventsDeps) {
     // daemon whose cap differs from this build's mirror.
     if (e.code === 'worktree_label_too_long') {
       flashStatus('group name is too long — shorten it and try again', true);
+      return;
+    }
+    // Folder trust (spec explicit-folder-trust). The launcher asks before
+    // an untrusted project's Codex or Pi start, so this is the case it
+    // cannot see: a trusted project's worktree cut from a foreign commit.
+    if (e.code === 'untrusted_folder') {
+      // A refused create names itself by its req_id (and, refused late,
+      // also carries the session the daemon has already removed); a
+      // refused hand-back names only its session.
+      if (retryRefusedCreate(e.req_id)) return;
+      const sid = e.session_id ?? '';
+      if (!e.req_id && sid && appData().sessions.some((x) => x.id === sid)) {
+        retryRefusedHandBack(sid);
+        return;
+      }
+      flashStatus(
+        "not started: this folder isn't trusted — trust it in the project's settings",
+        true,
+      );
+      return;
+    }
+    if (e.code === 'trust_refused') {
+      flashStatus(
+        'Hive does not trust a home or root folder — give the project its own repository folder',
+        true,
+      );
       return;
     }
     // Worktree-browser refusals. worktree_in_use is not overridable,

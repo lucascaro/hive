@@ -2,17 +2,18 @@
 issue: null
 title: "Make agent folder trust an explicit choice"
 type: bug
-complexity: M
+complexity: L
 priority: P1
-stage: PLAN
+stage: IMPLEMENT
 ---
 
 # Make agent folder trust an explicit choice
 
 - **Issue:** —
 - **Type:** bug
-- **Complexity:** M
+- **Complexity:** L
 - **Priority:** P1
+- **Exec plan:** [docs/exec-plans/active/explicit-folder-trust.md](../exec-plans/active/explicit-folder-trust.md)
 - **Roadmap:** [expert-review-roadmap](../exec-plans/active/expert-review-roadmap.md)
 
 ## Problem
@@ -39,3 +40,29 @@ Workflow worktrees can be cut from any commit-ish (`docs/plugins.md` ~:496), so 
 
 ## Non-goals
 Sandboxing agents.
+
+Defending against a local actor with a shell. The worktree rule guards
+against untrusted repository content: a fetched fork, a PR head, a
+branch reset onto foreign history. Someone who can run commands as the
+user can move the remote-tracking ref (`git update-ref`) or edit
+`~/.claude` directly, and nothing here stops that.
+
+Closing the gap between check and start. Trust is judged when an agent
+starts, from what is on disk then. A file written into the config
+surface after the check and before the adapter reads it is not seen.
+The window is the adapter's start-up, and writing into it takes local
+access, which the previous paragraph already excludes.
+
+Following config that points outside the compared paths. Pi's
+`.pi/settings.json` can name extension and skill paths anywhere, and a
+Codex marketplace names plugin folders anywhere in the repo. The
+pointer is compared; the content it points at is not.
+
+Gemini's `.env`, read from the working directory up to the repository
+root. It is not compared, because a worktree with a copied `.env` would
+otherwise lose its trust.
+
+Git's `ident` attribute. File content is hashed with the worktree's own
+`.gitattributes`, so `ident` lets `$Id: …$` stand in for a committed
+`$Id$`. Closing that needs `git --attr-source` (2.40+), which Apple's
+bundled git lacks.

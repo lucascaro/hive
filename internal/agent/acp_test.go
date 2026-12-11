@@ -153,14 +153,10 @@ func TestPiACPShimRunsPiWithExtension(t *testing.T) {
 		t.Skip("the .cmd shim needs cmd.exe")
 	}
 	state := filepath.Join(t.TempDir(), "it's state") // a quote in the path
-	if _, err := PiACPShim(state); err == nil {
+	if _, err := PiACPShim(state, false); err == nil {
 		t.Fatal("PiACPShim with no extension on disk succeeded; a shim loading nothing would hide that")
 	}
 	if err := EnsurePiExtension(state); err != nil {
-		t.Fatal(err)
-	}
-	shim, err := PiACPShim(state)
-	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
@@ -168,14 +164,27 @@ func TestPiACPShimRunsPiWithExtension(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "pi"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+out+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(shim, "--mode", "rpc", "--no-themes")
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("shim: %v\n%s", err, b)
-	}
-	got, _ := os.ReadFile(out)
-	want := "-e\n" + filepath.Join(state, PiExtensionRelPath) + "\n--mode\nrpc\n--no-themes\n"
-	if string(got) != want {
-		t.Errorf("pi got args\n%q\nwant\n%q", got, want)
+	ext := filepath.Join(state, PiExtensionRelPath)
+	for _, tc := range []struct {
+		untrusted bool
+		want      string
+	}{
+		{false, "-e\n" + ext + "\n--mode\nrpc\n--no-themes\n"},
+		// An untrusted folder's project-local Pi config stays off.
+		{true, "--no-approve\n-e\n" + ext + "\n--mode\nrpc\n--no-themes\n"},
+	} {
+		shim, err := PiACPShim(state, tc.untrusted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(shim, "--mode", "rpc", "--no-themes")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("shim: %v\n%s", err, b)
+		}
+		got, _ := os.ReadFile(out)
+		if string(got) != tc.want {
+			t.Errorf("untrusted=%v: pi got args\n%q\nwant\n%q", tc.untrusted, got, tc.want)
+		}
 	}
 }

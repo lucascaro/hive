@@ -447,6 +447,7 @@ func New(cfg Config) (*Daemon, error) {
 	// cuts them short.
 	d.runOp(d.reviveAll)
 	d.runOp(d.reclaimWorktrees)
+	d.runOp(d.reg.MigrateFolderTrust)
 	return d, nil
 }
 
@@ -1555,7 +1556,12 @@ var pluginRefusedFrames = map[wire.FrameType]string{
 	wire.FrameShutdown:              "stopping Hive ends every session",
 	wire.FrameUnpin:                 "which pins to keep is the user's choice",
 	wire.FrameUnpinAll:              "which pins to keep is the user's choice",
+	wire.FrameTrustWorktree:         trustWhy,
 }
+
+// trustWhy is why a plugin may not grant folder trust: trust lets a
+// folder's own agent config run, and only the user decides that.
+const trustWhy = "trusting a folder's agent config is the user's choice"
 
 // pluginRefusal is why principal (a plugin) may not send ft with this
 // payload, or "" when it may. Beyond pluginRefusedFrames, three verbs
@@ -1569,16 +1575,33 @@ func (d *Daemon) pluginRefusal(principal string, ft wire.FrameType, payload []by
 	}
 	own, _ := wire.ParsePrincipal(principal)
 	const hooksWhy = "running repo hooks outside the sandbox is the user's choice"
+	const untrustedWhy = "running an untrusted folder's agent config is the user's choice"
 	switch ft {
 	case wire.FrameCreateProject:
 		var req wire.CreateProjectReq
 		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks {
 			return hooksWhy
 		}
+		if jsonUnmarshal(payload, &req) == nil && req.FolderTrusted {
+			return trustWhy
+		}
 	case wire.FrameUpdateProject:
 		var req wire.UpdateProjectReq
 		if jsonUnmarshal(payload, &req) == nil && req.RunWorktreeHooks != nil && *req.RunWorktreeHooks {
 			return hooksWhy
+		}
+		if jsonUnmarshal(payload, &req) == nil && req.FolderTrusted != nil && *req.FolderTrusted {
+			return trustWhy
+		}
+	case wire.FrameCreateSession:
+		var req wire.CreateSpec
+		if jsonUnmarshal(payload, &req) == nil && req.AllowUntrustedConfig {
+			return untrustedWhy
+		}
+	case wire.FrameSetSessionKind:
+		var req wire.SetSessionKindReq
+		if jsonUnmarshal(payload, &req) == nil && req.AllowUntrustedConfig {
+			return untrustedWhy
 		}
 	case wire.FrameResolvePrompt:
 		var req wire.ResolvePromptReq
@@ -2244,7 +2267,7 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		// Off the read loop: it restarts the session, and a hand-back
 		// waits for the adapter's session/load.
 		d.runOp(func() {
-			if err := d.reg.SetKind(req.SessionID, req.Kind); err != nil {
+			if err := d.reg.SetKind(req.SessionID, req.Kind, req.AllowUntrustedConfig); err != nil {
 				sendACPError(ops, err, req.SessionID)
 			}
 		})
@@ -2420,7 +2443,7 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			return false
 		}
 		if _, err := d.reg.CreateProject(req); err != nil {
-			ops.sendError("create_project_failed", err.Error())
+			ops.sendError(projectErrCode(err, "create_project_failed"), err.Error())
 		}
 	case wire.FrameKillProject:
 		req, ok := decodeReq[wire.KillProjectReq](payload, ops.sendError)
@@ -2442,8 +2465,20 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 			return false
 		}
 		if _, err := d.reg.UpdateProject(req); err != nil {
-			ops.sendError("update_project_failed", err.Error())
+			ops.sendError(projectErrCode(err, "update_project_failed"), err.Error())
 		}
+	case wire.FrameTrustWorktree:
+		req, ok := decodeReq[wire.TrustWorktreeReq](payload, ops.sendError)
+		if !ok {
+			return false
+		}
+		// Off the read loop: a grant runs git. No reply;
+		// TrustWorktree broadcasts PROJECT_EVENT.
+		d.runOp(func() {
+			if err := d.reg.TrustWorktree(req); err != nil {
+				ops.sendError("trust_worktree_failed", err.Error())
+			}
+		})
 	case wire.FrameSetWorktreeLabel:
 		req, ok := decodeReq[wire.SetWorktreeLabelReq](payload, ops.sendError)
 		if !ok {
@@ -2871,10 +2906,22 @@ func sendErrMessage(err error) string {
 	return err.Error()
 }
 
+// projectErrCode is the ERROR code for a failed project create or
+// update: trust_refused when the folder cannot be trusted, else
+// fallback.
+func projectErrCode(err error, fallback string) string {
+	if errors.Is(err, registry.ErrTrustRefused) {
+		return wire.ErrCodeTrustRefused
+	}
+	return fallback
+}
+
 // createErrCode is the ERROR code for a failed create: the general
 // create_failed, or one a client can act on.
 func createErrCode(err error) string {
 	switch {
+	case errors.Is(err, registry.ErrUntrustedFolder):
+		return wire.ErrCodeUntrustedFolder
 	case errors.Is(err, registry.ErrACPModeAboveCeiling):
 		return wire.ErrCodeACPModeAboveCeiling
 	case errors.Is(err, acp.ErrResultSchema):
@@ -2904,6 +2951,8 @@ func sendACPError(ops controlOps, err error, sessionID string) {
 		code = wire.ErrCodeTakeoverRefused
 	case errors.Is(err, registry.ErrACPWriterLocked):
 		code = wire.ErrCodeACPWriterLocked
+	case errors.Is(err, registry.ErrUntrustedFolder):
+		code = wire.ErrCodeUntrustedFolder
 	}
 	// SessionID names the session the refused request was for, so a
 	// client can act on its own copy: give a refused prompt back to the

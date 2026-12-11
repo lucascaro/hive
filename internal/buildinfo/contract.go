@@ -28,6 +28,17 @@ package buildinfo
 // History (newest first), so a bump is a decision with a record and
 // not just a number going up:
 //
+//	45 — Explicit per-project folder trust (spec explicit-folder-trust).
+//	    ProjectInfo gains folder_trusted / revoked_worktrees /
+//	    revoked_heads, project requests a folder_trusted grant,
+//	    CreateSpec and SetSessionKindReq allow_untrusted_config, and a
+//	    new TRUST_WORKTREE frame whose grant must name the commit
+//	    checked out (head). An ACP
+//	    Codex or Pi start in an untrusted folder is refused with
+//	    untrusted_folder until confirmed, on every start (restart and
+//	    revive included), and a refused create is removed; legacy
+//	    projects and ACP sessions are migrated once at boot. An older daemon ignores every one of these, so a
+//	    GUI built against this tree would show trust it cannot enforce.
 //	44 — A restart always records the old process's exit in the state
 //	    history before the respawn's reset to idle (it was recorded only
 //	    when the exit watcher beat Restart's teardown to the registry
@@ -369,7 +380,7 @@ package buildinfo
 //	    before this cannot see or clear the flag.
 //	1 — first contract; everything up to and including the
 //	    CLIENT_COMMAND relay.
-const DaemonContract = 44
+const DaemonContract = 45
 
 // Identity is this binary's full build identity. `hived --version
 // --json` prints it, and Welcome carries the same three values, so a

@@ -268,7 +268,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | Request | Payload | Answered by |
 |---------|---------|-------------|
 | `LIST_SESSIONS` | `ListSessionsReq` | `SESSIONS` |
-| `CREATE_SESSION` | `CreateSpec` | `SESSION_EVENT` (added); with a `req_id`, also `ACK` carrying the new `session_id` as soon as the session exists. `workflow_run_id` labels it `plugin:<id>/workflow:<run>`; `result_schema` (ACP only) types its `submit_result`. See below |
+| `CREATE_SESSION` | `CreateSpec` | `SESSION_EVENT` (added); with a `req_id`, also `ACK` carrying the new `session_id` as soon as the session exists. `workflow_run_id` labels it `plugin:<id>/workflow:<run>`; `result_schema` (ACP only) types its `submit_result`. An ACP Codex or Pi session in a folder the user has not trusted is refused with `untrusted_folder`; `allow_untrusted_config`, which overrides that, is `mode_not_allowed` from a plugin. See below |
 | `KILL_SESSION` | `KillSessionReq` | `SESSION_EVENT` (removed); with a `req_id`, also `ACK` |
 | `UPDATE_SESSION` | `UpdateSessionReq` | `SESSION_EVENT` |
 | `RESTART_SESSION` | `RestartSessionReq` | `SESSION_EVENT`; with a `req_id`, also `ACK` once the restart succeeded |
@@ -282,13 +282,14 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `LIST_PROJECTS` | `ListProjectsReq` | `PROJECTS` |
 | `CREATE_PROJECT` | `CreateProjectReq` | `PROJECT_EVENT` (added) |
 | `KILL_PROJECT` | `KillProjectReq` | `PROJECT_EVENT` (removed) |
-| `UPDATE_PROJECT` | `UpdateProjectReq` | `PROJECT_EVENT`. From a plugin socket, `run_worktree_hooks: true` (here and in `CREATE_PROJECT`) is `mode_not_allowed`: running a repo's git hooks outside the sandbox is the user's choice. `false` and every other field are allowed |
+| `UPDATE_PROJECT` | `UpdateProjectReq` | `PROJECT_EVENT`. From a plugin socket, `run_worktree_hooks: true` (here and in `CREATE_PROJECT`) is `mode_not_allowed`: running a repo's git hooks outside the sandbox is the user's choice. So is `folder_trusted: true`, for the same reason: a trusted folder's own agent config (hooks, MCP servers) runs. `false` and every other field are allowed |
 | `LIST_WORKTREES` | `ListWorktreesReq` | `WORKTREES` |
 | `REMOVE_WORKTREE` | `RemoveWorktreeReq` | `WORKTREES`; with a `req_id`, also `ACK` once the removal succeeded. A plugin that sends `workflow_run_id` (and `delete_branch: false`) may remove a worktree whose own branch is under `hive/wf/<run>/` despite unpushed commits; dirty and in-use worktrees are still refused |
 | `CREATE_WORKTREE` | `CreateWorktreeReq` | `WORKTREES` |
 | `RENAME_WORKTREE` | `RenameWorktreeReq` | `WORKTREES` |
 | `DELETE_BRANCH` | `DeleteBranchReq` | `WORKTREES` |
 | `SET_WORKTREE_LABEL` | `SetWorktreeLabelReq` | `PROJECT_EVENT` |
+| `TRUST_WORKTREE` | `TrustWorktreeReq` | `PROJECT_EVENT`. Not for plugins: a plugin socket gets `mode_not_allowed`, because whether a folder's agent config may run is the user's choice |
 | `LIST_IDEAS` | `ListIdeasReq` | `IDEAS` |
 | `ADD_IDEA` | `AddIdeaReq` | `IDEA_EVENT` (added) |
 | `UPDATE_IDEA` | `UpdateIdeaReq` | `IDEA_EVENT` |
@@ -325,7 +326,7 @@ the same name in [`internal/wire/`](../internal/wire/control.go).
 | `GET_PIN_BODY` | `GetPinBodyReq` | `PIN_BODY`, or `no_such_pin` |
 | `UNPIN` | `UnpinReq` | `PINS_CHANGED`, `SESSION_EVENT` (updated). Not for plugins: a plugin socket gets `mode_not_allowed`, because which pins to keep is the user's choice |
 | `UNPIN_ALL` | `UnpinAllReq` | `PINS_CHANGED`, `SESSION_EVENT` (updated). Not for plugins, like `UNPIN` |
-| `SET_SESSION_KIND` | `SetSessionKindReq` | `SESSION_EVENT` (updated, with the new `kind`). `"kind": "pty"` takes an ACP session over in a terminal in the same conversation; `"acp"` hands it back. Refused with `takeover_refused` when the agent's CLI might start a fresh conversation instead, `acp_busy` mid-turn, and `acp_writer_locked` when Codex still holds the conversation (the session is then back in a terminal) |
+| `SET_SESSION_KIND` | `SetSessionKindReq` | `SESSION_EVENT` (updated, with the new `kind`). `"kind": "pty"` takes an ACP session over in a terminal in the same conversation; `"acp"` hands it back. Refused with `takeover_refused` when the agent's CLI might start a fresh conversation instead, `acp_busy` mid-turn, `acp_writer_locked` when Codex still holds the conversation (the session is then back in a terminal), and `untrusted_folder` for a hand-back of Codex or Pi in an untrusted folder (`allow_untrusted_config` is `mode_not_allowed` from a plugin) |
 
 And everything the daemon sends on a control connection:
 

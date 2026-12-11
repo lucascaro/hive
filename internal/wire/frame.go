@@ -343,6 +343,11 @@ const (
 	// control client after WELCOME and on change.
 	FrameSetDictation FrameType = 0x63 // C → S, JSON, control
 	FrameDictation    FrameType = 0x64 // S → C, JSON, control
+
+	// TRUST_WORKTREE answers a worktree whose folder trust was withheld
+	// by the provenance rule (explicit-folder-trust). No reply frame:
+	// PROJECT_EVENT(updated) carries the result.
+	FrameTrustWorktree FrameType = 0x65 // C → S, JSON, control
 )
 
 // ControlRequestFrames lists every frame a control-mode client may send.
@@ -373,6 +378,7 @@ var ControlRequestFrames = []FrameType{
 	FramePluginMessage, FramePrepareWorktree, FrameCommitWorktree,
 	FrameSetFocusedSession, FrameSetDictation,
 	FrameAddPin, FrameGetPins, FrameGetPinBody, FrameUnpin, FrameUnpinAll,
+	FrameTrustWorktree,
 }
 
 // ControlEventFrames lists every frame the daemon sends on a control
@@ -556,6 +562,8 @@ func (t FrameType) String() string {
 		return "UNPIN"
 	case FrameUnpinAll:
 		return "UNPIN_ALL"
+	case FrameTrustWorktree:
+		return "TRUST_WORKTREE"
 	case FramePinsChanged:
 		return "PINS_CHANGED"
 	case FrameArchiveSession:

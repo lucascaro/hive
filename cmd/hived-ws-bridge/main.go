@@ -765,6 +765,13 @@ func (s *session) dispatch(req rpcReq) {
 			return
 		}
 		s.respond(req.ID, "", s.controlWriteJSON(wire.FrameSetWorktreeLabel, p))
+	case "TrustWorktree":
+		var p wire.TrustWorktreeReq
+		if err := parseParams(req.Params, &p); err != nil {
+			s.respond(req.ID, nil, err)
+			return
+		}
+		s.respond(req.ID, "", s.controlWriteJSON(wire.FrameTrustWorktree, p))
 	case "OpenSession":
 		var p struct {
 			ID   string `json:"id"`

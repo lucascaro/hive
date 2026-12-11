@@ -146,6 +146,12 @@ func (r *Registry) beginCreate(spec wire.CreateSpec) (*Entry, createPlan, error)
 	defer r.createMu.Unlock()
 
 	p := r.resolveCreateTarget(spec)
+	// Refused before anything exists, so the client can ask the user
+	// and send it again; a new worktree is judged again just before the
+	// adapter starts.
+	if spec.Kind == wire.KindACP && !spec.AllowUntrustedConfig && needsUntrustedConfirm(agent.ID(spec.Agent)) && !r.createTrusted(p, spec) {
+		return nil, p, ErrUntrustedFolder
+	}
 	r.planWorktreeAndName(spec, &p)
 
 	e, err := r.insertEntry(spec, p)
@@ -667,6 +673,8 @@ func (r *Registry) insertEntry(spec wire.CreateSpec, p createPlan) (*Entry, erro
 		SpawnedBy:    spec.SpawnedBy,
 		ACPMode:      spec.ACPMode,
 		ResultSchema: spec.ResultSchema,
+		// The client's confirmation; plugins are refused the field.
+		UntrustedConfigOK: spec.AllowUntrustedConfig,
 		// Set by the user's launcher; the daemon clears it on a plugin's
 		// create (daemon.go), so a spawned session never self-grants.
 		Orchestrator: spec.Orchestrator,

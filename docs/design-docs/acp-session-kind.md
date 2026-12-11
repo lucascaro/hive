@@ -142,27 +142,74 @@ so the daemon decides. `Registry.startACP` calls `acpFolderTrusted` at
 every start (create, revive, restart, takeover), so `session/new` and
 `session/load` always agree and a change applies on the next start.
 
-A folder is trusted when **either**:
-- Claude's own state file (`$CLAUDE_CONFIG_DIR/.claude.json`, else
-  `~/.claude.json`) has `projects[<cwd or an ancestor>].hasTrustDialogAccepted`.
-  `agent.ClaudeFolderTrusted` decodes only that flag: the file also holds
-  account data, and its schema is undocumented (Claude itself is inconsistent
-  about ancestors). Unreadable or unparseable means "not known", never
-  "trusted".
-- The folder is **exactly** a Hive project's folder, or the worktree Hive made
-  for that session. Never an ancestor match: the default project is rooted
-  at the daemon's cwd (often `$HOME`), and a home or filesystem-root project
-  never vouches for anything. Registering a project is a weaker act than
-  answering Claude's dialog, and a registered path can later hold a different
-  repo. That is accepted.
+Trust is an explicit, per-project setting (spec explicit-folder-trust),
+persisted as `folder_trust` (`"trusted"` / `"untrusted"`) in the project's
+metadata and reported as `ProjectInfo.folder_trusted`:
+
+- A **new project** starts untrusted; the Add/Edit project dialog has the
+  checkbox. Changing a project's folder resets it, so a grant never carries
+  over to a different directory. A folder that is empty, `$HOME` or a
+  filesystem root is refused a grant (`trust_refused`).
+- A **legacy project** (no `folder_trust` on disk) migrates to trusted,
+  except a home or root folder (symlinks resolved); `MigrateFolderTrust`
+  writes the answer back once at daemon boot, then writes
+  `projects/folder-trust.json`. From then on a missing field means
+  untrusted, so a downgrade (an older daemon drops the field) followed by
+  an upgrade cannot re-trust anything. ACP sessions that predate the
+  setting are grandfathered the same way.
+- A **worktree** is trusted only when its project is, it belongs to the
+  project's own repository (same git common dir), and its agent-config
+  surface on disk is byte-identical to a trusted commit. That commit is
+  either the merge-base of `HEAD` and the project's default branch
+  (`worktree.TrustedDefaultRef`: `origin/HEAD`'s target, else
+  `origin/main` / `origin/master`, local `main` / `master` only without a
+  remote; always a full `refs/...` name, since a short `origin/main`
+  resolves to a local branch of that name first), or a commit the user
+  granted with `TRUST_WORKTREE` that `HEAD` descends from. A grant is
+  compared against the granted commit itself, not a merge-base: the user
+  saw that commit, not the history before it. The grant names the commit
+  the question showed (`revoked_heads`), and is refused if `HEAD` has
+  moved since.
+  The surface is the per-agent table `agentConfigSurface` in
+  `internal/registry/trust.go` (`.claude/` at any depth, since Claude
+  loads a subfolder's `.claude/skills`; `.mcp.json`, `.codex/`, `.pi/`,
+  `.gemini/`, `.agents/`, `.claude-plugin/` at the root). It is compared
+  without trusting git's index, which assume-unchanged, skip-worktree,
+  sparse checkout or a forged stat can make lie: the trusted commit's
+  tree is listed, the disk is walked (nested `.claude` folders are found
+  with `git ls-files --cached --others`, which ignores no file), and
+  every file found is hashed.
+  Names match case-insensitively, since APFS and NTFS serve `.Claude/` as
+  `.claude/`. A symlink or a submodule anywhere in the surface fails. So
+  an agent's own commits keep a worktree trusted unless they touch that
+  config, and a reset onto foreign history, a commit that edits a hook or
+  a dropped-in `.mcp.json` (tracked, untracked or ignored) all lose it.
+  `CLAUDE.md` and `AGENTS.md` are not in the surface (prompt text, not
+  executable config), and repo git config and hooks are the git-exec-keys
+  follow-up's. Judged at every start, so nothing is recorded per
+  worktree. The rule guards against untrusted repository content, not a
+  local actor with a shell. Known gaps, by decision: config that points
+  outside the surface (Pi settings paths, Codex marketplace plugin
+  folders), Gemini's `.env`, and git's `ident` attribute. One that was trusted under the old rule and
+  fails this one is listed in `revoked_worktrees` until the user answers
+  from its row.
+- For a folder Hive owns — exactly a project's folder, or the session's own
+  worktree — Hive's answer is final, either way. Any other folder falls
+  back to Claude's own state file (`$CLAUDE_CONFIG_DIR/.claude.json`, else
+  `~/.claude.json`, `projects[<cwd or ancestor>].hasTrustDialogAccepted`);
+  `agent.ClaudeFolderTrusted` decodes only that flag, and unreadable means
+  "not known", never "trusted".
+
+`Registry.ProjectTrusted(id)` answers the project half from state alone, for
+callers (the git layer) that must not shell out.
 
 What an untrusted folder gets:
 
 | Agent | Adapter (pinned) | Behaviour | What Hive does |
 |-------|------------------|-----------|----------------|
 | Claude | claude-agent-acp 0.85.1 | Defaults to `settingSources: ["user","project","local"]` (`acp-agent.js:6827`); `_meta.claudeCode.options` is spread over it (`:6718`) | Sends `settingSources: ["user"]` on `session/new` and `session/load`. Project hooks, `.mcp.json` servers and `apiKeyHelper` do not run; user settings and user-level hooks still do. A transcript notice says so. |
-| Codex | codex-acp 2.1.1 | Writes `projects[<cwd>].trust_level = "trusted"` into the session config for every session (`dist/index.js:34203`), so `.codex/` project layers always load | Nothing can hold it back. Outside a Hive project the transcript gets a warning notice. |
-| Pi | pi-acp 0.0.34 | No trust concept; loads `<cwd>/.pi/` prompts and settings unconditionally (per its README) | Same warning. |
+| Codex | codex-acp 2.1.1 | Writes `projects[<cwd>].trust_level = "trusted"` into the session config for every session (`dist/index.js:34203`), so `.codex/` project layers always load | Nothing can hold it back, so a start in an untrusted folder is refused (`untrusted_folder`) until the client sends `allow_untrusted_config`, after asking the user. The confirmation is stored on the session (`untrusted_config_ok`); `startACP` checks it on every start, so a restart or revive of an unconfirmed session is refused too. A create refused after its entry exists leaves neither the entry nor a worktree it made. A transcript notice repeats the warning. |
+| Pi | pi-acp 0.0.34 | No trust concept in the adapter; loads `<cwd>/.pi/` prompts and settings | Runs Pi with `--no-approve` (honoured from Pi 0.79; older Pi ignores it), and asks first like Codex. Plugins can never send `allow_untrusted_config`. |
 
 Evidence: `node scripts/acp-probe/untrusted-settings.mjs` starts the pinned
 Claude adapter in a temp project with a `SessionStart` hook, an `.mcp.json`

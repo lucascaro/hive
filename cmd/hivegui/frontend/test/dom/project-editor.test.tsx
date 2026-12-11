@@ -26,7 +26,11 @@ const createProject = vi.fn(
     _color: string,
     _cwd: string,
     _hooks: boolean,
+    _trusted: boolean,
   ): Promise<string> => Promise.resolve('p2'),
+);
+const setTrust = vi.fn(
+  (_id: string, _on: boolean): Promise<void> => Promise.resolve(),
 );
 const updateProject = vi.fn(
   (
@@ -53,6 +57,7 @@ vi.mock('../../src/bridge.js', () => ({
     updateProject(...a),
   SetProjectWorktreeHooks: (...a: Parameters<typeof setHooks>) =>
     setHooks(...a),
+  SetProjectFolderTrust: (...a: Parameters<typeof setTrust>) => setTrust(...a),
   LaunchDir: (...a: Parameters<typeof launchDir>) => launchDir(...a),
   PickDirectory: (...a: Parameters<typeof pickDirectory>) =>
     pickDirectory(...a),
@@ -127,6 +132,7 @@ beforeEach(() => {
   createProject.mockClear().mockResolvedValue('p2');
   updateProject.mockClear().mockResolvedValue(undefined);
   setHooks.mockClear().mockResolvedValue(undefined);
+  setTrust.mockClear().mockResolvedValue(undefined);
   launchDirImpl = () => Promise.resolve('/launch/dir');
   launchDir.mockClear();
   pickDirectory.mockClear().mockResolvedValue('');
@@ -265,6 +271,44 @@ describe('worktree hooks opt-in', () => {
   });
 });
 
+describe('folder trust (spec explicit-folder-trust)', () => {
+  const box = () => el<HTMLInputElement>('project-editor-folder-trust');
+
+  it('is off for a new project and passed to CreateProject when ticked', async () => {
+    open(null);
+    await flush();
+    expect(box().checked).toBe(false);
+    type(nameInput(), 'Fresh');
+    click(box());
+    click(el('project-editor-save'));
+    expect(createProject.mock.calls[0][4]).toBe(true);
+  });
+
+  it('seeds from either spelling and sends SetProjectFolderTrust only on change', async () => {
+    open({ id: 'p1', name: 'Hive', cwd: '/r', folderTrusted: true });
+    await flush();
+    expect(box().checked).toBe(true);
+    click(el('project-editor-save'));
+    expect(setTrust).not.toHaveBeenCalled();
+
+    open({ id: 'p1', name: 'Hive', cwd: '/r', folder_trusted: true });
+    await flush();
+    click(box());
+    click(el('project-editor-save'));
+    expect(setTrust).toHaveBeenCalledWith('p1', false);
+  });
+
+  it('re-grants trust when a trusted project moves folder', async () => {
+    // The daemon resets trust on a cwd change; keeping the box ticked
+    // is the user's explicit grant for the new folder.
+    open({ id: 'p1', name: 'Hive', cwd: '/old', folder_trusted: true });
+    await flush();
+    type(cwdInput(), '/new');
+    click(el('project-editor-save'));
+    expect(setTrust).toHaveBeenCalledWith('p1', true);
+  });
+});
+
 describe('save', () => {
   it('trims both text fields and calls UpdateProject(id, name, color, cwd, -1) when editing', async () => {
     open({ id: 'p1', name: 'Hive', cwd: '/repo/hive', color: '#123456' });
@@ -292,6 +336,7 @@ describe('save', () => {
       'Fresh',
       expect.any(String),
       '/fresh/cwd',
+      false,
       false,
     );
     expect(root().classList.contains('hidden')).toBe(true);
@@ -325,6 +370,7 @@ describe('Enter confirms', () => {
       expect.any(String),
       '/enter/cwd',
       false,
+      false,
     );
   });
 
@@ -337,6 +383,7 @@ describe('Enter confirms', () => {
       'Enter Cwd',
       expect.any(String),
       '/enter/cwd2',
+      false,
       false,
     );
   });

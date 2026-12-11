@@ -41,7 +41,14 @@ func fillAll(t *testing.T, v any) {
 			if f.Type().Elem().Kind() == reflect.String {
 				f.Index(0).SetString("s")
 			}
-		case reflect.Map, reflect.Ptr, reflect.Interface:
+		case reflect.Ptr:
+			if f.Type().Elem().Kind() != reflect.Bool {
+				t.Fatalf("fillAll: unsupported pointer field %s; extend fillAll", rv.Type().Field(i).Name)
+			}
+			p := reflect.New(f.Type().Elem())
+			p.Elem().SetBool(true)
+			f.Set(p)
+		case reflect.Map, reflect.Interface:
 			t.Fatalf("fillAll: unsupported kind %s for %s; extend fillAll", f.Kind(), rv.Type().Field(i).Name)
 		default:
 			t.Fatalf("fillAll: unsupported kind %s for %s; extend fillAll", f.Kind(), rv.Type().Field(i).Name)
