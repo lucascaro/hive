@@ -6,6 +6,11 @@ package worktree
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,13 +20,17 @@ import (
 // it was cut from, proves nothing: a branch can be pointed or reset at
 // anything after it is made. What is on disk now can be compared.
 //
-// The rule: HEAD shares history with a trusted ref (the repo's default,
-// or a commit the user granted), and the config surface — the files
-// at the given paths, tracked, untracked and ignored, as they are on
-// disk — is byte-identical to that shared commit. So an agent's own
-// commits keep the worktree trusted unless they touch the config, and
-// a reset onto foreign history, a commit that edits a hook or an
-// untracked .mcp.json all lose it.
+// The rule: HEAD shares history with the repo's default ref (or
+// descends from a commit the user granted), and the config surface —
+// the files at the given paths as they are on disk, whatever git's
+// index says about them — is byte-identical to that trusted commit. So
+// an agent's own commits keep the worktree trusted unless they touch
+// the config, and a reset onto foreign history, a commit that edits a
+// hook or an untracked .mcp.json all lose it.
+//
+// What this guards against is untrusted repository content. It does not
+// guard against a local actor with a shell, who can as easily move the
+// remote-tracking ref (git update-ref) or edit ~/.claude itself.
 
 // HeadCommit is the commit checked out at wtPath, "" when git cannot
 // tell.
@@ -75,51 +84,214 @@ func TrustedDefaultRef(dir string) string {
 }
 
 // FromTrusted reports whether the worktree at wtPath passes the rule
-// above against its repo's TrustedDefaultRef or any of granted (commit
-// ids the user granted), for the config surface paths (repo-root
-// relative). Any git failure reports false, the safe direction.
-// ponytail: one merge-base and diff per ref, so up to ~2 git calls per
-// granted commit; batch them if grants ever grow past a handful.
+// above, for the config surface paths (repo-root names), against:
+//   - its repo's TrustedDefaultRef: the config must equal the merge-base
+//     of HEAD and that ref, a commit the ref's own history vouches for;
+//   - or a commit the user granted (granted): HEAD must descend from it,
+//     and the config must equal the granted commit itself. Not a
+//     merge-base: the user saw that commit, not whatever older history
+//     it shares with HEAD.
+//
+// Any git failure reports false, the safe direction.
+// ponytail: up to ~4 git calls per granted commit; batch them if grants
+// ever grow past a handful.
 func FromTrusted(wtPath string, granted, paths []string) bool {
-	refs := granted
+	ctx := context.Background()
 	if ref := TrustedDefaultRef(wtPath); ref != "" {
-		refs = append([]string{ref}, granted...)
+		out, err := git(ctx, readTimeout, wtPath, "merge-base", "HEAD", ref)
+		if base := strings.TrimSpace(string(out)); err == nil && isObjectID(base) && configMatches(wtPath, base, paths) {
+			return true
+		}
 	}
-	for _, ref := range refs {
-		if strings.HasPrefix(ref, "-") {
+	for _, g := range granted {
+		if !isObjectID(g) {
 			continue
 		}
-		out, err := git(context.Background(), readTimeout, wtPath, "merge-base", "HEAD", ref)
-		if err != nil {
-			continue // no shared history with this ref
+		if _, err := git(ctx, readTimeout, wtPath, "merge-base", "--is-ancestor", g, "HEAD"); err != nil {
+			continue // HEAD does not descend from the grant
 		}
-		if base := strings.TrimSpace(string(out)); isObjectID(base) && configMatches(wtPath, base, paths) {
+		if configMatches(wtPath, g, paths) {
 			return true
 		}
 	}
 	return false
 }
 
+const (
+	modeGitlink = "160000"
+	modeSymlink = "120000"
+)
+
 // configMatches reports whether the files at paths in the worktree at
-// wtPath, as they are on disk, are exactly those in commit base:
-// tracked ones unchanged (committed, staged or not) and no untracked or
-// ignored file among them.
+// wtPath, as they are on disk, are exactly the blobs commit base holds
+// there. It never consults the index, which can be told to lie
+// (assume-unchanged, skip-worktree, sparse checkout, a forged stat):
+// it lists base's tree, walks the disk and hashes what it finds.
+//
+// Names match case-insensitively, because APFS and NTFS serve
+// .Claude/settings.json to an agent that opens .claude/settings.json.
+// A symlink or a submodule anywhere in the surface, in base or on
+// disk, fails: neither has content git can vouch for here.
 func configMatches(wtPath, base string, paths []string) bool {
-	if len(paths) == 0 {
-		return true
-	}
-	spec := make([]string, len(paths))
-	for i, p := range paths {
-		spec[i] = ":(top,literal)" + p
-	}
-	ctx := context.Background()
-	// Exit 0 only when nothing differs; 1 (differs) and any failure are
-	// both "no".
-	if _, err := git(ctx, readTimeout, wtPath, append([]string{"diff", "--quiet", base, "--"}, spec...)...); err != nil {
+	want, ok := treeSurface(wtPath, base, paths)
+	if !ok {
 		return false
 	}
-	// No --exclude-standard: ignored files count too (a gitignored
-	// .claude/settings.local.json runs hooks like any other).
-	out, err := git(ctx, readTimeout, wtPath, append([]string{"ls-files", "--others", "-z", "--"}, spec...)...)
-	return err == nil && len(out) == 0
+	have, ok := diskSurface(wtPath, paths)
+	if !ok || len(have) != len(want) {
+		return false
+	}
+	if len(have) == 0 {
+		return true
+	}
+	names := make([]string, 0, len(have))
+	for _, name := range have {
+		if _, ok := want[name]; !ok {
+			return false
+		}
+		names = append(names, name)
+	}
+	// hash-object applies the clean conversions `git add` would (line
+	// endings, working-tree-encoding), so a CRLF checkout of an LF blob
+	// still matches.
+	// ponytail: those conversions follow the worktree's .gitattributes,
+	// so an `ident` attribute lets "$Id: anything$" stand in for a
+	// committed "$Id$". Pin attributes to base with --attr-source once
+	// every supported git has it (2.40+; Apple's git lags).
+	out, err := gitRun(context.Background(), wtPath, strings.Join(names, "\n")+"\n", "hash-object", "--stdin-paths")
+	if err != nil {
+		return false
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) != len(names) {
+		return false
+	}
+	for i, name := range names {
+		if ids[i] != want[name] {
+			return false
+		}
+	}
+	return true
+}
+
+// inSurface reports whether a repo-root entry name is one of paths,
+// case-insensitively.
+func inSurface(name string, paths []string) bool {
+	for _, p := range paths {
+		if strings.EqualFold(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// treeSurface lists the blobs under paths in commit base, repo-relative
+// slash path → object id. ok is false on a git failure, a symlink or a
+// submodule.
+func treeSurface(wtPath, base string, paths []string) (map[string]string, bool) {
+	ctx := context.Background()
+	top, err := gitRun(ctx, wtPath, "", "ls-tree", "-z", "--full-tree", base)
+	if err != nil {
+		return nil, false
+	}
+	want := map[string]string{}
+	for _, e := range lsTree(top) {
+		if !inSurface(e.name, paths) {
+			continue
+		}
+		switch {
+		case e.mode == modeGitlink || e.mode == modeSymlink:
+			return nil, false
+		case e.typ == "blob":
+			want[e.name] = e.oid
+		case e.typ == "tree":
+			sub, err := gitRun(ctx, wtPath, "", "ls-tree", "-r", "-z", e.oid)
+			if err != nil {
+				return nil, false
+			}
+			for _, s := range lsTree(sub) {
+				if s.mode == modeGitlink || s.mode == modeSymlink || s.typ != "blob" {
+					return nil, false
+				}
+				want[e.name+"/"+s.name] = s.oid
+			}
+		default:
+			return nil, false
+		}
+	}
+	return want, true
+}
+
+type treeEntry struct{ mode, typ, oid, name string }
+
+// lsTree parses `git ls-tree -z` output: "<mode> <type> <oid>\t<name>\0".
+func lsTree(out []byte) []treeEntry {
+	var es []treeEntry
+	for _, rec := range strings.Split(string(out), "\x00") {
+		meta, name, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 {
+			continue
+		}
+		es = append(es, treeEntry{f[0], f[1], f[2], name})
+	}
+	return es
+}
+
+// diskSurface lists the regular files under paths in the worktree at
+// wtPath as repo-relative slash paths (a set, as a slice). ok is false
+// if any entry is a symlink or anything but a file or a folder, or the
+// disk cannot be read.
+func diskSurface(wtPath string, paths []string) ([]string, bool) {
+	root, err := os.ReadDir(wtPath)
+	if err != nil {
+		return nil, false
+	}
+	var have []string
+	for _, top := range root {
+		if !inSurface(top.Name(), paths) {
+			continue
+		}
+		err := filepath.WalkDir(filepath.Join(wtPath, top.Name()), func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case d.IsDir():
+				return nil
+			case !d.Type().IsRegular(): // symlink, socket, device
+				return errUnsafeEntry
+			}
+			rel, err := filepath.Rel(wtPath, p)
+			if err != nil {
+				return err
+			}
+			have = append(have, filepath.ToSlash(rel))
+			return nil
+		})
+		if err != nil {
+			return nil, false
+		}
+	}
+	return have, true
+}
+
+var errUnsafeEntry = errors.New("worktree: not a regular file")
+
+// gitRun is git with stdout alone (output that is parsed must not pick
+// up a warning from stderr), and stdin when it is not "".
+func gitRun(ctx context.Context, dir, stdin string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	cmd, err := gitCmd(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
+	return out, err
 }

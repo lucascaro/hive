@@ -541,15 +541,16 @@ func (a *App) SetProjectFolderTrust(id string, on bool) error {
 }
 
 // TrustWorktree answers a worktree whose folder trust was withheld by
-// the provenance rule: trust it (and anything cut from its base
-// commit), or keep it untrusted. The result arrives as project:event.
-func (a *App) TrustWorktree(projectID, path string, trust bool) error {
+// the provenance rule: trust head, the commit the user was shown (and
+// later commits on it that leave the agent config alone), or keep it
+// untrusted. The result arrives as project:event.
+func (a *App) TrustWorktree(projectID, path string, trust bool, head string) error {
 	cs, err := a.requireControl()
 	if err != nil {
 		return err
 	}
 	return cs.WriteJSON(wire.FrameTrustWorktree, wire.TrustWorktreeReq{
-		ProjectID: projectID, Path: path, Trust: trust,
+		ProjectID: projectID, Path: path, Trust: trust, Head: head,
 	})
 }
 

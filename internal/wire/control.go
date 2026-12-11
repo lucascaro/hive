@@ -981,16 +981,22 @@ type ProjectInfo struct {
 	// agent sandbox.
 	RunWorktreeHooks bool `json:"run_worktree_hooks,omitempty"`
 	// FolderTrusted: the user trusts this folder's agent config (Claude
-	// hooks, .mcp.json servers, apiKeyHelper; Codex and Pi folder
-	// config). Off by default for a new project. A worktree inherits it
-	// only when its base commit is reachable from the project's default
-	// ref or a commit the user granted (TRUST_WORKTREE).
+	// hooks, .mcp.json servers, apiKeyHelper; Codex, Pi and Gemini
+	// folder config). Off by default for a new project. A worktree
+	// inherits it only when its agent config, as it is on disk, equals
+	// that of a trusted commit: its merge-base with the project's
+	// default ref, or a commit the user granted (TRUST_WORKTREE) that
+	// HEAD descends from.
 	FolderTrusted bool `json:"folder_trusted,omitempty"`
 	// RevokedWorktrees lists worktree paths that were trusted before
-	// explicit folder trust and failed the provenance rule when the
-	// project was migrated. Each is shown once, on its row, until the
-	// user answers TRUST_WORKTREE for it.
+	// explicit folder trust and failed that rule when the project was
+	// migrated. Each is shown once, on its row, until the user answers
+	// TRUST_WORKTREE for it.
 	RevokedWorktrees []string `json:"revoked_worktrees,omitempty"`
+	// RevokedHeads maps a RevokedWorktrees path to the commit the daemon
+	// last saw checked out there: what the question shows, and what a
+	// TRUST_WORKTREE grant must name.
+	RevokedHeads map[string]string `json:"revoked_heads,omitempty"`
 }
 
 // ListProjectsReq is the LIST_PROJECTS payload (currently empty).
@@ -1783,14 +1789,19 @@ type SetWorktreeLabelReq struct {
 
 // TrustWorktreeReq is the TRUST_WORKTREE payload: the user's answer to
 // a worktree whose folder trust the provenance rule withheld. Trust
-// true records the worktree's base commit as one the project trusts,
-// so any worktree cut from it is trusted; false keeps it untrusted.
-// Either answer clears the path from ProjectInfo.RevokedWorktrees.
-// There is no reply frame: PROJECT_EVENT(updated) carries the result.
+// true records Head, the commit the user was shown, as one the project
+// trusts: it and its descendants are trusted while their agent config
+// equals Head's. The daemon refuses the grant when Head is no longer
+// what is checked out, and updates ProjectInfo.RevokedHeads so the
+// question can be asked again. False keeps the worktree untrusted.
+// Either accepted answer clears the path from
+// ProjectInfo.RevokedWorktrees. There is no reply frame:
+// PROJECT_EVENT(updated) carries the result.
 type TrustWorktreeReq struct {
 	ProjectID string `json:"project_id"`
 	Path      string `json:"path"`
 	Trust     bool   `json:"trust"`
+	Head      string `json:"head,omitempty"`
 }
 
 // DeleteBranchReq removes a local branch that has no worktree. Force

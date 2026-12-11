@@ -486,9 +486,11 @@ func (r *Registry) UpdateProject(req wire.UpdateProjectReq) (*Project, error) {
 	}
 	if req.Cwd != nil && *req.Cwd != p.Cwd {
 		// Trust was given to a folder, not to the project's name: a new
-		// folder starts untrusted unless this request trusts it too.
+		// folder starts untrusted unless this request trusts it too, and
+		// grants and questions about the old folder's worktrees go.
 		p.Cwd = *req.Cwd
 		p.FolderTrust = folderUntrusted
+		p.TrustedCommits, p.RevokedWorktrees, p.RevokedHeads = nil, nil, nil
 	}
 	if req.FolderTrusted != nil {
 		p.FolderTrust = folderTrustOf(*req.FolderTrusted)

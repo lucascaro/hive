@@ -40,3 +40,15 @@ Workflow worktrees can be cut from any commit-ish (`docs/plugins.md` ~:496), so 
 
 ## Non-goals
 Sandboxing agents.
+
+Defending against a local actor with a shell. The worktree rule guards
+against untrusted repository content: a fetched fork, a PR head, a
+branch reset onto foreign history. Someone who can run commands as the
+user can move the remote-tracking ref (`git update-ref`) or edit
+`~/.claude` directly, and nothing here stops that.
+
+Closing the gap between check and start. Trust is judged when an agent
+starts, from what is on disk then. A file written into the config
+surface after the check and before the adapter reads it is not seen.
+The window is the adapter's start-up, and writing into it takes local
+access, which the previous paragraph already excludes.

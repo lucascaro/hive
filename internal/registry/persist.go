@@ -55,8 +55,10 @@ type MetaFile struct {
 	// ResultSchema is CreateSpec.ResultSchema; nil = none. Meaningful
 	// only for Kind "acp".
 	ResultSchema json.RawMessage `json:"result_schema,omitempty"`
-	// UntrustedConfigOK is Entry.UntrustedConfigOK.
-	UntrustedConfigOK bool `json:"untrusted_config_ok,omitempty"`
+	// UntrustedConfigOK is Entry.UntrustedConfigOK, always written (false
+	// too): a session.json without the key predates explicit folder
+	// trust, which is how load() knows which ACP sessions to grandfather.
+	UntrustedConfigOK *bool `json:"untrusted_config_ok,omitempty"`
 	// Orchestrator is the user's grant (spec 389) letting this session
 	// message its siblings. Persisted because it is intent, not derived
 	// state: losing it on a restart would silently break a setup.
@@ -87,9 +89,10 @@ type ProjectMetaFile struct {
 	// FolderTrust: "trusted" or "untrusted". Absent in a project.json
 	// written before explicit folder trust, which load() migrates (see
 	// trust.go) and writes back with the field set.
-	FolderTrust      string   `json:"folder_trust,omitempty"`
-	TrustedCommits   []string `json:"trusted_commits,omitempty"`
-	RevokedWorktrees []string `json:"revoked_worktrees,omitempty"`
+	FolderTrust      string            `json:"folder_trust,omitempty"`
+	TrustedCommits   []string          `json:"trusted_commits,omitempty"`
+	RevokedWorktrees []string          `json:"revoked_worktrees,omitempty"`
+	RevokedHeads     map[string]string `json:"revoked_heads,omitempty"`
 }
 
 // ProjectIndexFile is what we write to projects/index.json.

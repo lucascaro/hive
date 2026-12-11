@@ -459,8 +459,14 @@ export async function TrustWorktree(
   projectID: string,
   path: string,
   trust: boolean,
+  head: string,
 ) {
-  return call('TrustWorktree', { project_id: projectID || '', path, trust });
+  return call('TrustWorktree', {
+    project_id: projectID || '',
+    path,
+    trust,
+    head,
+  });
 }
 export async function LaunchDir() {
   return '';

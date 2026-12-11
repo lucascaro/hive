@@ -158,24 +158,36 @@ metadata and reported as `ProjectInfo.folder_trusted`:
   an upgrade cannot re-trust anything. ACP sessions that predate the
   setting are grandfathered the same way.
 - A **worktree** is trusted only when its project is, it belongs to the
-  project's own repository (same git common dir), `HEAD` has a merge-base
-  with the project's default branch (`worktree.TrustedDefaultRef`:
-  `origin/HEAD`'s target, else `origin/main` / `origin/master`, local
-  `main` / `master` only without a remote; always a full `refs/...` name,
-  since a short `origin/main` resolves to a local branch of that name
-  first) or with a commit the user granted with `TRUST_WORKTREE` (which
-  pins the worktree's `HEAD`), **and** its agent-config surface is
-  byte-identical to that merge-base. The surface is the per-agent table
-  `agentConfigSurface` in `internal/registry/trust.go` (`.claude/`,
-  `.mcp.json`, `.codex/`, `.pi/`, `.gemini/`), compared as it is on disk:
-  tracked files committed, staged or not, plus any untracked or ignored
-  file there. So an agent's own commits keep a worktree trusted unless
-  they touch that config, and a reset onto foreign history, a commit that
-  edits a hook or a dropped-in `.mcp.json` all lose it. `CLAUDE.md` and
-  `AGENTS.md` are not in the surface (prompt text, not executable config),
-  and repo git config and hooks are the git-exec-keys follow-up's. Judged
-  at every start, so nothing is recorded per worktree. One that was trusted under the old rule and fails this one is
-  listed in `revoked_worktrees` until the user answers from its row.
+  project's own repository (same git common dir), and its agent-config
+  surface on disk is byte-identical to a trusted commit. That commit is
+  either the merge-base of `HEAD` and the project's default branch
+  (`worktree.TrustedDefaultRef`: `origin/HEAD`'s target, else
+  `origin/main` / `origin/master`, local `main` / `master` only without a
+  remote; always a full `refs/...` name, since a short `origin/main`
+  resolves to a local branch of that name first), or a commit the user
+  granted with `TRUST_WORKTREE` that `HEAD` descends from. A grant is
+  compared against the granted commit itself, not a merge-base: the user
+  saw that commit, not the history before it. The grant names the commit
+  the question showed (`revoked_heads`), and is refused if `HEAD` has
+  moved since.
+  The surface is the per-agent table `agentConfigSurface` in
+  `internal/registry/trust.go` (`.claude/`, `.mcp.json`, `.codex/`,
+  `.pi/`, `.gemini/`, `.agents/`, `.claude-plugin/`). It is compared
+  without trusting git's index, which assume-unchanged, skip-worktree,
+  sparse checkout or a forged stat can make lie: the trusted commit's
+  tree is listed, the disk is walked, and every file found is hashed.
+  Names match case-insensitively, since APFS and NTFS serve `.Claude/` as
+  `.claude/`. A symlink or a submodule anywhere in the surface fails. So
+  an agent's own commits keep a worktree trusted unless they touch that
+  config, and a reset onto foreign history, a commit that edits a hook or
+  a dropped-in `.mcp.json` (tracked, untracked or ignored) all lose it.
+  `CLAUDE.md` and `AGENTS.md` are not in the surface (prompt text, not
+  executable config), and repo git config and hooks are the git-exec-keys
+  follow-up's. Judged at every start, so nothing is recorded per
+  worktree. The rule guards against untrusted repository content, not a
+  local actor with a shell. One that was trusted under the old rule and
+  fails this one is listed in `revoked_worktrees` until the user answers
+  from its row.
 - For a folder Hive owns — exactly a project's folder, or the session's own
   worktree — Hive's answer is final, either way. Any other folder falls
   back to Claude's own state file (`$CLAUDE_CONFIG_DIR/.claude.json`, else

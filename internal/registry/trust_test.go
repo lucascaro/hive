@@ -18,6 +18,7 @@ import (
 
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/wire"
+	"github.com/lucascaro/hive/internal/worktree"
 )
 
 // Explicit folder trust (spec explicit-folder-trust).
@@ -124,7 +125,12 @@ func TestFolderTrustGrantRules(t *testing.T) {
 // folder trust wrote it.
 func stripFolderTrust(t *testing.T, stateDir, id string) {
 	t.Helper()
-	path := filepath.Join(ProjectsDir(stateDir), id, "project.json")
+	stripJSONKey(t, filepath.Join(ProjectsDir(stateDir), id, "project.json"), "folder_trust")
+}
+
+// stripJSONKey deletes key from the JSON object in the file at path.
+func stripJSONKey(t *testing.T, path, key string) {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +139,7 @@ func stripFolderTrust(t *testing.T, stateDir, id string) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	delete(m, "folder_trust")
+	delete(m, key)
 	b, _ = json.Marshal(m)
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
@@ -247,7 +253,17 @@ func TestWorktreeProvenance(t *testing.T) {
 	if len(r.List()) != before {
 		t.Error("a refused create left a session behind")
 	}
-	if err := r.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath, Trust: true}); err != nil {
+	// A grant names the commit the user was shown; any other is refused.
+	head := worktree.HeadCommit(bad.WorktreePath)
+	for _, shown := range []string{"", strings.Repeat("0", len(head))} {
+		if err := r.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath, Trust: true, Head: shown}); !errors.Is(err, ErrWorktreeMoved) {
+			t.Errorf("grant naming %q, not HEAD = %v, want ErrWorktreeMoved", shown, err)
+		}
+	}
+	if r.acpFolderTrusted(bad, bad.WorktreePath, true) {
+		t.Error("a refused grant trusted the worktree")
+	}
+	if err := r.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath, Trust: true, Head: head}); err != nil {
 		t.Fatal(err)
 	}
 	if !r.acpFolderTrusted(bad, bad.WorktreePath, true) {
@@ -263,6 +279,22 @@ func TestWorktreeProvenance(t *testing.T) {
 	}
 	if r.acpFolderTrusted(good, good.WorktreePath, true) {
 		t.Error("worktree of an untrusted project is trusted")
+	}
+	// A new folder takes none of the old folder's grants or open
+	// questions with it.
+	r.mu.Lock()
+	r.projects[p.ID].RevokedWorktrees = []string{good.WorktreePath}
+	r.projects[p.ID].RevokedHeads = map[string]string{good.WorktreePath: head}
+	r.mu.Unlock()
+	other := t.TempDir()
+	if _, err := r.UpdateProject(wire.UpdateProjectReq{ProjectID: p.ID, Cwd: &other}); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	moved := *r.projects[p.ID]
+	r.mu.Unlock()
+	if len(moved.TrustedCommits) != 0 || len(moved.RevokedWorktrees) != 0 || len(moved.RevokedHeads) != 0 {
+		t.Errorf("after a folder change TrustedCommits %v, RevokedWorktrees %v, RevokedHeads %v; want none", moved.TrustedCommits, moved.RevokedWorktrees, moved.RevokedHeads)
 	}
 }
 
@@ -313,6 +345,19 @@ func TestLegacyProjectMigration(t *testing.T) {
 	}
 	if v := readFolderTrust(t, state, h.ID); v != folderUntrusted {
 		t.Errorf("migration wrote folder_trust %q for $HOME, want %q", v, folderUntrusted)
+	}
+	// The question shows the commit migration judged; once the worktree
+	// moves, a grant of that commit is refused and the question updated.
+	shown := projectInfo(t, r2, p.ID).RevokedHeads[bad.WorktreePath]
+	if shown != worktree.HeadCommit(bad.WorktreePath) {
+		t.Fatalf("RevokedHeads = %q, want the worktree's HEAD", shown)
+	}
+	runGit(t, bad.WorktreePath, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "moved")
+	if err := r2.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath, Trust: true, Head: shown}); !errors.Is(err, ErrWorktreeMoved) {
+		t.Errorf("grant of a commit no longer checked out = %v, want ErrWorktreeMoved", err)
+	}
+	if got := projectInfo(t, r2, p.ID).RevokedHeads[bad.WorktreePath]; got != worktree.HeadCommit(bad.WorktreePath) {
+		t.Errorf("after a refused grant RevokedHeads = %q, want the new HEAD", got)
 	}
 	// Answered once, it is gone for good, and declining keeps it untrusted.
 	if err := r2.TrustWorktree(wire.TrustWorktreeReq{ProjectID: p.ID, Path: bad.WorktreePath}); err != nil {
@@ -533,7 +578,15 @@ func TestLegacyACPSessionsAreGrandfathered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Written by this build, unconfirmed: what a lost marker must not
+	// turn into a confirmed session.
+	cur, err := r.Create(context.Background(), wire.CreateSpec{ProjectID: p.ID, Kind: wire.KindACP, Agent: string(agent.IDCodex)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = r.Close()
+	// An older daemon wrote no untrusted_config_ok key.
+	stripJSONKey(t, filepath.Join(SessionsDir(state), e.ID, "session.json"), "untrusted_config_ok")
 
 	r2, err := Open(state) // no marker: a pre-trust state directory
 	if err != nil {
@@ -541,10 +594,40 @@ func TestLegacyACPSessionsAreGrandfathered(t *testing.T) {
 	}
 	r2.mu.Lock()
 	ok := r2.entries[e.ID].UntrustedConfigOK
+	curOK := r2.entries[cur.ID].UntrustedConfigOK
 	r2.mu.Unlock()
 	if !ok {
 		t.Error("a legacy ACP session was not grandfathered")
 	}
+	if curOK {
+		t.Error("an unconfirmed session written under explicit trust was grandfathered")
+	}
 	r2.MigrateFolderTrust()
 	_ = r2.Close()
+}
+
+// A marker that cannot be written is not claimed: the state is not
+// recorded as migrated until a write succeeds.
+func TestTrustMarkerWriteFailureIsNotClaimed(t *testing.T) {
+	skipNonPosix(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	r := freshRegistry(t)
+	pdir := ProjectsDir(r.stateDir)
+	if err := os.Chmod(pdir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(pdir, 0o700) })
+	r.markTrustAware()
+	if r.trustAware {
+		t.Error("a marker write that failed was recorded as done")
+	}
+	if err := os.Chmod(pdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.markTrustAware()
+	if _, err := os.Stat(trustAwareMarker(r.stateDir)); err != nil || !r.trustAware {
+		t.Errorf("marker after a later write: %v, trustAware %v", err, r.trustAware)
+	}
 }

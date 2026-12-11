@@ -1070,9 +1070,14 @@ export async function SetProjectFolderTrust(id: string, on: boolean) {
   return '';
 }
 
-export async function TrustWorktree(id: string, path: string, trust: boolean) {
+export async function TrustWorktree(
+  id: string,
+  path: string,
+  trust: boolean,
+  head: string,
+) {
   maybeFail('TrustWorktree');
-  bridgeCalls.push({ method: 'TrustWorktree', args: [id, path, trust] });
+  bridgeCalls.push({ method: 'TrustWorktree', args: [id, path, trust, head] });
   const p = state.projects.find((x) => x.id === id);
   if (!p) return '';
   p.revoked_worktrees = (p.revoked_worktrees ?? []).filter((x) => x !== path);

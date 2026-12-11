@@ -327,6 +327,7 @@ const MAX_PAYLOAD = 1 << 20;
  * @property {boolean} [run_worktree_hooks]
  * @property {boolean} [folder_trusted]
  * @property {string[]} [revoked_worktrees]
+ * @property {Record<string, string>} [revoked_heads]
  */
 
 /**

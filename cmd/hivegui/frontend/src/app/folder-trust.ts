@@ -14,6 +14,7 @@ import {
   TRUST_NOTICE_KEY,
   markTrustNoticeSeen,
   projectTrusted,
+  revokedHead,
   trustNoticeSeen,
   untrustedConfirmBullets,
 } from '../lib/folder-trust.js';
@@ -172,12 +173,19 @@ export async function answerRevokedWorktree(
   projectId: string,
   path: string,
 ): Promise<void> {
+  const head = revokedHead(
+    appData().projects.find((x) => x.id === projectId),
+    path,
+  );
+  const commit = head
+    ? `commit ${head.slice(0, 12)}`
+    : 'the checked-out commit';
   const answer = await openChoiceDialog({
     title: 'This worktree is no longer trusted',
-    detail: path,
+    detail: head ? `${path} at ${head.slice(0, 12)}` : path,
     bullets: [
       "Its agent config (hooks, MCP servers) differs from the project's default branch, or it shares no history with it, so that config no longer runs.",
-      'Trusting it trusts what is checked out now, and later commits while they leave the agent config alone.',
+      `Trusting it trusts ${commit} itself, not the history before it, and later commits on top of it while they leave the agent config alone.`,
     ],
     choices: [
       { label: 'Keep untrusted', value: 'keep' },
@@ -187,7 +195,7 @@ export async function answerRevokedWorktree(
     dismissValue: '',
   });
   if (answer !== 'keep' && answer !== 'trust') return;
-  TrustWorktree(projectId, path, answer === 'trust').catch(
+  TrustWorktree(projectId, path, answer === 'trust', head).catch(
     reportFailure('trust worktree'),
   );
 }

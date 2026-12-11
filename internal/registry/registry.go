@@ -141,6 +141,9 @@ type Entry struct {
 	// explicit-folder-trust). Persisted: startACP refuses every start —
 	// create, restart, revive, hand-back — without it.
 	UntrustedConfigOK bool
+	// preTrust: the session.json had no untrusted_config_ok key, so a
+	// daemon from before explicit folder trust wrote it. Load only.
+	preTrust bool
 	// Orchestrator is the user's grant letting this session message its
 	// siblings (spec 389). Persisted; read fresh on every send.
 	Orchestrator bool
@@ -287,13 +290,17 @@ type Project struct {
 	// Never empty after load: a project written before the setting
 	// existed is resolved by migration.
 	FolderTrust string
-	// TrustedCommits are worktree base commits the user trusted with
-	// TRUST_WORKTREE. A worktree cut from any commit reachable from one
-	// of them inherits the project's trust.
+	// TrustedCommits are commits the user trusted with TRUST_WORKTREE.
+	// A worktree whose HEAD descends from one inherits the project's
+	// trust while its agent config equals that commit's
+	// (worktree.FromTrusted).
 	TrustedCommits []string
 	// RevokedWorktrees are worktree paths migration found failing the
 	// provenance rule, until the user answers TRUST_WORKTREE for each.
 	RevokedWorktrees []string
+	// RevokedHeads is, per RevokedWorktrees path, the commit last seen
+	// checked out there (wire.ProjectInfo.RevokedHeads).
+	RevokedHeads map[string]string
 }
 
 // Info renders the project as a wire.ProjectInfo.
@@ -313,6 +320,7 @@ func (p *Project) Info() wire.ProjectInfo {
 		RunWorktreeHooks: p.RunWorktreeHooks,
 		FolderTrusted:    p.trusted(),
 		RevokedWorktrees: slices.Clone(p.RevokedWorktrees),
+		RevokedHeads:     maps.Clone(p.RevokedHeads),
 	}
 }
 
@@ -1481,10 +1489,13 @@ func (r *Registry) load() error {
 	}
 	// Explicit folder trust: an ACP session from before it ran with a
 	// warning and no question, so it keeps running (as its project keeps
-	// its trust) rather than being refused at the next revive.
+	// its trust) rather than being refused at the next revive. Only one
+	// an older daemon wrote: a session this build wrote carries the key,
+	// so a lost trust marker cannot grandfather a session the user was
+	// asked about and refused.
 	if !r.trustAware {
 		for _, e := range r.entries {
-			if e.Kind == wire.KindACP && !e.UntrustedConfigOK {
+			if e.Kind == wire.KindACP && e.preTrust && !e.UntrustedConfigOK {
 				e.UntrustedConfigOK = true
 				r.persistEntryLoggedLocked(e, "folder trust migration")
 			}
@@ -2407,7 +2418,7 @@ func metaFromEntry(e *Entry) MetaFile {
 		ACPMode:                e.ACPMode,
 		ResultSchema:           e.ResultSchema,
 		Orchestrator:           e.Orchestrator,
-		UntrustedConfigOK:      e.UntrustedConfigOK,
+		UntrustedConfigOK:      new(e.UntrustedConfigOK),
 	}
 }
 
@@ -2427,7 +2438,8 @@ func entryFromMeta(meta MetaFile) *Entry {
 		Kind:              meta.Kind,
 		SpawnedBy:         meta.SpawnedBy,
 		ACPMode:           meta.ACPMode,
-		UntrustedConfigOK: meta.UntrustedConfigOK,
+		UntrustedConfigOK: meta.UntrustedConfigOK != nil && *meta.UntrustedConfigOK,
+		preTrust:          meta.UntrustedConfigOK == nil,
 		ResultSchema:      meta.ResultSchema,
 		Orchestrator:      meta.Orchestrator,
 	}
@@ -2440,7 +2452,7 @@ func (r *Registry) persistProjectLocked(p *Project) error {
 		Order: p.Order, Created: p.Created,
 		WorktreeLabels: p.WorktreeLabels, RunWorktreeHooks: p.RunWorktreeHooks,
 		FolderTrust: p.FolderTrust, TrustedCommits: p.TrustedCommits,
-		RevokedWorktrees: p.RevokedWorktrees,
+		RevokedWorktrees: p.RevokedWorktrees, RevokedHeads: p.RevokedHeads,
 	})
 }
 

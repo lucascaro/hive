@@ -265,6 +265,10 @@ export interface ProjectInfo {
   // until the user answers each (TrustWorktree).
   revoked_worktrees?: string[];
   revokedWorktrees?: string[];
+  // Per revoked path, the commit the daemon last saw there: what the
+  // question shows and a grant must name.
+  revoked_heads?: Record<string, string>;
+  revokedHeads?: Record<string, string>;
 }
 
 // A structural view of SessionTerm (app/session-term.ts). Wave 3 typed

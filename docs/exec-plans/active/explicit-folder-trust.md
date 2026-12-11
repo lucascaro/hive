@@ -219,6 +219,64 @@ can gate repo-local git exec keys on it without a git call.
     working: the file can hold hooks.
   - Repo git config and git hooks are not covered here. They are the
     git-exec-keys follow-up's, gated by `ProjectTrusted`.
+- **2026-12-11** — Re-review of option C found bypasses; all fixed, each
+  with a regression test that fails on the previous code or under a
+  mutation.
+  - H1, case variants: `.MCP.json` or `.Claude/` slipped past a
+    case-sensitive pathspec and are the same file on APFS and NTFS.
+    Names now match case-insensitively.
+  - M1, M3, the index: assume-unchanged, skip-worktree, sparse checkout,
+    a forged stat and an `ignore=all` submodule could all hide a change
+    from `git diff` and `ls-files`. Rather than patch each, the check no
+    longer reads the index. It lists the trusted commit's tree
+    (`ls-tree`), walks the disk and hashes every file it finds
+    (`hash-object --stdin-paths`, so a CRLF checkout of an LF blob still
+    matches). A gitlink in the tree fails, and a submodule's files on
+    disk fail as files the tree does not have.
+  - L1: a symlink anywhere in the surface fails, in the tree or on disk.
+  - Known ceiling: `hash-object` applies the worktree's own
+    `.gitattributes`, so an `ident` attribute lets `$Id: …$` stand in for
+    a committed `$Id$`. Pinning attributes to the trusted commit needs
+    `--attr-source` (git 2.40+), which Apple's git does not have yet.
+  - M2: a grant vouched for its merge-base with `HEAD`, history the user
+    never saw. Now `HEAD` must descend from the granted commit, and the
+    config is compared against that commit itself. The merge-base stays
+    for the default ref only. The dialog says so.
+  - L3: `TRUST_WORKTREE` carries `head`, the commit the question showed.
+    `ProjectInfo.revoked_heads` supplies it (recorded by migration). A
+    grant naming any other commit is refused, and `revoked_heads` is
+    updated so the next question shows the new one.
+  - L4: `session.json` now always writes `untrusted_config_ok`, and only
+    an ACP session without the key (written by an older daemon) is
+    grandfathered. A marker write is retried; one that keeps failing is
+    logged as an error and not recorded as done.
+  - L5: changing a project's folder drops its `TrustedCommits`,
+    `RevokedWorktrees` and `RevokedHeads`.
+  - L2, threat model: the rule guards against untrusted repository
+    content, not a local actor with a shell (`git update-ref` of the
+    remote ref), and is judged at start. A write between the check and
+    the adapter reading its config is not seen. Both are recorded as
+    non-goals in the spec.
+  - Surface, from the agents' current docs: `.agents/` (Codex, Gemini,
+    Pi: `.agents/skills`; Codex: `.agents/plugins/marketplace.json`) and
+    `.claude-plugin/` (Codex reads `marketplace.json` from it) join the
+    table. Sources: https://learn.chatgpt.com/docs/build-skills,
+    https://developers.openai.com/plugins/build/plugins,
+    https://geminicli.com/docs/cli/skills/,
+    https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/skills.md.
+  - Open, escalated: agents also load executable config from places a
+    repo-root table cannot cover. Claude lazily loads skills (which can
+    declare hooks and run `!`cmd``) from a nested `<subdir>/.claude/skills/`
+    (https://code.claude.com/docs/en/skills). Config inside the surface
+    can point outside it: Claude's local-directory marketplaces resolve
+    against the main checkout
+    (https://code.claude.com/docs/en/plugins/org), Pi's
+    `.pi/settings.json` takes paths anywhere
+    (https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md),
+    and Codex plugins live at any path a marketplace names. Gemini reads
+    `.env` from the cwd up to the repo root
+    (https://geminicli.com/docs/reference/configuration/). Options are in
+    the PR.
 
 ## Progress
 

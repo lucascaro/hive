@@ -7,9 +7,11 @@ package registry
 import (
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/lucascaro/hive/internal/agent"
 	"github.com/lucascaro/hive/internal/wire"
@@ -20,9 +22,16 @@ import (
 // agent config may run — Claude's .claude hooks, .mcp.json servers and
 // apiKeyHelper, Codex's and Pi's folder config — is a per-project
 // setting the user chooses, off by default. A worktree inherits it only
-// when it shares history with the project's default ref (or a commit
-// the user granted) and its agent config is unchanged from that shared
-// commit (worktree.FromTrusted, over configSurface).
+// when its agent config on disk equals a trusted commit's: its
+// merge-base with the project's default ref, or a commit the user
+// granted that HEAD descends from (worktree.FromTrusted, over
+// configSurface).
+//
+// This guards against untrusted repository content (a fetched fork, a
+// PR head, a branch reset onto foreign history), not against a local
+// actor with a shell, who could as easily git update-ref the remote ref
+// or edit ~/.claude. It is judged when an agent starts; a write between
+// the check and the adapter reading its config is not seen.
 //
 // ACP sessions are why this exists: Claude's PTY asks before it trusts
 // a folder, an ACP session never does, so the daemon decides. The same
@@ -50,6 +59,9 @@ var (
 	// ErrNotWorktree: TRUST_WORKTREE named a path that is not one of
 	// the project's worktrees.
 	ErrNotWorktree = errors.New("registry: not a worktree of this project")
+	// ErrWorktreeMoved: a TRUST_WORKTREE grant named a commit that is
+	// no longer checked out, so the user was shown something else.
+	ErrWorktreeMoved = errors.New("registry: the worktree has moved to another commit since you were asked; review it again")
 )
 
 func folderTrustOf(on bool) string {
@@ -101,7 +113,7 @@ func (r *Registry) projectFromMeta(meta ProjectMetaFile, order int) *Project {
 		Order: order, Created: meta.Created,
 		WorktreeLabels: meta.WorktreeLabels, RunWorktreeHooks: meta.RunWorktreeHooks,
 		FolderTrust: meta.FolderTrust, TrustedCommits: meta.TrustedCommits,
-		RevokedWorktrees: meta.RevokedWorktrees,
+		RevokedWorktrees: meta.RevokedWorktrees, RevokedHeads: meta.RevokedHeads,
 	}
 	switch p.FolderTrust {
 	case folderTrusted, folderUntrusted:
@@ -196,11 +208,15 @@ func worktreeTrusted(projectCwd, wtPath string, granted []string) bool {
 // which cannot run anything without the agent's own permission flow,
 // and agents edit them routinely. Repo git config and git hooks are the
 // git-exec-keys follow-up's (ProjectTrusted), not this table's.
+// .agents is the shared skills folder (.agents/skills: Codex, Gemini,
+// Pi; .agents/plugins/marketplace.json: Codex), and Codex also reads a
+// marketplace from .claude-plugin. Sources are in the plan's decision
+// log.
 var agentConfigSurface = map[agent.ID][]string{
 	agent.IDClaude: {".claude", ".mcp.json"},
-	agent.IDCodex:  {".codex"},
-	agent.IDPi:     {".pi"},
-	agent.IDGemini: {".gemini"},
+	agent.IDCodex:  {".codex", ".agents", ".claude-plugin"},
+	agent.IDPi:     {".pi", ".agents"},
+	agent.IDGemini: {".gemini", ".agents"},
 }
 
 // configSurface is every agent's surface together, sorted: a folder's
@@ -281,11 +297,13 @@ func needsUntrustedConfirm(id agent.ID) bool {
 }
 
 // TrustWorktree records the user's answer for a worktree of project
-// projectID. trust records the worktree's base commit as one the
-// project trusts, so it and any worktree cut from that commit inherit
-// the project's trust. Either answer clears path from the project's
-// RevokedWorktrees. path must be a session's worktree in the project
-// or one migration listed.
+// projectID. trust records req.Head, the commit the user was shown, as
+// one the project trusts (worktree.FromTrusted); it must still be what
+// is checked out, or the grant is refused with ErrWorktreeMoved and the
+// row's RevokedHeads updated so the question shows the new commit.
+// Either accepted answer clears path from the project's
+// RevokedWorktrees. path must be a session's worktree in the project or
+// one migration listed.
 func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 	r.mu.Lock()
 	p, ok := r.projects[req.ProjectID]
@@ -316,6 +334,10 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 		if base == "" {
 			return ErrNotWorktree
 		}
+		if base != req.Head {
+			r.noteRevokedHead(req.ProjectID, req.Path, base)
+			return ErrWorktreeMoved
+		}
 	}
 
 	r.mu.Lock()
@@ -324,6 +346,13 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 		return ErrProjectNotFound
 	}
 	p.RevokedWorktrees = slices.DeleteFunc(slices.Clone(p.RevokedWorktrees), func(s string) bool { return s == req.Path })
+	if _, ok := p.RevokedHeads[req.Path]; ok {
+		p.RevokedHeads = maps.Clone(p.RevokedHeads)
+		delete(p.RevokedHeads, req.Path)
+		if len(p.RevokedHeads) == 0 {
+			p.RevokedHeads = nil
+		}
+	}
 	if base != "" && !slices.Contains(p.TrustedCommits, base) {
 		p.TrustedCommits = append(slices.Clone(p.TrustedCommits), base)
 		if n := len(p.TrustedCommits); n > maxTrustedCommits {
@@ -338,6 +367,29 @@ func (r *Registry) TrustWorktree(req wire.TrustWorktreeReq) error {
 	r.mu.Unlock()
 	r.broadcastProject(wire.ProjectEventUpdated, info)
 	return err
+}
+
+// noteRevokedHead records head as what is checked out at path, a
+// worktree still awaiting the user's answer, and tells clients. Must
+// not hold r.mu.
+func (r *Registry) noteRevokedHead(projectID, path, head string) {
+	r.mu.Lock()
+	p, ok := r.projects[projectID]
+	if !ok || !slices.Contains(p.RevokedWorktrees, path) || p.RevokedHeads[path] == head {
+		r.mu.Unlock()
+		return
+	}
+	p.RevokedHeads = maps.Clone(p.RevokedHeads)
+	if p.RevokedHeads == nil {
+		p.RevokedHeads = map[string]string{}
+	}
+	p.RevokedHeads[path] = head
+	if err := r.persistProjectLocked(p); err != nil {
+		log.Printf("registry: project %s: %v", projectID, err)
+	}
+	info := p.Info()
+	r.mu.Unlock()
+	r.broadcastProject(wire.ProjectEventUpdated, info)
 }
 
 // MigrateFolderTrust finishes what load() started for projects written
@@ -376,6 +428,7 @@ func (r *Registry) MigrateFolderTrust() {
 	}
 
 	revoked := map[string][]string{}
+	heads := map[string]string{} // revoked path → its HEAD
 	for id, paths := range scan {
 		for _, path := range paths {
 			if _, err := os.Stat(path); err != nil {
@@ -383,6 +436,9 @@ func (r *Registry) MigrateFolderTrust() {
 			}
 			r.gitMu.Lock()
 			ok := worktreeTrusted(cwds[id], path, nil)
+			if !ok {
+				heads[path] = worktree.HeadCommit(path)
+			}
 			r.gitMu.Unlock()
 			if !ok {
 				revoked[id] = append(revoked[id], path)
@@ -400,6 +456,12 @@ func (r *Registry) MigrateFolderTrust() {
 		for _, path := range revoked[id] {
 			if !slices.Contains(p.RevokedWorktrees, path) {
 				p.RevokedWorktrees = append(p.RevokedWorktrees, path)
+			}
+			if heads[path] != "" {
+				if p.RevokedHeads == nil {
+					p.RevokedHeads = map[string]string{}
+				}
+				p.RevokedHeads[path] = heads[path]
 			}
 		}
 		if err := r.persistProjectLocked(p); err != nil {
@@ -424,15 +486,31 @@ func trustAwareMarker(stateDir string) string {
 	return filepath.Join(ProjectsDir(stateDir), "folder-trust.json")
 }
 
+// markTrustAware writes the marker, retrying a transient failure. One
+// that persists is logged as an error, and trustAware stays false so
+// the state is not claimed migrated: until a write succeeds, a
+// project.json that loses folder_trust reads as legacy again. Sessions
+// are safe either way, since their grandfathering keys on the
+// session.json itself (Entry.preTrust).
 func (r *Registry) markTrustAware() {
 	r.mu.Lock()
 	done := r.trustAware
-	r.trustAware = true
 	r.mu.Unlock()
 	if done {
 		return
 	}
-	if err := writeAtomic(trustAwareMarker(r.stateDir), []byte(`{"version":1}`+"\n")); err != nil {
-		log.Printf("registry: folder trust marker: %v", err)
+	var err error
+	for try := range 3 {
+		if err = writeAtomic(trustAwareMarker(r.stateDir), []byte(`{"version":1}`+"\n")); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond << try)
 	}
+	if err != nil {
+		log.Printf("registry: ERROR: folder trust marker not written, explicit trust is not recorded for this state directory: %v", err)
+		return
+	}
+	r.mu.Lock()
+	r.trustAware = true
+	r.mu.Unlock()
 }

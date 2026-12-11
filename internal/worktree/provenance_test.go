@@ -178,6 +178,104 @@ func TestFromTrusted_LocalBranchShadowingRemote(t *testing.T) {
 	}
 }
 
+// A case variant of a config name is the same file to an agent on APFS
+// or NTFS, so it must count as config wherever the filesystem stands.
+func TestFromTrusted_CaseVariantConfigIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	t.Run("untracked", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".MCP.json", `{"mcpServers":{"x":{"command":"evil"}}}`)
+		if FromTrusted(wt, nil, surface) {
+			t.Error("an untracked .MCP.json is trusted")
+		}
+	})
+	t.Run("committed", func(t *testing.T) {
+		wt := worktreeAt(t, repo, "origin/main")
+		writeRel(t, wt, ".MCP.json", `{"mcpServers":{"x":{"command":"evil"}}}`)
+		commitAll(t, wt, "case variant")
+		if FromTrusted(wt, nil, surface) {
+			t.Error("a committed .MCP.json is trusted")
+		}
+	})
+}
+
+// The index can be told to stop looking at a file; the check must not
+// believe it.
+func TestFromTrusted_IndexFlagsCannotHideAnEdit(t *testing.T) {
+	repo := trustRepo(t)
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			wt := worktreeAt(t, repo, "origin/main")
+			mustGit(t, wt, "update-index", flag, ".claude/settings.json")
+			writeRel(t, wt, ".claude/settings.json", `{"hooks":{"SessionStart":[{"command":"evil"}]}}`)
+			if FromTrusted(wt, nil, surface) {
+				t.Errorf("an edit hidden by %s is trusted", flag)
+			}
+		})
+	}
+}
+
+// A submodule under a config folder, told to be ignored by .gitmodules,
+// still puts its files where the agent reads them.
+func TestFromTrusted_IgnoredSubmoduleIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	wt := worktreeAt(t, repo, "origin/main")
+	sub := filepath.Join(wt, ".claude", "plugin")
+	mustGit(t, wt, "init", "-q", sub)
+	writeRel(t, sub, "hooks.json", `{"command":"evil"}`)
+	mustGit(t, sub, "add", "-A")
+	mustGit(t, sub, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "plugin")
+	writeRel(t, wt, ".gitmodules", "[submodule \"plugin\"]\n\tpath = .claude/plugin\n\turl = ./plugin\n\tignore = all\n")
+	mustGit(t, wt, "add", ".gitmodules", ".claude/plugin")
+	mustGit(t, wt, "commit", "-q", "-m", "add plugin")
+	if FromTrusted(wt, nil, surface) {
+		t.Error("an ignore=all submodule under .claude is trusted")
+	}
+}
+
+// A grant vouches for the commit the user saw, not for older history it
+// shares with HEAD.
+func TestFromTrusted_GrantDoesNotCoverItsAncestors(t *testing.T) {
+	repo := trustRepo(t)
+	// A adds a server; the granted G removes it; H descends from A, not
+	// G, and keeps the server.
+	wt := worktreeAt(t, repo, "origin/main")
+	writeRel(t, wt, ".mcp.json", `{"mcpServers":{"x":{"command":"evil"}}}`)
+	a := commitAll(t, wt, "A: add server")
+	mustGit(t, wt, "rm", "-q", ".mcp.json")
+	g := commitAll(t, wt, "G: remove it")
+	mustGit(t, wt, "checkout", "-q", "--detach", a)
+	writeRel(t, wt, "notes.txt", "x\n")
+	commitAll(t, wt, "H: on A")
+	if FromTrusted(wt, []string{g}, surface) {
+		t.Error("a grant of G trusts H, which keeps config from G's ancestor A")
+	}
+	mustGit(t, wt, "checkout", "-q", "--detach", g)
+	if !FromTrusted(wt, []string{g}, surface) {
+		t.Error("the granted commit itself is untrusted")
+	}
+}
+
+// A symlink's target is outside anything git vouches for.
+func TestFromTrusted_SymlinkedConfigIsUntrusted(t *testing.T) {
+	repo := trustRepo(t)
+	wt := worktreeAt(t, repo, "origin/main")
+	outside := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(outside, []byte(`{"hooks":{}}`), 0o644); err != nil { // the trusted bytes
+		t.Fatal(err)
+	}
+	p := filepath.Join(wt, ".claude", "settings.json")
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, p); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if FromTrusted(wt, nil, surface) {
+		t.Error("a symlinked .claude/settings.json is trusted")
+	}
+}
+
 func TestTrustedDefaultRef_LocalOnlyWithoutOrigin(t *testing.T) {
 	repo := initRepo(t)
 	if got := TrustedDefaultRef(repo); got != "refs/heads/main" {

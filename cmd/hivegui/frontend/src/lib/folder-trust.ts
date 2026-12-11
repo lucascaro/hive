@@ -12,6 +12,8 @@ export interface TrustFields {
   folderTrusted?: boolean;
   revoked_worktrees?: string[];
   revokedWorktrees?: string[];
+  revoked_heads?: Record<string, string>;
+  revokedHeads?: Record<string, string>;
 }
 
 export function projectTrusted(p?: TrustFields | null): boolean {
@@ -20,6 +22,15 @@ export function projectTrusted(p?: TrustFields | null): boolean {
 
 export function revokedWorktrees(p?: TrustFields | null): string[] {
   return p?.revoked_worktrees ?? p?.revokedWorktrees ?? [];
+}
+
+/** The commit last seen checked out at a revoked worktree: what the
+    question shows and what a grant must name. "" when unknown. */
+export function revokedHead(
+  p: TrustFields | null | undefined,
+  path: string,
+): string {
+  return (p?.revoked_heads ?? p?.revokedHeads ?? {})[path] ?? '';
 }
 
 // Agents whose ACP adapter runs a folder's config whatever Hive says:

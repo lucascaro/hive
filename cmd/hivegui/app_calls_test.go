@@ -179,7 +179,7 @@ func TestRPCsRequireAControlConnection(t *testing.T) {
 		"UpdateSession":           func() error { return a.UpdateSession("s", "n", "#fff", 0) },
 		"CreateProject":           func() error { return a.CreateProject("n", "#fff", "/tmp", false, false) },
 		"SetProjectFolderTrust":   func() error { return a.SetProjectFolderTrust("p", true) },
-		"TrustWorktree":           func() error { return a.TrustWorktree("p", "/tmp/wt", true) },
+		"TrustWorktree":           func() error { return a.TrustWorktree("p", "/tmp/wt", true, "abc") },
 		"SetSessionKind":          func() error { return a.SetSessionKind("s", "acp", true) },
 		"SetProjectWorktreeHooks": func() error { return a.SetProjectWorktreeHooks("p", true) },
 		"KillProject":             func() error { return a.KillProject("p", false, false) },

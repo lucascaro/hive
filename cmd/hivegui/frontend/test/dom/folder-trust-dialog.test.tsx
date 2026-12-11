@@ -116,3 +116,33 @@ describe('untrusted-folder confirmation', () => {
     expect(mod.retryRefusedCreate(a)).toBe(false);
   });
 });
+
+describe('revoked worktree', () => {
+  it('shows the commit it asks about and grants exactly that one', async () => {
+    const bridge = await import('../../src/bridge.js');
+    const trust = vi.mocked(bridge.TrustWorktree);
+    trust.mockClear();
+    const head = 'abcdef0123456789abcdef0123456789abcdef01';
+    const store = await import('../../src/store/store.js');
+    store.resetStore({
+      projects: [
+        {
+          id: 'p1',
+          name: 'proj',
+          color: '#888',
+          revoked_worktrees: ['/wt'],
+          revoked_heads: { '/wt': head },
+        },
+      ],
+    });
+    let p: Promise<void> = Promise.resolve();
+    act(() => {
+      p = mod.answerRevokedWorktree('p1', '/wt');
+    });
+    expect(root.textContent).toContain('abcdef012345');
+    expect(root.textContent).toContain('not the history before it');
+    await act(async () => cd.resolveChoiceDialog('trust'));
+    await p;
+    expect(trust).toHaveBeenCalledWith('p1', '/wt', true, head);
+  });
+});

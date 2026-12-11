@@ -2472,8 +2472,8 @@ func (d *Daemon) handleControlFrame(ctx context.Context, ops controlOps, ft wire
 		if !ok {
 			return false
 		}
-		// Off the read loop: a grant reads the worktree's reflog. No
-		// reply; TrustWorktree broadcasts PROJECT_EVENT.
+		// Off the read loop: a grant runs git. No reply;
+		// TrustWorktree broadcasts PROJECT_EVENT.
 		d.runOp(func() {
 			if err := d.reg.TrustWorktree(req); err != nil {
 				ops.sendError("trust_worktree_failed", err.Error())
