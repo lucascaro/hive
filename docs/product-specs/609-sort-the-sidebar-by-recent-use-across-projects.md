@@ -5,7 +5,8 @@ type: enhancement
 complexity: L
 priority: P2
 pr: 618
-stage: GATE
+shipped: 2026-12-11
+stage: DONE
 ---
 
 # Sort the sidebar by recent use across projects
@@ -14,7 +15,7 @@ stage: GATE
 - **Type:** enhancement
 - **Complexity:** L
 - **Priority:** P2
-- **Exec plan:** [docs/exec-plans/active/609-sort-the-sidebar-by-recent-use-across-projects.md](../exec-plans/active/609-sort-the-sidebar-by-recent-use-across-projects.md) (or completed/)
+- **Exec plan:** [docs/exec-plans/completed/609-sort-the-sidebar-by-recent-use-across-projects.md](../exec-plans/completed/609-sort-the-sidebar-by-recent-use-across-projects.md)
 
 ## Problem
 

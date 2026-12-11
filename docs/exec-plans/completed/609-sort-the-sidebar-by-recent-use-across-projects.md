@@ -2,7 +2,7 @@
 
 - **Spec:** [docs/product-specs/609-sort-the-sidebar-by-recent-use-across-projects.md](../../product-specs/609-sort-the-sidebar-by-recent-use-across-projects.md)
 - **Issue:** #609
-- **Status:** active
+- **Status:** completed
 - **PR:** #618
 - **Branch:** feature/609-sort-the-sidebar-by-recent-use-across-projects
 
@@ -395,3 +395,18 @@ The work splits in two.
 - **2026-12-11 iter 4** — verdict: APPROVE; mergeable: MERGEABLE; findings_hash: empty; threads_open: 0; action: stop; head_sha: a19ab53e.
 
 ## Gate verdict
+
+- **2026-12-11** — verdict: NEEDS_FOLLOWUP; phase: —; checks: 9 passed / 0 failed / 3 followups; followups: none (closed on the branch); one-line: criteria 5, 6, 11 were met by the code but lacked the tests that prove them (frame-level dictation delivery, restart/reload order identity, Archived at bottom in Recent).
+  - 2026-12-11 dimensions:
+    - acceptance — NEEDS_FOLLOWUP — 5: dictation covered only via registry SendToSession; 6: restart/reload tests asserted stamp/mode, not order+headings; 11: no Archived-at-bottom test
+    - non-goals — PASS — Project path unchanged; ⌘P finder reads raw sessions; stamps only from NOTE_INTERACTION, user-origin PROMPT_ACP, AnswerPermission, ResolvePlanReview, delivered SendToSession
+    - doc accuracy — PASS — README, changeset, features.json, shortcuts row, DESIGN, plugins.md, SDK copies identical, DaemonContract 45
+    - decision records — PASS — hs-decision check: 0 rules; no accepted records
+  - 2026-12-11 Progress: follow-ups closed in 0c2a514a — TestSendToSessionFrame_UserDeliveryStamps, TestInteractionStamps_SurviveDaemonRestart, e2e-real reload order+headings identity, mock e2e Archived-at-bottom; all pass.
+- **2026-12-11** — verdict: PASS; phase: —; checks: 12 passed / 0 failed / 0 followups; followups: none; one-line: every success criterion has implementing code and a passing test; non-goals untouched; docs match the code.
+  - 2026-12-11 dimensions:
+    - acceptance — PASS — criteria 1–12 each cited with code + passing test (Go -race registry/daemon, vitest, mock e2e, e2e-real recent-sort)
+    - non-goals — PASS
+    - doc accuracy — PASS
+    - decision records — PASS — no accepted records
+  - 2026-12-11 proposed records: none — the recency decision is already proposed as docs/decisions/20261210-session-recency-means-user-interaction-never-agent.md
