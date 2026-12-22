@@ -422,9 +422,9 @@ These are the defaults. Rebind any of them, and any plugin command, under **Sett
 | ⌘K / ⇧⌘K | Duplicate session / duplicate choosing the tool |
 | ⌘N | New project |
 | ⇧⌘N | New window |
-| ⌘W | Kill active session |
+| ⌘W | Kill active session (Ctrl+Shift+W on Windows and Linux, where Ctrl+W is the shell's delete-word) |
 | ⌘Z | Reopen the last closed session |
-| ⇧⌘W | Close this window |
+| ⇧⌘W | Close this window (Ctrl+Alt+Shift+W on Windows and Linux) |
 | ⌘G / ⇧⌘G | Per-project grid / all-sessions grid |
 | ⌘-click | Sidebar: add or remove a session in an ad-hoc grid (Ctrl-click on Windows and Linux) |
 | ⌘⏎ | Grid: focus the active session (single view) |

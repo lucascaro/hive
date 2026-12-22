@@ -15,6 +15,9 @@ import { test, expect, type Page } from '@playwright/test';
 // asserts a session came back is what stops that from recurring.
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+// Off macOS plain Ctrl+W belongs to the shell.
+const closeKey =
+  process.platform === 'darwin' ? 'Meta+w' : 'Control+Shift+KeyW';
 
 async function boot(page: Page) {
   await page.goto('/');
@@ -40,7 +43,7 @@ test('closing a session offers an undo banner', async ({ page }) => {
   const name = await page.evaluate(
     () => window.__hive.state?.sessions[0]?.name ?? '',
   );
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
 
   await expect(banner(page)).toBeVisible();
   await expect(banner(page)).toContainText(name);
@@ -55,7 +58,7 @@ test('the undo button brings the session back', async ({ page }) => {
     () => window.__hive.state?.sessions.length ?? 0,
   );
 
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
   await page.waitForFunction(
     (n) => (window.__hive.state?.sessions.length ?? 0) === n - 1,
     before,
@@ -78,7 +81,7 @@ test('⌘Z reopens the last closed session', async ({ page }) => {
     () => window.__hive.state?.sessions.length ?? 0,
   );
 
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
   await page.waitForFunction(
     (n) => (window.__hive.state?.sessions.length ?? 0) === n - 1,
     before,

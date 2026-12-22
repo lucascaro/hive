@@ -414,6 +414,15 @@ const APPROVED_477 = {
     (mac ? e.metaKey && !e.altKey : e.ctrlKey && e.altKey) &&
     was === null &&
     now === 'toggle-archived',
+  // W: off macOS plain Ctrl+W goes to the terminal (delete-word), and
+  // Ctrl+Shift+W closes the session instead of the window.
+  W: (s: string, e: Ev, mac: boolean, was: string | null, now: string | null) =>
+    !mac &&
+    s === 'app' &&
+    /^w$/i.test(e.key) &&
+    (e.shiftKey
+      ? was === 'close-window' && now === 'close-session'
+      : was === 'close-session' && now === null),
   M: (
     s: string,
     _e: Ev,
@@ -430,7 +439,7 @@ describe('key bindings vs the pre-478 matchers', () => {
   const seen: Record<
     keyof typeof APPROVED | keyof typeof APPROVED_477,
     number
-  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0 };
+  > = { A: 0, AR: 0, B: 0, C: 0, D: 0, F: 0, H: 0, M: 0, N: 0, R: 0, W: 0 };
   const unexpected: string[] = [];
 
   for (const mac of [true, false]) {
@@ -471,6 +480,7 @@ describe('key bindings vs the pre-478 matchers', () => {
     expect(seen.M).toBeGreaterThan(0);
     expect(seen.N).toBeGreaterThan(0);
     expect(seen.R).toBeGreaterThan(0);
+    expect(seen.W).toBeGreaterThan(0);
   });
 
   it('pins one representative cell per delta', () => {
