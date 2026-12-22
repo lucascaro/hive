@@ -143,6 +143,7 @@ func TestControlClientCountTracksRealConnections(t *testing.T) {
 // render a dialog, so counting it would let the registry park a
 // question nothing can answer.
 func TestSessionModeIsNotCountedAsAControlClient(t *testing.T) {
+	skipOnWindows(t)
 	f := newTokenFixture(t)
 	c := helloOn(t, f.d.EventSocketPath(), wire.ModeSession, f.worker.ID, sessionToken(f.d, f.worker.ID))
 	defer c.Close()
