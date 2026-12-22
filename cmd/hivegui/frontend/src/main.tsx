@@ -312,7 +312,10 @@ flushSync(() => createRoot(mustEl('react-root')).render(<App />));
 // first STALL after boot also quantifies the slow-startup hang.
 (function startFreezeHeartbeat() {
   const NOMINAL_MS = 1000;
-  const ALIVE_EVERY = 3; // ~every 3s — tight enough to watch a mem/gap ramp
+  // About once a minute. Every 3s filled the 8 MB log with nothing else in
+  // a few days, rotating out the lines a bug report needs. Stalls are
+  // logged when they happen, whatever this is.
+  const ALIVE_EVERY = 60;
   let last = (() => {
     try {
       return performance.now();
