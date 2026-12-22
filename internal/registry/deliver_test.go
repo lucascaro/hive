@@ -249,13 +249,21 @@ func nextKind(t *testing.T, ch Listener, kind string, within time.Duration) (wir
 	}
 }
 
+// bellSet reads the bell under r.mu, as List does: an ACP session's reader
+// goroutine updates the same entry, so a bare Info() is a data race.
+func bellSet(r *Registry, id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[id].Info().NotifyWhenIdle
+}
+
 func arm(t *testing.T, r *Registry, id string) {
 	t.Helper()
 	on := true
 	if _, err := r.Update(wire.UpdateSessionReq{SessionID: id, NotifyWhenIdle: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if !r.Get(id).Info().NotifyWhenIdle {
+	if !bellSet(r, id) {
 		t.Fatal("session did not arm")
 	}
 }
@@ -279,7 +287,7 @@ func TestNotifyWhenIdleFiresOnce(t *testing.T) {
 	if info.NotifyWhenIdle {
 		t.Error("the ping still reports the bell as armed")
 	}
-	if r.Get(e.ID).Info().NotifyWhenIdle {
+	if bellSet(r, e.ID) {
 		t.Error("the flag did not clear")
 	}
 	// A second working -> idle must not ping again.
@@ -303,7 +311,7 @@ func TestNotifyWhenIdleIgnoresIdleToIdle(t *testing.T) {
 	if _, ok := nextKind(t, ch, wire.SessionEventIdlePing, 200*time.Millisecond); ok {
 		t.Fatal("pinged without the session ever working")
 	}
-	if !r.Get(e.ID).Info().NotifyWhenIdle {
+	if !bellSet(r, e.ID) {
 		t.Error("an idle -> idle sample disarmed the bell")
 	}
 	_ = sess
@@ -343,7 +351,7 @@ func TestArmingADeadSessionIsIgnored(t *testing.T) {
 	if _, err := r.Update(wire.UpdateSessionReq{SessionID: e.ID, NotifyWhenIdle: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if r.Get(e.ID).Info().NotifyWhenIdle {
+	if bellSet(r, e.ID) {
 		t.Error("armed a bell on a session with no process")
 	}
 }

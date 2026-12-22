@@ -77,6 +77,14 @@ async function crash(w: World, boot = 'boot-1', deps: AgentDeps = {}): Promise<W
 
 const row = (w: World, key = 'a'): Row => rowOf(w.h, w.id, key) as Row;
 const running = (w: World, key = 'a'): Promise<void> => waitFor(() => rowOf(w.h, w.id, key)?.state === 'running' && rowOf(w.h, w.id, key)?.prompt_id !== undefined, `${key} to be running with a turn`);
+/**
+ * The session is made and has reported itself ready. The sim sends that report on the turn of the loop after it makes the session, so a test that
+ * went on from the session alone could have the state it sets next overwritten by it.
+ */
+const made = async (w: World): Promise<void> => {
+  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await tick();
+};
 const done = (w: World): Promise<void> => waitFor(() => runState(w.h, w.id) === 'done', 'the run to finish');
 
 /** Ends the turn of the session with a result, as the agent would. */
@@ -656,7 +664,7 @@ function creating(extra: Partial<SimOptions> = {}): World {
 
 test('orphan adoption: a session made for a node the engine never recorded is taken over, not duplicated', async () => {
   const w = creating();
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   assert.equal(row(w).state, 'pending', 'the row never saw the ack');
   const w2 = await crash(w);
   try {
@@ -674,7 +682,7 @@ test('orphan adoption: a session made for a node the engine never recorded is ta
 
 test('orphan adoption: two candidates are both removed and the node starts a fresh session, still on its first attempt', async () => {
   const w = creating();
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   // Another launch of the same node made a second one (a retry that overlapped).
   const extra = w.sim.sessions[0];
   const twin = Object.assign(Object.create(Object.getPrototypeOf(extra)), extra, { id: 'sx' });
@@ -693,7 +701,7 @@ test('orphan adoption: two candidates are both removed and the node starts a fre
 
 test('orphan adoption: a session in another worktree is not taken over', async () => {
   const w = creating();
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   w.sim.sessions[0].worktree_path = '/somewhere/else';
   const w2 = await crash(w);
   try {
@@ -757,7 +765,7 @@ test('orphan scan: a finished run is not active, so its leftover sessions are le
 
 test('orphan adoption: a session that cannot be removed keeps its node from launching in the same worktree', async () => {
   const w = creating({ killFails: true });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const twin = Object.assign(Object.create(Object.getPrototypeOf(w.sim.sessions[0])), w.sim.sessions[0], { id: 'sx' });
   w.sim.sessions.push(twin);
   const w2 = await crash(w);
@@ -870,7 +878,7 @@ test('reconnect: nodes whose turn is running are picked up on the new connection
 test('reconnect: a launch whose request was rejected by the lost connection does not fail its node; the session it made is adopted', async () => {
   let lose: (e: Error) => void = () => {};
   const w = world(one(), { holdCreate: new Promise<void>((_, rej) => (lose = rej)) });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   w.h.engine.disconnect();
   lose(new Error('hive: connection closed')); // what the SDK does to every pending request
   await tick();
@@ -968,7 +976,7 @@ test('a stale launch\'s kill lands before the retried attempt re-attaches the wo
 test('the orphan removal does not try again once the connection is lost', async () => {
   let cut: () => void = () => {};
   const w = world(one(), { holdCreate: never(), killFails: true, onKill: () => cut() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const twin = Object.assign(Object.create(Object.getPrototypeOf(w.sim.sessions[0])), w.sim.sessions[0], { id: 'sx' });
   w.sim.sessions.push(twin);
   w.h.engine.disconnect();
@@ -1164,7 +1172,7 @@ test('cancel is refused during the reap of a check, before any agent is read, so
 
 test('a session that was prompted is left alone by the orphan scan: not adopted, not killed', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const old = w.sim.sessions[0];
   old.begin(`plugin:workflows/workflow:${w.id}`, 'a turn of the cancelled run'); // it has a turn, perhaps still running
   const w2 = await crash(w);
@@ -1246,7 +1254,7 @@ test('a connection lost while a check is reaped: the startup scan of the agents 
 
 test('an orphan whose transcript cannot be read keeps its node from launching beside it', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   w.h.engine.disconnect();
   w.h.close();
   const hive = new FakeHive();
@@ -1268,7 +1276,7 @@ test('an orphan whose transcript cannot be read keeps its node from launching be
 
 test('a session that gets a turn between its read and its removal is not killed', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const twin = Object.assign(Object.create(Object.getPrototypeOf(w.sim.sessions[0])), w.sim.sessions[0], { id: 'sx' });
   w.sim.sessions.push(twin);
   w.h.engine.disconnect();
@@ -1345,7 +1353,7 @@ test('a run that ends inside the orphan scan keeps no orphan: a later retry does
 
 test('an adopted session that has a conversation by the time it would be prompted is not prompted into, and its node does not start beside it', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   w.h.engine.disconnect();
   w.h.close();
@@ -1373,7 +1381,7 @@ test('an adopted session that has a conversation by the time it would be prompte
 
 test('a session with an earlier conversation but no turn since its agent started (prompt id 0, replayed items) is not adopted', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   sess.users = [{ id: 5, origin: 'replayed', text: 'what the user said before the restart' }]; // revived: counters restarted, history replayed
   const w2 = await crash(w);
@@ -1481,7 +1489,7 @@ test('run.retry says `recovering` when the engine is disconnected or reading, wh
 
 test('an adopted session that is dead (with a conversation) by the time it is looked at is never killed: the node makes a session beside it', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   w.h.engine.disconnect();
   w.h.close();
@@ -1531,7 +1539,7 @@ test('run.retry received while the engine is disconnected is refused before the 
 /** A node whose CREATE ack the engine never saw, with a session in the daemon's list; `shape` says what the daemon holds for it. */
 async function leftover(shape: (s: SimSession) => void, deps: AgentDeps = {}): Promise<{ w: World; w2: World }> {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   shape(w.sim.sessions[0]);
   return { w, w2: await crash(w, 'boot-1', deps) };
 }
@@ -1583,7 +1591,7 @@ test('a second pass finds a user turn on a session the first pass adopted: the l
   let open: () => void = () => {};
   const gate = new Promise<void>((r) => (open = r));
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   w.h.engine.disconnect();
   w.h.close();
@@ -1609,7 +1617,7 @@ test('a second pass finds a user turn on a session the first pass adopted: the l
 
 test('an adopted session in another worktree is not killed from a connection the launch no longer belongs to', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   sess.worktree_path = '/somewhere/else'; // healthy and never prompted, but not in the node's worktree: it would be removed after its read
   w.h.engine.disconnect();
@@ -1643,7 +1651,7 @@ test('an adopted session in another worktree is not killed from a connection the
 
 test('an adopted session that gains replayed history (prompt id still 0) before it is prompted is not prompted into', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   w.h.engine.disconnect();
   w.h.close();
@@ -1673,7 +1681,7 @@ test('an adopted session that gains replayed history (prompt id still 0) before 
 /** A leftover session `hived` has just restarted around: its transcript is empty whatever it held, and `info` says how far its revival is. */
 async function leftoverState(info: Record<string, unknown>, settleWaitMs = 80): Promise<{ w: World; h: Harness }> {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   sess.begin(`plugin:workflows/workflow:${w.id}`, 'the user\'s conversation'); // it holds a conversation...
   w.h.engine.disconnect();
@@ -1740,7 +1748,7 @@ test('a leftover session that finishes reviving while it is waited for is then r
 
 test('a session that is read as never prompted but is being revived or dead by the time it would be removed is not killed', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const twin = Object.assign(Object.create(Object.getPrototypeOf(w.sim.sessions[0])), w.sim.sessions[0], { id: 'sx' });
   w.sim.sessions.push(twin);
   w.h.engine.disconnect();
@@ -1767,7 +1775,7 @@ test('a session that is read as never prompted but is being revived or dead by t
 
 test('an adopted session that is back to starting when the launch looks at it is not prompted into and not killed', async () => {
   const w = world(one(), { holdCreate: never() });
-  await waitFor(() => w.sim.sessions.length === 1, 'the session to be made');
+  await made(w);
   const sess = w.sim.sessions[0];
   w.h.engine.disconnect();
   w.h.close();
