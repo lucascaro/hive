@@ -65,6 +65,10 @@ type updateState struct {
 	// the identity check on Latest cannot see a channel or source-repo
 	// change, because those can leave Latest looking untouched.
 	gen int
+	// settings is what `last` and `bundle` belong to, nil until first
+	// read. Another window can change update.json, so it is compared with
+	// the file; see syncUpdateSettings.
+	settings *UpdateSettings
 }
 
 // rememberCheck records a check result and returns the effective state
@@ -80,6 +84,11 @@ func (a *App) rememberCheck(info UpdateInfo) UpdateInfo {
 	info = withUpdateCapability(info)
 	a.update.mu.Lock()
 	defer a.update.mu.Unlock()
+	return a.rememberCheckLocked(info)
+}
+
+// rememberCheckLocked is rememberCheck for a caller holding update.mu.
+func (a *App) rememberCheckLocked(info UpdateInfo) UpdateInfo {
 	if a.update.busy {
 		// A check that lands mid-staging must not rewind the button
 		// from "Updating…" back to "Update".
@@ -115,6 +124,12 @@ func (a *App) rememberCheck(info UpdateInfo) UpdateInfo {
 func (a *App) forgetUpdateState() {
 	a.update.mu.Lock()
 	defer a.update.mu.Unlock()
+	a.forgetUpdateStateLocked()
+}
+
+// forgetUpdateStateLocked is forgetUpdateState for a caller holding
+// update.mu.
+func (a *App) forgetUpdateStateLocked() {
 	a.update.last = UpdateInfo{}
 	a.update.bundle = ""
 	a.update.stagedFor = ""
@@ -156,6 +171,7 @@ func (a *App) setStage(stage, message string) {
 // Nothing is downloaded or built until this is called — the periodic
 // check only ever reports.
 func (a *App) StartUpdate() error {
+	a.syncUpdateSettings()
 	a.update.mu.Lock()
 	if a.update.busy {
 		a.update.mu.Unlock()
@@ -283,6 +299,7 @@ func (e *buildError) Unwrap() error { return e.err }
 // swap that fails leaves the user looking at a working window running
 // the old build rather than a half-replaced app.
 func (a *App) ApplyUpdateAndRestart() error {
+	a.syncUpdateSettings()
 	a.update.mu.Lock()
 	bundle := a.update.bundle
 	busy := a.update.busy

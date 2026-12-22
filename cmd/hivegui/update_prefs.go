@@ -6,10 +6,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/lucascaro/hive/internal/statedir"
 )
@@ -149,12 +151,95 @@ func (a *App) SaveUpdateSettings(s UpdateSettings) error {
 	// on its Check for updates button from the check just forgotten;
 	// without an event it would keep it until the next 6h poll, pointing
 	// at an update nothing backs any more. Idle with an empty UpdateInfo
-	// clears the dot and raises no banner. Only in THIS window: each
-	// window is its own process with its own update state, so the others
-	// keep theirs until their next poll (#438).
-	if prevErr != nil || prev != s {
-		a.forgetUpdateState()
+	// clears the dot and raises no banner. Other windows are separate
+	// processes; each does the same when it sees the file change
+	// (startUpdateSettingsWatch).
+	a.adoptUpdateSettings(s, prevErr != nil || prev != s)
+	return nil
+}
+
+// adoptUpdateSettings records s as the settings this window's update
+// state belongs to, and forgets that state if it came from different ones
+// (or if force is set). It returns the resulting generation.
+func (a *App) adoptUpdateSettings(s UpdateSettings, force bool) int {
+	a.update.mu.Lock()
+	changed := force || (a.update.settings != nil && *a.update.settings != s)
+	a.update.settings = &s
+	if changed {
+		a.forgetUpdateStateLocked()
+	}
+	gen := a.update.gen
+	a.update.mu.Unlock()
+	if changed {
 		a.setStage(StageIdle, "")
 	}
-	return nil
+	return gen
+}
+
+// syncUpdateSettings picks up a change another window made to update.json.
+// It reports false when the file could not be read; the state is then left
+// alone, since a bad file does not say what the user wants.
+func (a *App) syncUpdateSettings() bool {
+	s, err := loadUpdateSettings()
+	if err != nil {
+		return false
+	}
+	a.adoptUpdateSettings(s, false)
+	return true
+}
+
+// updateSettingsPollInterval is how soon a window notices that another one
+// changed the update settings. StartUpdate and ApplyUpdateAndRestart check
+// for themselves, so this only bounds how long a stale dot stays visible.
+const updateSettingsPollInterval = 5 * time.Second
+
+// updateSettingsStamp identifies a version of update.json without opening
+// it. A missing file is the zero stamp.
+type updateSettingsStamp struct {
+	mod  time.Time
+	size int64
+}
+
+func statUpdateSettings() updateSettingsStamp {
+	fi, err := os.Stat(updateSettingsPath())
+	if err != nil {
+		return updateSettingsStamp{}
+	}
+	return updateSettingsStamp{mod: fi.ModTime(), size: fi.Size()}
+}
+
+// startUpdateSettingsWatch keeps this window in step with update settings
+// saved in another window (#438).
+//
+// It watches the shared file rather than relaying a command through hived:
+// a new command would need a DaemonContract bump, which costs every user
+// their running sessions. It polls the file's stamp and reads it only
+// after a change, because on Windows an open reader can make another
+// window's rename over the file fail.
+func (a *App) startUpdateSettingsWatch(ctx context.Context) {
+	seen := statUpdateSettings()
+	a.syncUpdateSettings()
+	go func() {
+		t := time.NewTicker(updateSettingsPollInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				seen = a.pollUpdateSettings(seen)
+			}
+		}
+	}()
+}
+
+// pollUpdateSettings syncs if update.json is no longer the version seen,
+// and returns the version now seen. An unreadable file is retried on the
+// next poll.
+func (a *App) pollUpdateSettings(seen updateSettingsStamp) updateSettingsStamp {
+	now := statUpdateSettings()
+	if now == seen || !a.syncUpdateSettings() {
+		return seen
+	}
+	return now
 }

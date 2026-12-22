@@ -262,6 +262,7 @@ func (a *App) startup(ctx context.Context) {
 	// Windows this is a no-op. In a goroutine because it touches the
 	// filesystem and nothing downstream waits on it.
 	go pruneRenamedAside()
+	a.startUpdateSettingsWatch(ctx)
 	a.startUpdateCheckLoop(ctx)
 	// The dictation box (spec 575); a no-op where the GUI does not host one.
 	a.startDictation()
