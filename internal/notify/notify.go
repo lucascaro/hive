@@ -17,7 +17,8 @@ package notify
 //   - darwin: surfaces back to SetActivationHandler when the user clicks
 //     the notification, and dedupes repeated notifications with the same
 //     id at the OS level.
-//   - linux/windows: currently advisory only.
+//   - windows: surfaces back to SetActivationHandler on a click.
+//   - linux: currently advisory only.
 //
 // Errors from the underlying platform mechanism are returned but
 // callers should treat notifications as best-effort.
@@ -26,9 +27,9 @@ func Notify(title, subtitle, body, tag string) error {
 }
 
 // SetActivationHandler registers a callback fired when the user
-// activates (clicks) a notification. Only darwin can deliver such an
-// event, so only darwin stores the callback; elsewhere this is a
-// genuine no-op and the handler is never held.
+// activates (clicks) a notification. It may run on any thread. Linux
+// cannot deliver such an event, so there this is a genuine no-op and
+// the handler is never held.
 //
 // The storage lives behind a platform-suffixed setActivationHandler
 // rather than in a shared var, per golden principle 3. When the var

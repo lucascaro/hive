@@ -182,7 +182,7 @@ func (a *App) installMenu(m *menu.Menu) {
 // Notify fires a native OS notification. Wails' webview lacks the HTML5
 // Notification API on macOS (WKWebView), so the frontend calls into Go
 // instead. tag round-trips back to the frontend via the "bell-click"
-// Wails event when the user clicks the notification (darwin only).
+// Wails event when the user clicks the notification (not on Linux).
 // Errors are logged but not surfaced — notifications are best-effort UX.
 // SetClipboardText writes text to the system clipboard.
 //
@@ -248,11 +248,15 @@ func (a *App) startup(ctx context.Context) {
 	}
 	// Click on a notification → ObjC delegate has already called
 	// [NSApp activateIgnoringOtherApps:YES] to bring Hive forward.
-	// We just need to tell the frontend which session to switch to.
-	// Do it from a goroutine so the cgo callback returns immediately
-	// and we don't risk reentering Wails on the AppKit thread.
+	// Windows does not raise the window for us, so raiseWindow does.
+	// Then tell the frontend which session to switch to.
+	// Do it from a goroutine so the cgo or COM callback returns
+	// immediately and we don't risk reentering Wails on that thread.
 	notify.SetActivationHandler(func(tag string) {
-		go wruntime.EventsEmit(ctx, "bell-click", tag)
+		go func() {
+			raiseWindow(ctx)
+			wruntime.EventsEmit(ctx, "bell-click", tag)
+		}()
 	})
 	go a.persistGeometryLoop(ctx)
 	// Sweep the images a previous in-place update had to leave behind.
