@@ -94,6 +94,24 @@ import { LogFrontend } from '../bridge.js';
 const WEBGL_LOSS_STORM_MAX = 3;
 const WEBGL_LOSS_STORM_WINDOW_MS = 10000;
 
+// xterm shares one glyph atlas between all terminals with the same font
+// and theme. When the GPU process dies, the atlas's 2D canvases come back
+// blank, but xterm still believes every glyph is drawn: a restored tile
+// re-joins the atlas its neighbours still hold, and only characters never
+// seen before show up. Clearing the atlas re-draws them.
+//
+// Every tile is refreshed, not just the restored one, because clearing
+// moves glyphs that the other tiles' cells point at. Deferred so that
+// xterm's own restore handler, which runs after ours, has finished.
+let repaintTimer = 0;
+function repaintAllRenderers() {
+  if (repaintTimer) return;
+  repaintTimer = window.setTimeout(() => {
+    repaintTimer = 0;
+    for (const st of allTerms()) st._refreshRenderer?.();
+  }, 0);
+}
+
 // Best-effort disk log — the webview console is /dev/null under
 // LaunchServices, so renderer/freeze evidence has nowhere else to land.
 function feLog(msg: string) {
@@ -241,6 +259,7 @@ export class SessionTerm {
   _webglLoss?: WebglLossState;
   _dprWatcher: { teardown(): void } | null = null;
   _onVisibility: (() => void) | null = null;
+  _onContextRestored: (() => void) | null = null;
 
   // Attach / geometry.
   _pendingAttach = false;
@@ -1138,6 +1157,9 @@ export class SessionTerm {
       reattach: () => this._attachWebgl(),
       refresh: () => this.term.refresh(0, this.term.rows - 1),
     });
+    // The fresh addon may have joined an atlas another tile kept alive
+    // through the same GPU reset, so it can be blank too.
+    if (reattached) repaintAllRenderers();
     // reattached=false means we just fell back to the DOM renderer — its
     // char metrics differ from WebGL's, so the next fit can shift cols
     // and fire a replay no user action explains. Logging it lets the
@@ -1184,6 +1206,20 @@ export class SessionTerm {
         this._refreshRenderer();
     };
     document.addEventListener('visibilitychange', this._onVisibility);
+
+    // GPU process death (driver reset): the browser restores the context
+    // and xterm re-initializes itself without telling us, but the shared
+    // glyph atlas comes back blank. See repaintAllRenderers. The event
+    // does not bubble, so listen in the capture phase.
+    this._onContextRestored = () => {
+      feLog(`webgl-context-restored id=${this.info.id}`);
+      repaintAllRenderers();
+    };
+    this.body.addEventListener(
+      'webglcontextrestored',
+      this._onContextRestored,
+      true,
+    );
   }
 
   setInfo(info: SessionInfo) {
@@ -1706,6 +1742,14 @@ export class SessionTerm {
     }
     if (this._onVisibility) {
       document.removeEventListener('visibilitychange', this._onVisibility);
+    }
+    if (this._onContextRestored) {
+      this.body.removeEventListener(
+        'webglcontextrestored',
+        this._onContextRestored,
+        true,
+      );
+      this._onContextRestored = null;
     }
     if (this._onWindowMouseUp) {
       window.removeEventListener('mouseup', this._onWindowMouseUp, true);

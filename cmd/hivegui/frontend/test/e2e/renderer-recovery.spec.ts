@@ -102,4 +102,74 @@ test.describe('renderer context-loss recovery', () => {
       `console errors:\n${consoleErrors.join('\n')}`,
     ).toEqual([]);
   });
+
+  // A GPU process death (driver reset) restores every context by itself,
+  // but blanks the glyph atlas the terminals share. Headless Chromium
+  // can't lose the process on demand, so do both halves by hand: lose and
+  // restore the contexts, and wipe every 2D canvas in between.
+  test('text comes back after a GPU reset with several sessions open', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen = new Set<HTMLCanvasElement>();
+      const orig = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        ...args: unknown[]
+      ) {
+        if (args[0] === '2d') seen.add(this);
+        return Reflect.apply(orig, this, args);
+      } as typeof orig;
+      (window as unknown as { __canvases2d: typeof seen }).__canvases2d = seen;
+    });
+    // Three, because the first terminal can be built before the web font
+    // loads and then has an atlas of its own; s2 and s3 share one.
+    await bootWithSessions(page, 3);
+    await waitForHelperFocus(page);
+    for (const name of ['s2', 's3'])
+      await page.locator('#projects').getByText(name, { exact: true }).click();
+    await page.evaluate(() => {
+      for (const s of window.__hive.state?.sessions ?? [])
+        window.__hive.emit(
+          'pty:data',
+          s.id,
+          btoa('The quick brown fox jumps over the lazy dog'),
+        );
+    });
+    await page.waitForTimeout(500);
+
+    const tile = page.locator('.term-host.visible .xterm-screen').first();
+    const terms = await page.locator('.term-host .xterm canvas').count();
+    test.skip(terms < 3, 'WebGL renderer not active in this Chromium build');
+
+    const before = await tile.screenshot();
+    const lost = await page.evaluate(async () => {
+      const exts = [
+        ...document.querySelectorAll<HTMLCanvasElement>(
+          '.term-host .xterm canvas',
+        ),
+      ]
+        .map((c) => c.getContext('webgl2')?.getExtension('WEBGL_lose_context'))
+        .filter((e) => !!e);
+      for (const e of exts) e.loseContext();
+      await new Promise((r) => setTimeout(r, 50));
+      const all = (
+        window as unknown as { __canvases2d: Set<HTMLCanvasElement> }
+      ).__canvases2d;
+      for (const c of all)
+        c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+      let restored = 0;
+      document.addEventListener('webglcontextrestored', () => restored++, true);
+      for (const e of exts) e.restoreContext();
+      while (restored < exts.length)
+        await new Promise((r) => setTimeout(r, 20));
+      // Long enough for the repaint to reach the screen: comparing sooner
+      // can match the frame from before the reset.
+      await new Promise((r) => setTimeout(r, 500));
+      return exts.length;
+    });
+    expect(lost).toBeGreaterThanOrEqual(3);
+
+    expect((await tile.screenshot()).equals(before)).toBe(true);
+  });
 });

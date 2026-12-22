@@ -306,6 +306,8 @@ export interface SearchHit {
 export type AttachOutcome = 'attached' | 'deferred' | 'failed';
 
 export interface TermTile extends ReplayFlags {
+  // Optional because the DOM-test stubs omit it.
+  _refreshRenderer?(): void;
   host: HTMLElement;
   // The chrome mount points. components/TileChrome.tsx portals the
   // header's children into `header` and the overlays into `overlays`;
