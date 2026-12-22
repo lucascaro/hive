@@ -353,7 +353,7 @@ func verifyWorktreeLink(ctx context.Context, root, path string) error {
 	if err != nil {
 		return err
 	}
-	common := ResolvePath(strings.TrimSpace(string(out)))
+	common := ResolvePath(absCommonDir(root, out))
 	admin = ResolvePath(admin)
 	if filepath.Dir(admin) != filepath.Join(common, "worktrees") {
 		return bad(".git points outside the repository's worktree admin dir")

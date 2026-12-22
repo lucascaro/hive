@@ -19,8 +19,8 @@ import (
 	"github.com/lucascaro/hive/internal/proc"
 )
 
-// ErrGitUnsupported: the installed git is one whose hook behaviour the
-// workflow paths cannot prove they suppress.
+// ErrGitUnsupported: the installed git is too old for the workflow paths,
+// or one whose hook behaviour they cannot prove they suppress.
 var ErrGitUnsupported = errors.New("worktree: this git version is not supported for workflow worktrees")
 
 // Config-defined hooks (hook.<name>.command) arrived in git 2.54 and run
@@ -29,7 +29,14 @@ var ErrGitUnsupported = errors.New("worktree: this git version is not supported 
 // is verified (TestSafeGit_ConfigHooksDoNotRun) on 2.55. Before 2.54
 // there are no config hooks to suppress; 2.54 is the one release in
 // between whose event-level disable is unproven, so it is refused.
+//
+// `worktree list -z`, which FindBranchWorktree needs to read a path that
+// holds a newline safely, arrived in 2.36. Before that every workflow
+// worktree fails on it, so say why instead of passing on git's usage text.
 func checkGitVersion(major, minor int) error {
+	if major < 2 || major == 2 && minor < 36 {
+		return fmt.Errorf("%w: git %d.%d is too old; use git 2.36 or newer (but not 2.54)", ErrGitUnsupported, major, minor)
+	}
 	if major == 2 && minor == 54 {
 		return fmt.Errorf("%w: git 2.54 runs config-defined hooks that cannot be turned off here; use git 2.55 or newer (or 2.53 or older)", ErrGitUnsupported)
 	}
