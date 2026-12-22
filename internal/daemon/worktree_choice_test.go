@@ -143,48 +143,23 @@ func TestControlClientCountTracksRealConnections(t *testing.T) {
 // render a dialog, so counting it would let the registry park a
 // question nothing can answer.
 func TestSessionModeIsNotCountedAsAControlClient(t *testing.T) {
-	d := newFrameTestDaemon(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	skipOnWindows(t)
+	f := newTokenFixture(t)
+	c := helloOn(t, f.d.EventSocketPath(), wire.ModeSession, f.worker.ID, sessionToken(f.d, f.worker.ID))
+	defer c.Close()
 
-	d.mu.Lock()
-	if d.clients == nil {
-		d.clients = make(map[net.Conn]struct{})
+	// The assertion is "it was accepted and still not counted". A client is
+	// counted before its WELCOME is sent, so the count is final once that
+	// arrives. The token matters: without it the HELLO is refused, and a
+	// refused connection is never counted whatever its mode.
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var w wire.Welcome
+	if ft, err := wire.ReadJSON(c, &w); err != nil || ft != wire.FrameWelcome {
+		t.Fatalf("handshake: %s %v, want WELCOME", ft, err)
 	}
-	d.mu.Unlock()
-
-	server, client := net.Pipe()
-	defer client.Close()
-	go d.serve(ctx, server)
-	if err := wire.WriteJSON(client, wire.FrameHello, wire.Hello{
-		Mode: wire.ModeSession, Version: wire.PROTOCOL_VERSION,
-	}); err != nil {
-		t.Fatalf("write HELLO: %v", err)
-	}
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			if _, err := client.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
-
-	// The assertion is "it was served and still not counted", so wait
-	// for proof it was served: serve() registers every connection in
-	// d.clients regardless of mode. Asserting the count alone would
-	// pass just as well if the HELLO had never been read.
-	waitFor(t, 2*time.Second, func() bool {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return len(d.clients) > 0
-	})
-	d.mu.Lock()
-	served, got := len(d.clients), d.controlClients
-	d.mu.Unlock()
-	if served == 0 {
-		t.Fatal("the session-mode connection was never served, so the count below proves nothing")
-	}
+	f.d.mu.Lock()
+	got := f.d.controlClients
+	f.d.mu.Unlock()
 	if got != 0 {
 		t.Errorf("ModeSession must not count as a client that can answer a dialog; got %d", got)
 	}
