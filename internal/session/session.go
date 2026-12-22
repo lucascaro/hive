@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
@@ -702,9 +703,20 @@ func cmdExeEscape(argv []string) string {
 	return string(out)
 }
 
+// defaultShell is the shell of a session that names none. On Windows that
+// is PowerShell 7, then Windows PowerShell, then cmd.exe, the order Windows
+// Terminal prefers them in. Agent commands do not come through here: Start
+// always wraps those in cmd.exe.
 func defaultShell() string {
 	if s := os.Getenv("SHELL"); s != "" {
 		return s
+	}
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{"pwsh.exe", "powershell.exe"} {
+			if p, err := exec.LookPath(name); err == nil {
+				return p
+			}
+		}
 	}
 	if s := os.Getenv("ComSpec"); s != "" {
 		return s
