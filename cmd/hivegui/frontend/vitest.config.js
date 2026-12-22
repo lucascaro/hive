@@ -51,6 +51,9 @@ export default defineConfig({
           name: 'dom',
           include: ['test/dom/**/*.test.{js,ts,tsx}'],
           environment: 'jsdom',
+          // Node 25 and later define a localStorage global of their own, which
+          // is undefined without --localstorage-file and hides jsdom's.
+          execArgv: ['--no-experimental-webstorage'],
           // Registers @testing-library/jest-dom's matchers (toHaveClass,
           // toBeVisible, …) for the React Testing Library suites the UI
           // rewrite adds. Harmless for the existing imperative tests.
