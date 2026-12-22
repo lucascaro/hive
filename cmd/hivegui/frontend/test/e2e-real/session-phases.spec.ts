@@ -13,7 +13,9 @@ import { test, expect, type Page } from '@playwright/test';
 // into either window.
 
 const WS_URL = process.env.WS_BRIDGE_URL;
-const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+// Off macOS plain Ctrl+W belongs to the shell.
+const closeKey =
+  process.platform === 'darwin' ? 'Meta+w' : 'Control+Shift+KeyW';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript((url) => {
@@ -129,7 +131,7 @@ test('a real session is announced while starting, settles to ready, and closes c
   const before = await page.evaluate(
     () => window.__hive_state?.sessions.length ?? 0,
   );
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
   await expect
     .poll(
       () => page.evaluate(() => window.__hive_state?.sessions.length ?? 0),

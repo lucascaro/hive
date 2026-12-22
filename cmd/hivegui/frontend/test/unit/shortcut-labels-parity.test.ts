@@ -25,6 +25,9 @@ const REKEYED_544 = {
     'duplicate-session': 'Ctrl+K',
     'duplicate-session-choose-tool': 'Ctrl+Shift+K',
     'command-palette': 'Ctrl+Shift+P',
+    // Plain Ctrl+W is the shell's delete-word.
+    'close-session': 'Ctrl+Shift+W',
+    'close-window': 'Ctrl+Alt+Shift+W',
   },
 } as const;
 const FINDER_ROW_544 = {
@@ -67,6 +70,10 @@ function expectedGroups(name: 'mac' | 'other', groups: Group[]): Group[] {
     'Duplicate session (choose tool)':
       REKEYED_544[name]['duplicate-session-choose-tool'],
     'Command palette': REKEYED_544[name]['command-palette'],
+    ...(name === 'other' && {
+      'Close session': REKEYED_544.other['close-session'],
+      'Close window': REKEYED_544.other['close-window'],
+    }),
   };
   const out = groups.map((g) => ({
     ...g,

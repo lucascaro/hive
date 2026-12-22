@@ -14,6 +14,9 @@ import { test, expect, type Page } from '@playwright/test';
 // cleanup seconds later.
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+// Off macOS plain Ctrl+W belongs to the shell.
+const closeKey =
+  process.platform === 'darwin' ? 'Meta+w' : 'Control+Shift+KeyW';
 
 async function boot(page: Page) {
   await page.goto('/');
@@ -126,7 +129,7 @@ test('closing the active session moves focus immediately, before it is removed',
     () => window.__hive_state?.activeId ?? null,
   );
   expect(activeId).toBeTruthy();
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
 
   // Focus moves on the `closing` event, well before `removed` lands.
   await expect

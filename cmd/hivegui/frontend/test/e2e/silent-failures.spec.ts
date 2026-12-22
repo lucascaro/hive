@@ -10,6 +10,9 @@ import { test, expect, type Page } from '@playwright/test';
 // Wails-mock's window.__hive.failNext?.(method, message).
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+// Off macOS plain Ctrl+W belongs to the shell.
+const closeKey =
+  process.platform === 'darwin' ? 'Meta+w' : 'Control+Shift+KeyW';
 
 async function boot(page: Page) {
   await page.goto('/');
@@ -59,7 +62,7 @@ test('failed KillSession shows an error and the session survives', async ({
   await boot(page);
   await page.evaluate(() => window.__hive.failNext?.('KillSession', 'boom'));
 
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
 
   const status = page.locator('#status');
   await expect(status).toHaveClass(/error/);
@@ -137,7 +140,7 @@ test('error flash auto-reverts to the persistent status', async ({ page }) => {
   await page.evaluate(() =>
     window.__hive.failNext?.('KillSession', 'transient'),
   );
-  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(closeKey);
   await expect(page.locator('#status-text')).toHaveText(/close failed/);
   // FLASH_ERROR_MS is 6s — after expiry the persistent slot (the
   // active session's name) returns.

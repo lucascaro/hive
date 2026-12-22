@@ -196,6 +196,27 @@ describe('layout spellings of an overridden default', () => {
   });
 });
 
+// Ctrl+W is delete-word in a shell, so off macOS it must reach the terminal.
+describe('close chords', () => {
+  const w = (o: Partial<KeyboardEvent>) =>
+    key(o.shiftKey ? 'W' : 'w', { code: 'KeyW', ...o });
+  it('leave plain Ctrl+W to the terminal off macOS', () => {
+    expect(runs({}, w({ ctrlKey: true }), false)).toBeUndefined();
+    expect(runs({}, w({ ctrlKey: true, shiftKey: true }), false)).toBe(
+      'close-session',
+    );
+    expect(
+      runs({}, w({ ctrlKey: true, altKey: true, shiftKey: true }), false),
+    ).toBe('close-window');
+  });
+  it('are unchanged on macOS', () => {
+    expect(runs({}, w({ metaKey: true }), true)).toBe('close-session');
+    expect(runs({}, w({ metaKey: true, shiftKey: true }), true)).toBe(
+      'close-window',
+    );
+  });
+});
+
 // Spec 608: the sidebar's Archived section. ⇧⌘A on macOS; elsewhere the
 // Alt joins, because Ctrl+Shift+A is the terminal's (RESERVED_CHORDS).
 describe('toggle-archived default chord', () => {

@@ -181,8 +181,17 @@ export const DEFAULT_APP_BINDINGS: readonly Binding[] = [
   { keys: 'Mod+Shift+N', command: 'new-window' },
   { keys: 'Mod+B', command: 'next-attention' },
   { keys: 'Mod+Shift+B', command: 'jump-back' },
-  { keys: 'Mod+W', command: 'close-session' },
-  { keys: 'Mod+Shift+W', command: 'close-window' },
+  // Not plain Ctrl+W off macOS: that is 0x17, delete-word in every shell
+  // and agent prompt, so the habit closed the session. Ctrl+Shift+W is
+  // what Windows Terminal and GNOME Terminal close a tab with.
+  {
+    keys: { mac: 'Mod+W', other: 'Ctrl+Shift+W' },
+    command: 'close-session',
+  },
+  {
+    keys: { mac: 'Mod+Shift+W', other: 'Ctrl+Alt+Shift+W' },
+    command: 'close-window',
+  },
   // ⌘Z undoes the close you just made. ⇧⌘Z reads as redo, which this has
   // no counterpart for, so it is reserved rather than handed to a plugin.
   { keys: 'Mod+Z', command: 'reopen-closed-session' },

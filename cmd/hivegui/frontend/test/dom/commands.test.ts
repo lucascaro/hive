@@ -211,8 +211,9 @@ describe('one command per action', () => {
   it('close-session: the key, the menu item and the palette row all close', () => {
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
-        key: 'w',
+        key: 'W',
         ctrlKey: true,
+        shiftKey: true,
         cancelable: true,
       }),
     );

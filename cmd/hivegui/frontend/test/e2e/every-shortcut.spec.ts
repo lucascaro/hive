@@ -461,7 +461,9 @@ for (const platform of PLATFORMS) {
 
     test('close window asks Go to close it', async ({ page }) => {
       await boot(page);
-      await page.keyboard.press(`${M}+Shift+KeyW`);
+      await page.keyboard.press(
+        platform === 'mac' ? 'Meta+Shift+KeyW' : 'Control+Alt+Shift+KeyW',
+      );
       await expect.poll(() => bridgeCalls(page, 'CloseWindow')).toHaveLength(1);
     });
 
