@@ -202,6 +202,23 @@ func IsManaged(root, path string) bool {
 	return true
 }
 
+// absCommonDir reads the output of `rev-parse --path-format=absolute
+// --git-common-dir` run in dir. Git before 2.31 does not know
+// --path-format. It does not fail: rev-parse echoes the flag back as a
+// line of output, exits 0, and prints the path relative to dir.
+func absCommonDir(dir string, out []byte) string {
+	s := strings.TrimSpace(string(out))
+	rest, echoed := strings.CutPrefix(s, "--path-format=absolute")
+	if !echoed {
+		return s
+	}
+	s = strings.TrimSpace(rest)
+	if s != "" && !filepath.IsAbs(s) {
+		s = filepath.Join(dir, s)
+	}
+	return s
+}
+
 // MainRoot returns the main checkout's root for the repository
 // containing dir — even when dir is itself a linked worktree, where
 // Root reports that worktree's own top level rather than the repo's.
@@ -212,12 +229,9 @@ func MainRoot(dir string) (string, error) {
 	out, err := git(context.Background(), readTimeout, dir,
 		"rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		// --path-format predates git 2.31; fall back to the plain
-		// top-level, which is correct whenever dir is the main
-		// checkout (the common case).
 		return Root(dir)
 	}
-	common := strings.TrimSpace(string(out))
+	common := absCommonDir(dir, out)
 	if common == "" {
 		return Root(dir)
 	}
@@ -236,7 +250,7 @@ func CommonDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	common := strings.TrimSpace(string(out))
+	common := absCommonDir(dir, out)
 	if common == "" {
 		return "", fmt.Errorf("git rev-parse --git-common-dir in %s: empty", dir)
 	}

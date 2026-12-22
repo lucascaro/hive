@@ -19,6 +19,7 @@ func TestCheckGitVersion(t *testing.T) {
 		maj, min int
 		bad      bool
 	}{
+		{1, 40, true}, {2, 29, true}, {2, 35, true}, {2, 36, false},
 		{2, 39, false}, {2, 53, false}, {2, 54, true}, {2, 55, false}, {2, 60, false}, {3, 0, false},
 	} {
 		if err := checkGitVersion(tc.maj, tc.min); tc.bad != errors.Is(err, ErrGitUnsupported) {

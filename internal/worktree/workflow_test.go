@@ -19,6 +19,7 @@ import (
 // commit tests do not depend on the machine's global git config.
 func workflowRepo(t *testing.T) string {
 	t.Helper()
+	skipUnsupportedGit(t)
 	dir := initRepo(t)
 	mustGit(t, dir, "config", "user.name", "Test User")
 	mustGit(t, dir, "config", "user.email", "test@example.com")
@@ -26,6 +27,17 @@ func workflowRepo(t *testing.T) string {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	return dir
+}
+
+// skipUnsupportedGit skips where the workflow paths refuse the installed
+// git. TestInstalledGitIsSupported still fails there, so CI cannot skip
+// them all unnoticed.
+func skipUnsupportedGit(t *testing.T) {
+	t.Helper()
+	skipNoGit(t)
+	if err := gitSupported(); errors.Is(err, ErrGitUnsupported) {
+		t.Skipf("workflow paths refuse this git: %v", err)
+	}
 }
 
 const run = "r1"
@@ -569,6 +581,7 @@ func TestMergeBranches_ConflictReportsBranchAndFiles(t *testing.T) {
 }
 
 func TestMergeBranches_NoIdentity(t *testing.T) {
+	skipUnsupportedGit(t)
 	repo := initRepo(t) // no local identity
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

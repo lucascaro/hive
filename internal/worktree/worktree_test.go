@@ -21,9 +21,6 @@ func skipNoGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	if runtime.GOOS == "windows" {
-		t.Skip("worktree tests require POSIX shell git")
-	}
 }
 
 // initRepo creates a fresh git repo with one commit so that HEAD is

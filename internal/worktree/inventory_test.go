@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -479,6 +480,27 @@ func TestDeleteBranch_RefusesUnmergedWithoutForce(t *testing.T) {
 	}
 }
 
+// Git before 2.31 echoes --path-format back and answers relative to the
+// directory it ran in.
+func TestAbsCommonDir(t *testing.T) {
+	dir := t.TempDir()
+	abs := filepath.Join(dir, "repo", ".git")
+	cases := []struct{ name, out, want string }{
+		{"absolute", abs + "\n", abs},
+		{"old git, relative", "--path-format=absolute\n.git\n", filepath.Join(dir, ".git")},
+		{"old git, parent", "--path-format=absolute\n../.git\n", filepath.Join(filepath.Dir(dir), ".git")},
+		{"old git, absolute", "--path-format=absolute\n" + abs + "\n", abs},
+		{"old git, CRLF", "--path-format=absolute\r\n.git\r\n", filepath.Join(dir, ".git")},
+		{"old git, no path", "--path-format=absolute\n", ""},
+		{"empty", "", ""},
+	}
+	for _, c := range cases {
+		if got := absCommonDir(dir, []byte(c.out)); got != c.want {
+			t.Errorf("%s: absCommonDir = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // Root reports a linked worktree's own top level; MainRoot must see
 // past that to the real checkout. Callers that confuse the two end up
 // treating a worktree as if it were the repo.
@@ -655,8 +677,8 @@ func TestParseWorktreeList_EdgeShapes(t *testing.T) {
 // at must read as holding work, or the caller deletes it.
 func TestInspect_UnreadableWorktreeIsNotPristine(t *testing.T) {
 	skipNoGit(t)
-	if os.Geteuid() == 0 {
-		t.Skip("running as root: mode bits do not deny access")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("mode bits do not deny access on Windows or as root")
 	}
 	repo := initRepo(t)
 	wt := WorktreePath(repo, "unreadable")
@@ -738,10 +760,31 @@ func TestIsManaged_RejectsASymlinkEscape(t *testing.T) {
 	}
 }
 
+// skipOldGit skips on git before 2.31, whose `worktree list --porcelain`
+// does not report locked or prunable.
+func skipOldGit(t *testing.T) {
+	t.Helper()
+	skipNoGit(t)
+	out, err := exec.Command("git", "version").Output()
+	if err != nil {
+		t.Fatalf("git version: %v", err)
+	}
+	m := gitVersionRe.FindStringSubmatch(strings.TrimSpace(string(out)))
+	if m == nil {
+		return
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major < 2 || major == 2 && minor < 31 {
+		t.Skipf("git %d.%d does not report locked or prunable worktrees", major, minor)
+	}
+}
+
 // Locked and prunable are states a real repo produces and a fabricated
 // fixture does not. Both are reported by `git worktree list`, and both
 // change what the browser should let the user do.
 func TestList_ReportsLockedWorktrees(t *testing.T) {
+	skipOldGit(t)
 	repo := initRepo(t)
 	wt := WorktreePath(repo, "locked-one")
 	if err := CreateWorktree(context.Background(), repo, "locked-one", wt); err != nil {
@@ -772,6 +815,7 @@ func TestList_ReportsLockedWorktrees(t *testing.T) {
 // admin entry and marks it prunable. This is the leftover a user most
 // wants to sweep from the browser.
 func TestList_ReportsPrunableWorktrees(t *testing.T) {
+	skipOldGit(t)
 	repo := initRepo(t)
 	wt := WorktreePath(repo, "vanished")
 	if err := CreateWorktree(context.Background(), repo, "vanished", wt); err != nil {

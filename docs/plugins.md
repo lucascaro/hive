@@ -539,7 +539,8 @@ absent, so it is safe to repeat. Anything outside `hive/wf/<run>/`
 is `invalid_workflow_branch`, and a branch with no worktree
 `worktree_not_found`.
 
-Both refuse with `git_unsupported` on git 2.54 (the one release whose
+Both refuse with `git_unsupported` on git older than 2.36 (no
+`git worktree list -z`) and on git 2.54 (the one release whose
 config-defined hooks cannot be turned off here). Every git command in both runs with the repo's hooks
 (directory and config-defined, including `pre-auto-gc`), `fsmonitor` and auto-gc/maintenance turned off, and without signing, so a hook cannot run code on your behalf.
 Merge drivers and filters from the repo's own configuration still apply:
