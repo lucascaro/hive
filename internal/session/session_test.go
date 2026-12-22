@@ -293,6 +293,36 @@ func TestChildExitLogsNoPtyReadError(t *testing.T) {
 	}
 }
 
+// The spawn line must say what was started without repeating the config
+// JSON Hive generates or the prompt the user wrote.
+func TestSpawnLogOmitsLongArgsAndPrompt(t *testing.T) {
+	opts := Options{Cols: 80, Rows: 24, Cmd: []string{
+		"echo", "--session-id", "abc-123", "--settings", strings.Repeat("s", 2000), "--", "my private idea",
+	}}
+	if runtime.GOOS != "windows" {
+		opts.Shell = "/bin/bash"
+	}
+	logs := &bufSinkMu{}
+	prev := log.Writer()
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	sess, err := Start(opts)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	got := logs.String()
+	want := `"echo" "--session-id" "abc-123" "--settings" <2000 bytes> "--" <15 bytes> (cwd=`
+	if !strings.Contains(got, want) {
+		t.Errorf("spawn line = %q, want it to contain %q", got, want)
+	}
+	if strings.Contains(got, "private idea") {
+		t.Errorf("the opening prompt was logged: %q", got)
+	}
+}
+
 // A sink registered after fanoutClose would never be closed: nothing
 // fans out again. The window is real, because readLoop closes done only
 // after fanoutClose returns, so the guard must key on fanoutClose itself.

@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -202,7 +203,7 @@ func Start(opts Options) (*Session, error) {
 			}
 			line := cmdExeEscape(opts.Cmd)
 			cmd = newWindowsCmd(ptmx, wrapper, line)
-			log.Printf("session: spawn %s /S /C %q (cwd=%s)", wrapper, `"`+line+`"`, opts.Cwd)
+			log.Printf("session: spawn %s /S /C %s (cwd=%s)", wrapper, logArgv(opts.Cmd), opts.Cwd)
 		} else {
 			// Run the command via the user's login + interactive shell so
 			// PATH/aliases/functions set up in *either* .zprofile (login)
@@ -212,7 +213,7 @@ func Start(opts Options) (*Session, error) {
 			// uses for new windows.
 			line := shellEscape(opts.Cmd)
 			cmd = ptmx.Command(shell, "-l", "-i", "-c", line)
-			log.Printf("session: spawn %s -l -i -c %q (cwd=%s)", shell, line, opts.Cwd)
+			log.Printf("session: spawn %s -l -i -c %s (cwd=%s)", shell, logArgv(opts.Cmd), opts.Cwd)
 		}
 	} else {
 		cmd = ptmx.Command(shell)
@@ -591,6 +592,30 @@ func (s *Session) Close() error {
 
 // Done returns a channel that is closed when the session exits.
 func (s *Session) Done() <-chan struct{} { return s.done }
+
+// maxLoggedArg is the longest argument, in bytes, that logArgv writes out.
+// Session ids, flags and ordinary paths fit; the hook settings and MCP
+// config an agent is launched with do not.
+const maxLoggedArg = 120
+
+// logArgv renders argv for the log. An argument over maxLoggedArg is
+// replaced by its size, because the JSON Hive passes to an agent is
+// about 2 KB and the same on every spawn. Everything after "--" is
+// replaced too, whatever its length: that is where the opening prompt
+// goes, and the user's words do not belong in a log file.
+func logArgv(argv []string) string {
+	out := make([]string, len(argv))
+	positional := false
+	for i, a := range argv {
+		if positional || len(a) > maxLoggedArg {
+			out[i] = fmt.Sprintf("<%d bytes>", len(a))
+		} else {
+			out[i] = strconv.Quote(a)
+		}
+		positional = positional || a == "--"
+	}
+	return strings.Join(out, " ")
+}
 
 // shellEscape joins argv into a single line safe for "sh -c". Bare-word
 // args pass through unquoted; anything with whitespace or shell
