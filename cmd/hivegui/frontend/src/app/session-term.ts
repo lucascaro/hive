@@ -59,7 +59,8 @@ import { flashStatus, reportFailure } from './dom.js';
 import { openChoiceDialog } from './modals/choice-dialog.js';
 import { linkTargetLabel, linkTextMismatch } from '../lib/osc-link.js';
 import { mustEl } from './el.js';
-import { cmdOrCtrl, isMac } from '../lib/platform.js';
+import { cmdOrCtrl, isMac, isWindows } from '../lib/platform.js';
+import { rightClickAction } from '../lib/right-click.js';
 import {
   PHASE,
   phaseOf,
@@ -574,6 +575,27 @@ export class SessionTerm {
         { capture: true },
       );
 
+      // Right-click copies the selection, or pastes when there is none —
+      // what Windows Terminal does. Windows only: macOS and Linux
+      // terminals have other conventions.
+      screen.addEventListener('contextmenu', (e) => {
+        const action = rightClickAction({
+          isWindows,
+          hasSelection: this.term.hasSelection(),
+          mouseTrackingMode: this.term.modes?.mouseTrackingMode,
+          shiftKey: e.shiftKey,
+        });
+        if (!action) return;
+        e.preventDefault();
+        if (action === 'paste') {
+          this._pasteClipboard();
+          return;
+        }
+        this._copySelection();
+        // So the next right-click pastes.
+        this.term.clearSelection();
+      });
+
       // Click-to-position: send arrow keys to move the line-editor cursor
       // to the clicked cell. Best-effort — only safe in the normal buffer
       // with mouse reporting off; alt-buffer TUIs (vim/htop) own the screen.
@@ -715,36 +737,12 @@ export class SessionTerm {
       // the PTY a second time, and one keypress pasted twice.
       if (key === 'c') {
         e.preventDefault();
-        const sel = this.term.getSelection();
-        // SetClipboardText (Go-side via atotto/clipboard) rather than
-        // wails runtime.ClipboardSetText — the latter is broken on
-        // Windows (non-STA goroutine, OpenClipboard fails silently).
-        if (sel) SetClipboardText(sel).catch(reportFailure('copy'));
+        this._copySelection();
         return false;
       }
       if (key === 'v') {
         e.preventDefault();
-        ReadClipboard()
-          .then(({ text, image }) => {
-            // term.paste() rather than a raw _writePty: it folds CRLF to
-            // CR and applies bracketed-paste framing when the running
-            // program asked for it (DECSET 2004). That framing used to
-            // arrive via the duplicate native paste we now suppress —
-            // writing the clipboard raw would make every multi-line
-            // paste submit once per line in Claude/Codex.
-            if (text) this.term.paste(text);
-            else if (image) {
-              // Only an agent known to read the clipboard on this key
-              // gets it: the same bytes are a stray keystroke to a
-              // shell (bash in vi mode opens $EDITOR on ESC v).
-              const key = appData().agentImagePasteKeys.get(
-                this.info.agent ?? '',
-              );
-              if (key) this._writePty(key);
-              else flashStatus('Clipboard holds an image, not text');
-            }
-          })
-          .catch(reportFailure('paste'));
+        this._pasteClipboard();
         return false;
       }
       if (key === 'a') {
@@ -1184,6 +1182,36 @@ export class SessionTerm {
         this._refreshRenderer();
     };
     document.addEventListener('visibilitychange', this._onVisibility);
+  }
+
+  // SetClipboardText (Go-side via atotto/clipboard) rather than wails
+  // runtime.ClipboardSetText — the latter is broken on Windows (non-STA
+  // goroutine, OpenClipboard fails silently).
+  _copySelection() {
+    const sel = this.term.getSelection();
+    if (sel) SetClipboardText(sel).catch(reportFailure('copy'));
+  }
+
+  _pasteClipboard() {
+    ReadClipboard()
+      .then(({ text, image }) => {
+        // term.paste() rather than a raw _writePty: it folds CRLF to
+        // CR and applies bracketed-paste framing when the running
+        // program asked for it (DECSET 2004). That framing used to
+        // arrive via the duplicate native paste we now suppress —
+        // writing the clipboard raw would make every multi-line
+        // paste submit once per line in Claude/Codex.
+        if (text) this.term.paste(text);
+        else if (image) {
+          // Only an agent known to read the clipboard on this key
+          // gets it: the same bytes are a stray keystroke to a
+          // shell (bash in vi mode opens $EDITOR on ESC v).
+          const key = appData().agentImagePasteKeys.get(this.info.agent ?? '');
+          if (key) this._writePty(key);
+          else flashStatus('Clipboard holds an image, not text');
+        }
+      })
+      .catch(reportFailure('paste'));
   }
 
   setInfo(info: SessionInfo) {
