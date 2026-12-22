@@ -287,7 +287,7 @@ jobs:
 
       - name: Staticcheck (Go)
         if: matrix.biome
-        # Platform-independent like Biome/tsc, so it rides the same
+        # Runs on one machine like Biome/tsc, so it rides the same
         # single-leg flag. `go vet` alone missed an unused assignment that
         # sat in registry/phase_test.go; this is the wider net. Pinned so a
         # new release can't turn a green PR red on its own.
@@ -297,6 +297,10 @@ jobs:
           # released staticcheck cannot read Go 1.27.2's export data.
           [ -x "$BIN" ] || (cd tools/staticcheck && go install honnef.co/go/tools/cmd/staticcheck)
           "$BIN" ./...
+          # One run covers one GOOS, so without this the *_windows.go files
+          # are analysed by nothing. Windows cross-analyses from Linux
+          # because its build needs no cgo; the darwin files do need it.
+          GOOS=windows CGO_ENABLED=0 "$BIN" ./...
 
       - name: Vulnerability scan (govulncheck)
         if: matrix.biome
