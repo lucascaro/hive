@@ -42,3 +42,5 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
+
+replace github.com/wailsapp/go-webview2 => github.com/qmertesdorf/go-webview2 v1.0.24-0.20261222202957-6c619dac3d18
