@@ -310,5 +310,11 @@
     "blurb": "Each project says whether its folder is trusted, so an agent runs a repository's own hooks and MCP servers only where you said yes, and Hive asks before starting Codex or Pi anywhere else.",
     "status": "shipped",
     "since": "Unreleased"
+  },
+  {
+    "title": "Right-click copy and paste on Windows",
+    "blurb": "Right-click in a terminal to copy the selected text, or to paste when nothing is selected, as in Windows Terminal; hold Shift in a program that uses the mouse itself.",
+    "status": "shipped",
+    "since": "Unreleased"
   }
 ]

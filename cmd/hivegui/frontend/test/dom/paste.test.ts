@@ -24,9 +24,15 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../../src/store/store.js';
 import { clearTerms } from '../../src/store/terms.js';
 
+const copied: string[] = [];
 const writes: string[] = [];
 let clipboardText = 'CLIP';
 let clipboardImage = false;
+
+vi.mock('../../src/lib/platform.js', async (orig) => ({
+  ...(await orig<typeof import('../../src/lib/platform.js')>()),
+  isWindows: true,
+}));
 
 vi.mock('../../src/bridge.js', () => {
   const fn = () => vi.fn(() => Promise.resolve());
@@ -62,7 +68,10 @@ vi.mock('../../src/bridge.js', () => {
     Confirm: fn(),
     RestartDaemon: fn(),
     CheckForUpdate: fn(),
-    SetClipboardText: fn(),
+    SetClipboardText: vi.fn((s: string) => {
+      copied.push(s);
+      return Promise.resolve();
+    }),
     LogFrontend: vi.fn(),
     EventsOn: vi.fn(),
     WindowSetTitle: vi.fn(),
@@ -106,6 +115,7 @@ let seq = 0;
 
 beforeEach(() => {
   writes.length = 0;
+  copied.length = 0;
   clipboardText = 'CLIP';
   clipboardImage = false;
   clearTerms();
@@ -289,6 +299,51 @@ describe('xterm native paste path (evidence for the duplicate)', () => {
     textarea.dispatchEvent(ev);
     // This is the second write the user saw. It is reachable only when
     // the Ctrl+Shift+V keydown leaves its default action intact.
+    expect(writes).toEqual(['CLIP']);
+  });
+});
+
+describe('right-click on Windows', () => {
+  function rightClick(st: { body: HTMLElement }, shiftKey = false) {
+    const screen = st.body.querySelector('.xterm-screen');
+    if (!screen) throw new Error('xterm screen not mounted');
+    const ev = new MouseEvent('contextmenu', {
+      button: 2,
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    screen.dispatchEvent(ev);
+    return ev;
+  }
+
+  it('pastes once when nothing is selected', async () => {
+    const { st } = mount();
+    expect(rightClick(st).defaultPrevented).toBe(true);
+    await settle();
+    expect(writes).toEqual(['CLIP']);
+    expect(copied).toEqual([]);
+  });
+
+  it('copies the selection and clears it, without pasting', async () => {
+    const { st } = mount();
+    await new Promise<void>((r) => st.term.write('hello', r));
+    st.term.select(0, 0, 5);
+    rightClick(st);
+    await settle();
+    expect(copied).toEqual(['hello']);
+    expect(writes).toEqual([]);
+    expect(st.term.hasSelection()).toBe(false);
+  });
+
+  it('leaves the click to a program with mouse reporting on, unless Shift is held', async () => {
+    const { st } = mount();
+    await new Promise<void>((r) => st.term.write('\x1b[?1000h', r));
+    rightClick(st);
+    await settle();
+    expect(writes).toEqual([]);
+    rightClick(st, true);
+    await settle();
     expect(writes).toEqual(['CLIP']);
   });
 });

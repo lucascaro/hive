@@ -478,6 +478,7 @@ These reach the shell or agent CLI rather than the app.
 | ⌘⌫ / ⌘⌦ | Delete to start / end of line (macOS) |
 | ⌥← / ⌥→ | Move by word (macOS; Ctrl+← / Ctrl+→ on Windows and Linux) |
 | ⇧⏎ | Insert a newline in the agent's input instead of submitting |
+| Right-click | Copy the selection, or paste when there is none (Windows; hold Shift in a program that uses the mouse) |
 
 ## Plugins
 
