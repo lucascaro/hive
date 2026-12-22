@@ -147,6 +147,7 @@ func (a *App) checkForUpdate() (UpdateInfo, error) {
 		// update than the one they picked.
 		return UpdateInfo{Stage: StageError, Message: err.Error()}, err
 	}
+	gen := a.adoptUpdateSettings(settings, false)
 	if settings.Channel == ChannelLatest {
 		repo, err := resolveSourceRepo(settings.SourceRepo)
 		if err != nil {
@@ -160,15 +161,35 @@ func (a *App) checkForUpdate() (UpdateInfo, error) {
 		}
 		info, err := checkLatest(repo)
 		if err == nil {
-			info = a.rememberCheck(info)
+			info = a.finishCheck(info, gen)
 		}
 		return info, err
 	}
 	info, err := a.checkRelease()
 	if err == nil {
-		info = a.rememberCheck(info)
+		info = a.finishCheck(info, gen)
 	}
 	return info, err
+}
+
+// finishCheck records a check started at generation gen, unless the update
+// settings changed while it ran: its answer is then about a channel or
+// checkout the user has moved away from.
+func (a *App) finishCheck(info UpdateInfo, gen int) UpdateInfo {
+	a.syncUpdateSettings()
+	info = withUpdateCapability(info)
+	a.update.mu.Lock()
+	defer a.update.mu.Unlock()
+	if a.update.gen != gen {
+		return UpdateInfo{
+			Current: info.Current,
+			Channel: a.update.settings.Channel,
+			Stage:   StageIdle,
+			Skipped: true,
+			Message: "update settings changed during the check; check again",
+		}
+	}
+	return a.rememberCheckLocked(info)
 }
 
 // checkRelease is the GitHub-releases channel: the original check, and
