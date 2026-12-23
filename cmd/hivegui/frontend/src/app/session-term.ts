@@ -236,7 +236,6 @@ export class SessionTerm {
 
   // Renderer.
   webgl: WebglAddon | null = null;
-  _hasWebglSlot = false;
   _webglGaveUp = false;
   _webglLoss?: WebglLossState;
   _dprWatcher: { teardown(): void } | null = null;
@@ -483,7 +482,7 @@ export class SessionTerm {
     // many tiles exist), dispose the dead addon and try to re-attach;
     // if re-attach fails, fall back to DOM and force a full repaint so
     // we don't leave stale glyphs frozen on the canvas.
-    this._attachWebgl();
+    if (!isAcpSession(info)) this._attachWebgl();
 
     // Recover the renderer from the silent triggers that leave a stale
     // backbuffer until the next resize: device-pixel-ratio changes
@@ -1057,9 +1056,8 @@ export class SessionTerm {
     // simultaneous-WebGL-context cap the atlas unbinds and tiles fill
     // with magenta. Over budget → stay on the DOM renderer and just
     // repaint so nothing stale is left frozen.
-    if (!acquireWebglSlot()) {
+    if (!acquireWebglSlot(this)) {
       this.webgl = null;
-      this._hasWebglSlot = false;
       try {
         this.term.refresh(0, this.term.rows - 1);
       } catch {}
@@ -1070,19 +1068,51 @@ export class SessionTerm {
       webgl.onContextLoss(() => this._onWebglContextLoss());
       this.term.loadAddon(webgl);
       this.webgl = webgl;
-      this._hasWebglSlot = true;
       try {
         this.term.refresh(0, this.term.rows - 1);
       } catch {}
       return true;
     } catch {
       // Construct failed (no GPU / driver) — hand the slot back so a
-      // healthier tile can claim it.
-      releaseWebglSlot();
+      // healthier tile can claim it, and don't retry on every resize.
+      releaseWebglSlot(this);
       this.webgl = null;
-      this._hasWebglSlot = false;
+      this._webglGaveUp = true;
       return false;
     }
+  }
+
+  webglOnScreen() {
+    // An ACP session's transcript covers its terminal.
+    return !isAcpSession(this.info) && this.body.clientWidth > 0;
+  }
+
+  // Give a terminal that is on screen a GL context if it has none (hidden
+  // tiles give theirs up). Call before fit(): cells are a slightly
+  // different size in the DOM renderer, so fitting first would change the
+  // column count.
+  _claimWebgl() {
+    if (!this.webglOnScreen()) return;
+    if (this.webgl) acquireWebglSlot(this);
+    else this._attachWebgl();
+  }
+
+  dropWebgl() {
+    releaseWebglSlot(this);
+    const addon = this.webgl;
+    if (!addon) return;
+    this.webgl = null;
+    const canvases = [...this.body.querySelectorAll('canvas')];
+    try {
+      addon.dispose();
+    } catch {
+      /* best-effort */
+    }
+    // The addon leaves its context to the garbage collector. Until that
+    // runs it counts toward the browser's cap, so free it now. (A 2D
+    // canvas answers null here.)
+    for (const c of canvases)
+      c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
   }
 
   _onWebglContextLoss() {
@@ -1095,10 +1125,7 @@ export class SessionTerm {
     // Release this tile's slot before reattaching, or _attachWebgl's
     // budget check would see the dead context still counted and refuse
     // to bring the tile back up.
-    if (this._hasWebglSlot) {
-      releaseWebglSlot();
-      this._hasWebglSlot = false;
-    }
+    releaseWebglSlot(this);
 
     // Storm guard: count losses in a sliding window. A context that keeps
     // dying immediately after reattach would loop dispose→reattach→loss
@@ -1249,6 +1276,7 @@ export class SessionTerm {
     // not .visible, or hidden because outside the grid scope). fit.fit()
     // on a zero-size body produces garbage dims — skip until visible.
     if (this.body.clientWidth === 0 || this.body.clientHeight === 0) return;
+    this._claimWebgl();
 
     // First-time visibility for a deferred attach: hand off to
     // ensureAttached, which does its own fit.fit() before OpenSession.
@@ -1497,6 +1525,7 @@ export class SessionTerm {
   async _open(opts: { quiet?: boolean }): Promise<AttachOutcome> {
     const epoch = this._attachEpoch;
     this._lastAttachError = null;
+    this._claimWebgl();
     const _fitStart = nowMs();
     this.fit.fit();
     const _fitMs = nowMs() - _fitStart;
@@ -1713,14 +1742,7 @@ export class SessionTerm {
     }
     // Release the GL context proactively so a many-tile session doesn't
     // sit on it until GC and push another tile over the browser cap.
-    try {
-      this.webgl?.dispose();
-    } catch {}
-    if (this._hasWebglSlot) {
-      releaseWebglSlot();
-      this._hasWebglSlot = false;
-    }
-    this.webgl = null;
+    this.dropWebgl();
     // Before term.dispose(): a search re-run landing after the terminal
     // is gone would call into a disposed addon. Same reasoning as the
     // _revealRaf cancellation above.
