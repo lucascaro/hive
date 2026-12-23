@@ -44,3 +44,26 @@ func TestSessionEnvKeepsUnrelatedVars(t *testing.T) {
 		t.Errorf("HOME = %q (present=%v), want %q", got, ok, "/home/q")
 	}
 }
+
+// The daemon may have been started from another terminal, whose name and
+// version must not reach the session (#523).
+func TestSessionEnvNamesHiveAsTheTerminal(t *testing.T) {
+	for _, base := range [][]string{
+		{"PATH=/usr/bin"},
+		{"TERM_PROGRAM=iTerm.app", "TERM_PROGRAM_VERSION=3.6.6", "PATH=/usr/bin"},
+	} {
+		env := sessionEnv(base)
+		n := 0
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "TERM_PROGRAM=") {
+				n++
+			}
+		}
+		if got, _ := envValue(env, "TERM_PROGRAM"); got != "hive" || n != 1 {
+			t.Errorf("from %v: TERM_PROGRAM = %q, set %d times; want hive, once", base, got, n)
+		}
+		if got, ok := envValue(env, "TERM_PROGRAM_VERSION"); ok {
+			t.Errorf("from %v: TERM_PROGRAM_VERSION = %q, want unset", base, got)
+		}
+	}
+}
