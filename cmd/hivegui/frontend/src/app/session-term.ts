@@ -1900,29 +1900,32 @@ export function applyXtermTheme() {
     // from the old font's metrics and the PTY is never told.
     st._onBodyResize();
   }
+  void remeasureOnFontLoad();
 }
 
-// remeasureOnFontLoad re-measures the open terminals when a bundled
-// terminal font arrives. font-display is swap, so a terminal opened before
-// then (the ones restored at launch, or the first use of a preset's font)
-// measured its cells in the fallback font. xterm measures again only when a
-// font option changes, so it would keep that size, and the glyphs it drew,
-// for good.
-export function remeasureOnFontLoad() {
-  // Absent in jsdom.
-  document.fonts?.addEventListener('loadingdone', (e) => {
-    const fontFamily = monoFontFamily();
-    const loaded = e.fontfaces.some((f) =>
-      fontFamily.includes(f.family.replace(/["']/g, '')),
-    );
-    if (!loaded) return;
-    // Change every terminal before changing any back: they share one glyph
-    // atlas per font, and it is only redrawn once none of them uses it.
-    for (const font of [`${fontFamily}, monospace`, fontFamily])
-      for (const st of allTerms())
-        if (st.term?.options) st.term.options.fontFamily = font;
-    for (const st of allTerms()) st._onBodyResize();
-  });
+// remeasureOnFontLoad loads the terminal font and, once it arrives,
+// re-measures the open terminals. font-display is swap, so a terminal
+// opened before then (the ones restored at launch, or the first use of a
+// preset's font) measured its cells in the fallback font. xterm measures
+// again only when a font option changes, so it would keep that size, and
+// the glyphs it drew, for good.
+//
+// It waits on load() rather than the loadingdone event, which WebKit (macOS,
+// Linux) has long not fired.
+export async function remeasureOnFontLoad() {
+  const fontFamily = monoFontFamily();
+  const fonts = ['400', '700'].map((w) => `${w} 14px ${fontFamily}`);
+  // document.fonts is absent in jsdom.
+  if (!document.fonts || fonts.every((f) => document.fonts.check(f))) return;
+  await Promise.allSettled(fonts.map((f) => document.fonts.load(f)));
+  // The theme moved on to another font, which has its own call.
+  if (monoFontFamily() !== fontFamily) return;
+  // Change every terminal before changing any back: they share one glyph
+  // atlas per font, and it is only redrawn once none of them uses it.
+  for (const font of [`${fontFamily}, monospace`, fontFamily])
+    for (const st of allTerms())
+      if (st.term?.options) st.term.options.fontFamily = font;
+  for (const st of allTerms()) st._onBodyResize();
 }
 
 export function applyFontSize() {

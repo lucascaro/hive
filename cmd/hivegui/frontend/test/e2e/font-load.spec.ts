@@ -37,6 +37,8 @@ test('a terminal opened before its font loads takes the font’s size', async ({
   await page.evaluate((n) => window.__hive.addSession?.(n), 's2');
   const rows = page.locator('#projects .hv-session-row');
   await rows.nth(1).click();
+  // 640x432 is 80x24, the size before a terminal is fitted to its tile.
+  await expect.poll(() => cell(page)).not.toBe('640px 432px');
   await page.waitForTimeout(300);
   const fresh = await cell(page);
   expect(before, 'the fallback must differ, or this proves nothing').not.toBe(

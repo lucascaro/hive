@@ -160,7 +160,7 @@ termsHost.classList.add('single');
 
 initBanners();
 initView({ ensureTerm, setActive, focusActiveTerm, scrollTrace });
-remeasureOnFontLoad();
+void remeasureOnFontLoad();
 // Seed the status bar's hint slot. setModeHint is otherwise reached only
 // from switchTo() and setView(), and a boot with zero sessions calls
 // neither — leaving the first-run screen with no shortcuts at all.
