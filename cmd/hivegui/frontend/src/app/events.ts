@@ -1313,6 +1313,9 @@ export function wireDaemonEvents(injected: EventsDeps) {
       // screen, which is the cue to drop the loading panel.
       if (ev.kind === 'scrollback_replay_done') {
         st.revealAfterReplay();
+        // Queued behind the replayed bytes, so it runs once they are drawn
+        // and the reader is back on their line.
+        st.term?.write?.('', () => st.endLoadOlder?.());
         // A full replay landed: this attach is healthy, so the next
         // drop starts its backoff from the beginning again.
         st._reattachAttempts = 0;
@@ -1329,6 +1332,7 @@ export function wireDaemonEvents(injected: EventsDeps) {
       // A dial still pending for this tile is on the conn that just
       // closed; see SessionTerm._attachEpoch.
       st._attachEpoch = (st._attachEpoch ?? 0) + 1;
+      st.endLoadOlder?.();
       if (isClosing(st.phase)) {
         // The daemon killed this PTY on its way to removing the
         // session. Marking it for reattach would send us dialing a

@@ -19,6 +19,28 @@ export const REPLAY_COL_THRESHOLD = 4;
 // the final settled width sends a request.
 export const REPLAY_DEBOUNCE_MS = 100;
 
+// How many lines of history an attach carries at most: historyRows in
+// internal/session/vt.go.
+const ATTACH_HISTORY_ROWS = 500;
+
+// shouldLoadOlder decides whether a scroll that ended at `viewportY` should
+// fetch the rest of the session's history (#257). An attach carries only the
+// newest lines, because everything in it is painted on the way in; the daemon
+// keeps far more. Fewer lines than an attach can carry means there is nothing
+// older to fetch. The screen counts too: an attach is rendered at the old
+// window size, so a taller window shows part of the history on screen.
+export function shouldLoadOlder(
+  buf: { type?: string; length: number; viewportY: number },
+  alreadyLoaded: boolean,
+): boolean {
+  return (
+    !alreadyLoaded &&
+    buf.type === 'normal' &&
+    buf.viewportY === 0 &&
+    buf.length >= ATTACH_HISTORY_ROWS
+  );
+}
+
 // Structural stand-ins for the xterm Terminal — this module is
 // deliberately xterm-free so the state machine can be unit-tested
 // against plain mocks. lib/view-scroll.ts carries a smaller sibling
@@ -363,6 +385,13 @@ export function handleScrollbackEvent(
           typeof term.scrollToLine === 'function'
         ) {
           target = Math.max(0, buf.baseY - fromBottom);
+          // Before the scroll, not only after: lines replayed within the
+          // grace period of the reader's last wheel tick look like them
+          // scrolling to the bottom and set this. SessionTerm.onScroll
+          // would then re-pin the viewport from inside scrollToLine, which
+          // leaves xterm's scrollbar at the bottom and its text here, and
+          // the next wheel tick jumps.
+          st._followBottom = false;
           term.scrollToLine(target);
           // Set _followBottom based on where the restore actually landed,
           // not on the pre-replay fromBottom value (which may be stale if

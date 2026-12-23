@@ -14,6 +14,7 @@ import {
   resetFollowIntent,
   type ReplayTerm,
   type RebaselineTerm,
+  shouldLoadOlder,
 } from '../../src/lib/scrollback.js';
 
 // Mock term with an xterm-like async write queue: write(data, cb)
@@ -710,5 +711,40 @@ describe('scroll-jump: heavy output at scrollback cap', () => {
     expect(st.term.scrollToBottom).not.toHaveBeenCalled();
     expect(st._replaysInFlight).toBe(0);
     expect(st._followBottom).toBe(false);
+  });
+});
+
+describe('loading older history (#257)', () => {
+  const atTop = { type: 'normal', length: 500, viewportY: 0 };
+
+  it('loads once, at the top, when the attach may have left lines out', () => {
+    expect(shouldLoadOlder(atTop, false)).toBe(true);
+    expect(shouldLoadOlder(atTop, true)).toBe(false);
+    expect(shouldLoadOlder({ ...atTop, viewportY: 1 }, false)).toBe(false);
+  });
+
+  it('does not load when there is nothing older', () => {
+    expect(shouldLoadOlder({ ...atTop, length: 499 }, false)).toBe(false);
+    expect(shouldLoadOlder({ ...atTop, type: 'alternate' }, false)).toBe(false);
+  });
+
+  it('stops following before it restores the reader’s line', () => {
+    const { st, flush } = makeSt({ baseY: 500, viewportY: 0 });
+    st._followBottom = false;
+    st._replayWantsBottom = false;
+    handleScrollbackEvent(st, 'scrollback_replay_begin');
+    flush();
+    st.term.buffer.active.baseY = 4000;
+    // Replayed lines were mistaken for the reader scrolling down.
+    st._followBottom = true;
+    let during: boolean | undefined;
+    st.term.scrollToLine.mockImplementation(() => {
+      during = st._followBottom;
+    });
+    handleScrollbackEvent(st, 'scrollback_replay_done');
+    flush();
+    expect(st.term.scrollToLine).toHaveBeenCalledWith(3500);
+    // SessionTerm.onScroll re-pins to the bottom while this is true.
+    expect(during).toBe(false);
   });
 });

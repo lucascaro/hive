@@ -15,6 +15,19 @@
 .term-host {
   position: relative;
 }
+/* Older history is being replayed into the terminal (#257). Not
+   visibility: hidden, which would take the keyboard focus away. */
+#terms .term-host.loading-older .term-body { opacity: 0 !important; }
+.term-host.loading-older::after {
+  content: "Loading older output…";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
 .term-host.dead .term-body {
   filter: grayscale(0.7) brightness(0.55);
   pointer-events: none;

@@ -373,6 +373,9 @@ export interface TermTile extends ReplayFlags {
   // explicitly because a font-size change doesn't resize the body box, so
   // the ResizeObserver never fires on its own.
   _onBodyResize(): void;
+  // Uncovers the terminal after older history loaded. Optional for the
+  // DOM-test stubs.
+  endLoadOlder?(): void;
   setInfo(info: SessionInfo): void;
   // Both params are optional because the implementation defaults them
   // (`name || ''`, `color || '#888'`) and ProjectInfo's fields are optional.

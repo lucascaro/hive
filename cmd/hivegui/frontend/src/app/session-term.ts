@@ -104,6 +104,7 @@ function feLog(msg: string) {
   }
 }
 import {
+  shouldLoadOlder,
   shouldRequestReplay,
   decideResizeReplay,
   REPLAY_DEBOUNCE_MS,
@@ -247,6 +248,8 @@ export class SessionTerm {
   // The attach in flight, if any. A second ensureAttached while one is
   // dialing shares its outcome instead of opening a second connection.
   _attachInFlight: Promise<AttachOutcome> | null = null;
+  // Whether this attach has already been sent the session's full history.
+  _olderLoaded = false;
   // Whether the in-flight dial paints its own failure, and the error it
   // failed with: a caller that joins a quiet (backoff) dial and wants
   // the error shown paints it itself.
@@ -293,7 +296,7 @@ export class SessionTerm {
   _lastViewportY = 0;
   _repinning = false;
   _pointerDown = false;
-  _onWindowMouseUp: (() => void) | null = null;
+  _onWindowPointerUp: (() => void) | null = null;
 
   // The directory a relative path in this session's output resolves
   // against: the worktree, falling back to the project cwd. Read per
@@ -914,8 +917,11 @@ export class SessionTerm {
     // USER_SCROLL_GRACE_MS mid-drag. onScroll refreshes the stamp while
     // this is set.
     this._pointerDown = false;
+    //
+    // Pointer events, not mouse events: xterm's scrollbar cancels its
+    // pointerdown, which suppresses the mouse events of the whole drag.
     this.body.addEventListener(
-      'mousedown',
+      'pointerdown',
       () => {
         this._pointerDown = true;
         this._lastUserScrollTs = nowMs();
@@ -925,12 +931,15 @@ export class SessionTerm {
     // Listen for the release on `window`: a drag that leaves the tile (or
     // the window) releases outside `body`, and a stuck flag would make
     // every later drift look user-driven.
-    this._onWindowMouseUp = () => {
+    this._onWindowPointerUp = () => {
       if (!this._pointerDown) return;
       this._pointerDown = false;
       this._lastUserScrollTs = nowMs();
+      // A scrollbar drag that ended at the top; onScroll skipped it.
+      this._maybeLoadOlder();
     };
-    window.addEventListener('mouseup', this._onWindowMouseUp, true);
+    window.addEventListener('pointerup', this._onWindowPointerUp, true);
+    window.addEventListener('pointercancel', this._onWindowPointerUp, true);
 
     // Keyboard scrollback (Shift+PageUp/Down, Shift+Home/End) is user
     // intent too. xterm handles these internally; we only timestamp them
@@ -968,6 +977,7 @@ export class SessionTerm {
       const userDriven = now - this._lastUserScrollTs <= USER_SCROLL_GRACE_MS;
       if (userDriven) {
         this._followBottom = buf.baseY - to <= STICKY_BOTTOM_LINES;
+        this._maybeLoadOlder();
       }
 
       // Keep a FOLLOWING viewport glued to the bottom against ANY non-user
@@ -1040,6 +1050,30 @@ export class SessionTerm {
         snapshotScrollJump();
       }
     });
+  }
+
+  // Fetch the session's full history once the reader reaches the top of
+  // what the attach carried. The replay rebuilds the buffer and puts them
+  // back on the line they were on (lib/scrollback.ts), with more above it.
+  _maybeLoadOlder() {
+    if (!this.attached || this._replaysInFlight || this._searchActive) return;
+    // The rebuild would drop a selection, or one being dragged upwards.
+    if (this._pointerDown || this.term.hasSelection()) return;
+    if (!shouldLoadOlder(this.term.buffer.active, this._olderLoaded)) return;
+    this._olderLoaded = true;
+    this._replayWantsBottom = false;
+    // Covers the terminal: every replayed line scrolls past otherwise.
+    this.host.classList.add('loading-older');
+    RequestScrollbackReplay(this.info.id).catch(() => {
+      // The attach closed. Let the next one try again.
+      delete this._replayWantsBottom;
+      this._olderLoaded = false;
+      this.endLoadOlder();
+    });
+  }
+
+  endLoadOlder() {
+    this.host.classList.remove('loading-older');
   }
 
   _attachWebgl() {
@@ -1397,6 +1431,7 @@ export class SessionTerm {
             cols: this.term.cols,
           });
         }
+        this._olderLoaded = true;
         RequestScrollbackReplay(this.info.id).catch(() => {
           /* attach may have closed */
         });
@@ -1518,6 +1553,7 @@ export class SessionTerm {
       // cleared and the retry skipping it.
       if (this._attachEpoch !== epoch) return 'failed';
       this.attached = true;
+      this._olderLoaded = false;
       // A dropped attach is recovered once the dial succeeds. Cleared
       // here, not when the reattach starts: a failed dial must leave the
       // flag up so the backoff (or the next alive event) tries again.
@@ -1707,9 +1743,14 @@ export class SessionTerm {
     if (this._onVisibility) {
       document.removeEventListener('visibilitychange', this._onVisibility);
     }
-    if (this._onWindowMouseUp) {
-      window.removeEventListener('mouseup', this._onWindowMouseUp, true);
-      this._onWindowMouseUp = null;
+    if (this._onWindowPointerUp) {
+      window.removeEventListener('pointerup', this._onWindowPointerUp, true);
+      window.removeEventListener(
+        'pointercancel',
+        this._onWindowPointerUp,
+        true,
+      );
+      this._onWindowPointerUp = null;
     }
     // Release the GL context proactively so a many-tile session doesn't
     // sit on it until GC and push another tile over the browser cap.
