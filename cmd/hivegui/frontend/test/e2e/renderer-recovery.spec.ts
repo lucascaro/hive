@@ -41,6 +41,29 @@ async function waitForHelperFocus(page: Page, timeout = 2000) {
   );
 }
 
+// How many pixels of a screenshot stand out from its background (the
+// bottom-right pixel). Not an exact comparison: macOS smooths the edges of
+// redrawn text slightly differently.
+async function ink(
+  page: Page,
+  png: { toString(encoding: string): string },
+): Promise<number> {
+  return page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    if (!ctx) throw new Error('no 2d context');
+    ctx.drawImage(img, 0, 0);
+    const { data } = ctx.getImageData(0, 0, img.width, img.height);
+    const bg = data.slice(-4);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4)
+      if ([0, 1, 2].some((c) => Math.abs(data[i + c] - bg[c]) > 80)) n++;
+    return n;
+  }, png.toString('base64'));
+}
+
 test.describe('renderer context-loss recovery', () => {
   test('simulated WebGL context loss does not break input or surface errors', async ({
     page,
@@ -142,7 +165,7 @@ test.describe('renderer context-loss recovery', () => {
     const terms = await page.locator('.term-host .xterm canvas').count();
     test.skip(terms < 3, 'WebGL renderer not active in this Chromium build');
 
-    const before = await tile.screenshot();
+    const before = await ink(page, await tile.screenshot());
     const lost = await page.evaluate(async () => {
       const exts = [
         ...document.querySelectorAll<HTMLCanvasElement>(
@@ -170,6 +193,7 @@ test.describe('renderer context-loss recovery', () => {
     });
     expect(lost).toBeGreaterThanOrEqual(3);
 
-    expect((await tile.screenshot()).equals(before)).toBe(true);
+    const after = await ink(page, await tile.screenshot());
+    expect(Math.abs(after - before) / before).toBeLessThan(0.1);
   });
 });
