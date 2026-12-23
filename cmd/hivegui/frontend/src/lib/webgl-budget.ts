@@ -10,37 +10,63 @@
 // the glyph texture-atlas unbinds, and the shader samples uninitialized
 // texture memory — the tiles fill with solid magenta blocks.
 //
-// We cap ourselves well under the browser limit. The first N tiles get
-// GPU rendering; the rest fall back to xterm's DOM renderer (visually
+// We cap ourselves well under the browser limit. N tiles get GPU
+// rendering, those on screen first; the rest fall back to xterm's DOM renderer (visually
 // identical, just slower) instead of thrashing the GL context pool.
 
 // ponytail: fixed budget below the Chromium/WebView2 simultaneous-context
 // cap (~16). Lower it if magenta still appears on low-end GPUs.
 export const WEBGL_CONTEXT_BUDGET = 8;
 
-let active = 0;
+export interface WebglHolder {
+  // Whether the user can see this tile's terminal right now.
+  webglOnScreen(): boolean;
+  // Free the GL context. The slot is already gone when this is called.
+  dropWebgl(): void;
+}
+
+// Slot holders, least recently shown first.
+const holders = new Set<WebglHolder>();
 
 // Try to reserve a GL context slot. Returns true if the caller may build
 // a WebglAddon, false if the budget is exhausted (caller uses DOM renderer).
-export function acquireWebglSlot(budget = WEBGL_CONTEXT_BUDGET): boolean {
-  if (active >= budget) return false;
-  active++;
+//
+// At the budget, the slot of the tile hidden for longest is taken over.
+// Below it hidden tiles keep theirs, so switching between a few sessions
+// never rebuilds a renderer. A visible tile never loses its slot.
+export function acquireWebglSlot(
+  holder: WebglHolder,
+  budget = WEBGL_CONTEXT_BUDGET,
+): boolean {
+  if (holders.delete(holder)) {
+    holders.add(holder); // most recently shown
+    return true;
+  }
+  if (holders.size >= budget) {
+    for (const h of holders) {
+      if (h.webglOnScreen()) continue;
+      holders.delete(h);
+      h.dropWebgl();
+      break;
+    }
+  }
+  if (holders.size >= budget) return false;
+  holders.add(holder);
   return true;
 }
 
-// Release a previously-acquired slot. Floors at 0 so an over-release
-// (double dispose) can't hand out phantom slots.
-export function releaseWebglSlot(): void {
-  if (active > 0) active--;
+// Release a slot. Safe to call without holding one.
+export function releaseWebglSlot(holder: WebglHolder): void {
+  holders.delete(holder);
 }
 
 export function activeWebglSlots(): number {
-  return active;
+  return holders.size;
 }
 
 // Test-only: reset the module-level counter between cases.
 export function _resetWebglBudget(): void {
-  active = 0;
+  holders.clear();
 }
 
 // Sliding-window loss counter for the context-loss storm guard. A WebGL

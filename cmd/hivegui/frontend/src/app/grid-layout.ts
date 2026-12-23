@@ -68,13 +68,14 @@ export function initGridLayout(injected: GridDeps) {
 export function applySingle(id: string | null) {
   termsHost.classList.add('single');
   termsHost.classList.remove('grid');
-  // Hide everything except the active tile.
-  for (const [sid, st] of termsMap()) {
-    if (sid === id) st.show();
-    else st.hide();
-    st.host.classList.remove('in-grid', 'active');
-  }
+  // Hide everything except the active tile, and do it before showing that
+  // one: it may take over a hidden tile's WebGL slot.
   const st = id ? getTerm(id) : null;
+  for (const other of termsMap().values()) {
+    if (other !== st) other.hide();
+    other.host.classList.remove('in-grid', 'active');
+  }
+  st?.show();
   if (st) st.ensureAttached();
 }
 

@@ -14,26 +14,52 @@ import {
 describe('webgl context budget', () => {
   beforeEach(() => _resetWebglBudget());
 
-  it('grants slots up to the budget, then refuses', () => {
-    expect(acquireWebglSlot(3)).toBe(true);
-    expect(acquireWebglSlot(3)).toBe(true);
-    expect(acquireWebglSlot(3)).toBe(true);
-    expect(acquireWebglSlot(3)).toBe(false); // over budget → DOM renderer
+  function tile(onScreen: boolean) {
+    const t = {
+      onScreen,
+      dropped: 0,
+      webglOnScreen: () => t.onScreen,
+      dropWebgl: () => {
+        t.dropped++;
+      },
+    };
+    return t;
+  }
+
+  it('refuses past the budget while every holder is on screen', () => {
+    const shown = [tile(true), tile(true)];
+    for (const t of shown) expect(acquireWebglSlot(t, 2)).toBe(true);
+    expect(acquireWebglSlot(tile(true), 2)).toBe(false); // DOM renderer
+    expect(shown.map((t) => t.dropped)).toEqual([0, 0]);
+    expect(activeWebglSlots()).toBe(2);
+  });
+
+  it('takes the slot of the tile hidden for longest', () => {
+    const [a, b, c] = [tile(true), tile(false), tile(false)];
+    for (const t of [a, b, c]) acquireWebglSlot(t, 3);
+    acquireWebglSlot(b, 3); // shown again, so c is now the oldest
+    expect(acquireWebglSlot(tile(true), 3)).toBe(true);
+    expect([a.dropped, b.dropped, c.dropped]).toEqual([0, 0, 1]);
     expect(activeWebglSlots()).toBe(3);
   });
 
-  it('release frees a slot for the next tile', () => {
-    acquireWebglSlot(1);
-    expect(acquireWebglSlot(1)).toBe(false);
-    releaseWebglSlot();
-    expect(acquireWebglSlot(1)).toBe(true);
+  it('leaves hidden tiles alone below the budget', () => {
+    const hidden = tile(false);
+    acquireWebglSlot(hidden, 2);
+    acquireWebglSlot(tile(true), 2);
+    expect(hidden.dropped).toBe(0);
   });
 
-  it('over-release floors at 0 (double dispose is safe)', () => {
-    releaseWebglSlot();
-    releaseWebglSlot();
-    expect(activeWebglSlots()).toBe(0);
-    expect(acquireWebglSlot(1)).toBe(true); // still only 1 real slot
+  it('counts a holder once, and a double release is safe', () => {
+    const [a, b] = [tile(true), tile(true)];
+    acquireWebglSlot(a, 2);
+    acquireWebglSlot(a, 2);
+    expect(activeWebglSlots()).toBe(1);
+    acquireWebglSlot(b, 2);
+    releaseWebglSlot(a);
+    releaseWebglSlot(a);
+    expect(activeWebglSlots()).toBe(1);
+    expect(acquireWebglSlot(tile(true), 2)).toBe(true);
   });
 });
 
