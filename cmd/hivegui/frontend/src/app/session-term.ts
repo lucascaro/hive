@@ -1902,6 +1902,29 @@ export function applyXtermTheme() {
   }
 }
 
+// remeasureOnFontLoad re-measures the open terminals when a bundled
+// terminal font arrives. font-display is swap, so a terminal opened before
+// then (the ones restored at launch, or the first use of a preset's font)
+// measured its cells in the fallback font. xterm measures again only when a
+// font option changes, so it would keep that size, and the glyphs it drew,
+// for good.
+export function remeasureOnFontLoad() {
+  // Absent in jsdom.
+  document.fonts?.addEventListener('loadingdone', (e) => {
+    const fontFamily = monoFontFamily();
+    const loaded = e.fontfaces.some((f) =>
+      fontFamily.includes(f.family.replace(/["']/g, '')),
+    );
+    if (!loaded) return;
+    // Change every terminal before changing any back: they share one glyph
+    // atlas per font, and it is only redrawn once none of them uses it.
+    for (const font of [`${fontFamily}, monospace`, fontFamily])
+      for (const st of allTerms())
+        if (st.term?.options) st.term.options.fontFamily = font;
+    for (const st of allTerms()) st._onBodyResize();
+  });
+}
+
 export function applyFontSize() {
   for (const st of allTerms()) {
     // Guarded rather than `st.term.options.fontSize = …`: TermTile's `term`
