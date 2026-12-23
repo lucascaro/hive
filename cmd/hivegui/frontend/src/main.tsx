@@ -91,7 +91,12 @@ import { initKeymapSync, loadKeymap } from './app/keymap-sync.js';
 import { MENU_COMMANDS } from './app/commands.js';
 import { goToSession, initActions } from './app/actions.js';
 import './app/keyboard.js';
-import { ensureTerm, bumpFontSize, resetFontSize } from './app/session-term.js';
+import {
+  ensureTerm,
+  bumpFontSize,
+  remeasureOnFontLoad,
+  resetFontSize,
+} from './app/session-term.js';
 import {
   setActive,
   setFocusedTile,
@@ -155,6 +160,7 @@ termsHost.classList.add('single');
 
 initBanners();
 initView({ ensureTerm, setActive, focusActiveTerm, scrollTrace });
+void remeasureOnFontLoad();
 // Seed the status bar's hint slot. setModeHint is otherwise reached only
 // from switchTo() and setView(), and a boot with zero sessions calls
 // neither — leaving the first-run screen with no shortcuts at all.
