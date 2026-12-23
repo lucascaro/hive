@@ -12,7 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/lucascaro/hive/internal/wire"
@@ -85,7 +88,16 @@ func TestRealReadFailuresAreStillLogged(t *testing.T) {
 		}
 		_ = c.Close()
 	})
-	for _, err := range []error{cut, io.ErrUnexpectedEOF, fmt.Errorf("frame too large")} {
+	// Only the frame header arrives.
+	noPayload := readError(t, func(c, _ net.Conn) {
+		if _, err := c.Write([]byte{1, 0, 0, 0, 9}); err != nil {
+			t.Error(err)
+		}
+		_ = c.Close()
+	})
+	_, _, reset := wire.ReadFrame(io.MultiReader(
+		strings.NewReader("\x01\x00"), iotest.ErrReader(syscall.ECONNRESET)))
+	for _, err := range []error{cut, noPayload, reset, io.ErrUnexpectedEOF, fmt.Errorf("frame too large")} {
 		if isDisconnect(err) {
 			t.Errorf("%v would be hidden", err)
 		}

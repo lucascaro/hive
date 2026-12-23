@@ -16,6 +16,9 @@ import (
 // tab and hook connection ends, so it is not worth a log line. A frame cut
 // off halfway (io.ErrUnexpectedEOF) or a malformed one still is.
 func isDisconnect(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return false
+	}
 	return errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, syscall.ECONNRESET) || isPlatformDisconnect(err)
 }

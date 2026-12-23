@@ -632,10 +632,15 @@ func WriteFrame(w io.Writer, t FrameType, payload []byte) error {
 }
 
 // ReadFrame reads a single framed message from r. Returns ErrFrameTooLarge
-// if the declared length is over the cap.
+// if the declared length is over the cap. A connection that ends between
+// frames returns its own error (io.EOF for a clean close); one that ends
+// inside a frame returns an error that is also io.ErrUnexpectedEOF.
 func ReadFrame(r io.Reader) (FrameType, []byte, error) {
 	var hdr [5]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+	if n, err := io.ReadFull(r, hdr[:]); err != nil {
+		if n > 0 {
+			err = cutOff(err)
+		}
 		return 0, nil, err
 	}
 	n := binary.BigEndian.Uint32(hdr[1:])
@@ -647,7 +652,15 @@ func ReadFrame(r io.Reader) (FrameType, []byte, error) {
 	}
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {
-		return 0, nil, err
+		return 0, nil, cutOff(err)
 	}
 	return FrameType(hdr[0]), payload, nil
+}
+
+// cutOff marks err as having ended a frame partway through.
+func cutOff(err error) error {
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("%w: %w", io.ErrUnexpectedEOF, err)
 }
