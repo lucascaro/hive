@@ -27,16 +27,17 @@ const ATTACH_HISTORY_ROWS = 500;
 // fetch the rest of the session's history (#257). An attach carries only the
 // newest lines, because everything in it is painted on the way in; the daemon
 // keeps far more. Fewer lines than an attach can carry means there is nothing
-// older to fetch.
+// older to fetch. The screen counts too: an attach is rendered at the old
+// window size, so a taller window shows part of the history on screen.
 export function shouldLoadOlder(
-  buf: { type?: string; baseY: number; viewportY: number },
+  buf: { type?: string; length: number; viewportY: number },
   alreadyLoaded: boolean,
 ): boolean {
   return (
     !alreadyLoaded &&
     buf.type === 'normal' &&
     buf.viewportY === 0 &&
-    buf.baseY >= ATTACH_HISTORY_ROWS
+    buf.length >= ATTACH_HISTORY_ROWS
   );
 }
 

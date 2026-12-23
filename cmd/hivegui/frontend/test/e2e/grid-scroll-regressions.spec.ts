@@ -242,7 +242,7 @@ test.describe('#208 grid-mode scroll regressions', () => {
       if (!st) throw new Error('R-drag: no tile for the active session');
       await new Promise<void>((r) => st.term.write('line\r\n'.repeat(500), r));
       st.term.scrollToBottom();
-      st.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      st.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     });
     // Hold well past USER_SCROLL_GRACE_MS (250ms) before the viewport
     // moves. This is the case that needs the pointer-down latch rather
@@ -274,7 +274,7 @@ test.describe('#208 grid-mode scroll regressions', () => {
     // cap-trim drift would read as user-driven.
     expect(
       await page.evaluate(() => {
-        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
         const app = window.__hive_state;
         const st = app?.terms.get(app.activeId ?? '') as
           | SessionTerm

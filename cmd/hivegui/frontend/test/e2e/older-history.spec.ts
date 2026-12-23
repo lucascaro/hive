@@ -73,6 +73,7 @@ test('scrolling to the top loads older history and keeps the place', async ({
   await expect.poll(() => requests(page)).toBe(before + 1);
   const host = page.locator('.term-host.visible');
   await expect(host).toHaveClass(/loading-older/);
+  await expect(host.locator('.term-body')).toHaveCSS('opacity', '0');
   const line = await topLine(page);
   expect(line).toMatch(/^line \d+$/);
 
@@ -100,4 +101,48 @@ test('a short session has nothing older to load', async ({ page }) => {
   await wheelToTop(page);
   await page.waitForTimeout(200);
   expect(await requests(page)).toBe(before);
+});
+
+// An attach is rendered at the size the session last had, so in a taller
+// window part of its 500 lines is on screen and fewer are above it.
+test('loads older history when the window shows part of an attach', async ({
+  page,
+}) => {
+  await boot(page, 505);
+  const before = await requests(page);
+  await wheelToTop(page);
+  await expect.poll(() => requests(page)).toBe(before + 1);
+});
+
+async function dragScrollbarToTop(page: Page) {
+  // Let the click in boot() go stale: the drag has to count by itself.
+  await page.waitForTimeout(600);
+  await page.locator('.term-host.visible .xterm').hover();
+  const box = await page
+    .locator('.term-host.visible .scrollbar.vertical .slider')
+    .boundingBox();
+  if (!box) throw new Error('no scrollbar');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, 0, { steps: 10 });
+  await page.mouse.up();
+}
+
+test('dragging the scrollbar to the top loads older history', async ({
+  page,
+}) => {
+  await boot(page, 560);
+  const before = await requests(page);
+  await dragScrollbarToTop(page);
+  await expect.poll(() => requests(page)).toBe(before + 1);
+});
+
+test('new output does not undo a scrollbar drag', async ({ page }) => {
+  await boot(page, 200);
+  await dragScrollbarToTop(page);
+  expect(await topLine(page)).toBe('line 4800');
+  await page.waitForTimeout(600);
+  await emit(page, 5001, 5020, false);
+  await page.waitForTimeout(200);
+  expect(await topLine(page)).toBe('line 4800');
 });

@@ -715,7 +715,7 @@ describe('scroll-jump: heavy output at scrollback cap', () => {
 });
 
 describe('loading older history (#257)', () => {
-  const atTop = { type: 'normal', baseY: 500, viewportY: 0 };
+  const atTop = { type: 'normal', length: 500, viewportY: 0 };
 
   it('loads once, at the top, when the attach may have left lines out', () => {
     expect(shouldLoadOlder(atTop, false)).toBe(true);
@@ -724,7 +724,7 @@ describe('loading older history (#257)', () => {
   });
 
   it('does not load when there is nothing older', () => {
-    expect(shouldLoadOlder({ ...atTop, baseY: 499 }, false)).toBe(false);
+    expect(shouldLoadOlder({ ...atTop, length: 499 }, false)).toBe(false);
     expect(shouldLoadOlder({ ...atTop, type: 'alternate' }, false)).toBe(false);
   });
 

@@ -17,7 +17,7 @@
 }
 /* Older history is being replayed into the terminal (#257). Not
    visibility: hidden, which would take the keyboard focus away. */
-.term-host.loading-older .term-body { opacity: 0; }
+#terms .term-host.loading-older .term-body { opacity: 0 !important; }
 .term-host.loading-older::after {
   content: "Loading older output…";
   position: absolute;

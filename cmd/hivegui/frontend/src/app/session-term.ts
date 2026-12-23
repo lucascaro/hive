@@ -296,7 +296,7 @@ export class SessionTerm {
   _lastViewportY = 0;
   _repinning = false;
   _pointerDown = false;
-  _onWindowMouseUp: (() => void) | null = null;
+  _onWindowPointerUp: (() => void) | null = null;
 
   // The directory a relative path in this session's output resolves
   // against: the worktree, falling back to the project cwd. Read per
@@ -917,8 +917,11 @@ export class SessionTerm {
     // USER_SCROLL_GRACE_MS mid-drag. onScroll refreshes the stamp while
     // this is set.
     this._pointerDown = false;
+    //
+    // Pointer events, not mouse events: xterm's scrollbar cancels its
+    // pointerdown, which suppresses the mouse events of the whole drag.
     this.body.addEventListener(
-      'mousedown',
+      'pointerdown',
       () => {
         this._pointerDown = true;
         this._lastUserScrollTs = nowMs();
@@ -928,12 +931,15 @@ export class SessionTerm {
     // Listen for the release on `window`: a drag that leaves the tile (or
     // the window) releases outside `body`, and a stuck flag would make
     // every later drift look user-driven.
-    this._onWindowMouseUp = () => {
+    this._onWindowPointerUp = () => {
       if (!this._pointerDown) return;
       this._pointerDown = false;
       this._lastUserScrollTs = nowMs();
+      // A scrollbar drag that ended at the top; onScroll skipped it.
+      this._maybeLoadOlder();
     };
-    window.addEventListener('mouseup', this._onWindowMouseUp, true);
+    window.addEventListener('pointerup', this._onWindowPointerUp, true);
+    window.addEventListener('pointercancel', this._onWindowPointerUp, true);
 
     // Keyboard scrollback (Shift+PageUp/Down, Shift+Home/End) is user
     // intent too. xterm handles these internally; we only timestamp them
@@ -1737,9 +1743,14 @@ export class SessionTerm {
     if (this._onVisibility) {
       document.removeEventListener('visibilitychange', this._onVisibility);
     }
-    if (this._onWindowMouseUp) {
-      window.removeEventListener('mouseup', this._onWindowMouseUp, true);
-      this._onWindowMouseUp = null;
+    if (this._onWindowPointerUp) {
+      window.removeEventListener('pointerup', this._onWindowPointerUp, true);
+      window.removeEventListener(
+        'pointercancel',
+        this._onWindowPointerUp,
+        true,
+      );
+      this._onWindowPointerUp = null;
     }
     // Release the GL context proactively so a many-tile session doesn't
     // sit on it until GC and push another tile over the browser cap.
