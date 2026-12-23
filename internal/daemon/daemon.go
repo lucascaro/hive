@@ -1496,7 +1496,7 @@ func (d *Daemon) serveControl(ctx context.Context, conn net.Conn, hello wire.Hel
 		}
 		ft, payload, err := wire.ReadFrame(conn)
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
+			if !isDisconnect(err) {
 				log.Printf("hived: control read: %v", err)
 			}
 			return
@@ -2801,7 +2801,7 @@ func (d *Daemon) serveAttach(conn net.Conn, sessionID string, tag *pluginTag) {
 	for {
 		ft, payload, err := wire.ReadFrame(conn)
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
+			if !isDisconnect(err) {
 				log.Printf("hived: attach read: %v", err)
 			}
 			return
