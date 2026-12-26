@@ -51,6 +51,7 @@ import { openLauncher, initLauncher } from './app/modals/launcher.js';
 import { initProjectEditor } from './app/modals/project-editor.js';
 import { initCommandPalette } from './app/modals/command-palette.js';
 import { initSettings, initThemeWatch } from './app/modals/settings.js';
+import { initSnow } from './app/snow.js';
 import { initWorktrees } from './app/modals/worktrees.js';
 import { initWorkflows } from './app/workflows.js';
 import { initQuickIdea } from './app/modals/quick-idea.js';
@@ -188,6 +189,7 @@ wireDaemonEvents({
 });
 
 initThemeWatch();
+initSnow();
 
 // ---------- the React root ----------
 //
