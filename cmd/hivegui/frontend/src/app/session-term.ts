@@ -42,7 +42,7 @@ import {
   isFileLinkTarget,
   openFileLink,
 } from './file-link-provider.js';
-import { createHardWrappedUrlProvider } from './hard-wrap.js';
+import { createHardWrappedUrlProvider, trackWidths } from './hard-wrap.js';
 import { isFileUri, parseFileUri } from '../lib/file-links.js';
 import { resolveSessionCwd } from './selectors.js';
 import { isAcpSession, type AttachOutcome, type SessionInfo } from './state.js';
@@ -501,6 +501,7 @@ export class SessionTerm {
       const openUrl = (uri: string) => {
         if (uri) OpenURL(uri).catch(reportFailure('open link'));
       };
+      trackWidths(this.term);
       // Before the addon, so a URL the program broke across rows wins
       // over the addon's link to its first fragment.
       this.term.registerLinkProvider(

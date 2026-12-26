@@ -35,6 +35,7 @@ import {
   appendRow,
   breaksWithin,
   type CellText,
+  joinedRange,
   MAX_LOGICAL_CHARS,
   MAX_WRAP_ROWS,
   rangeFor,
@@ -135,33 +136,64 @@ interface Located extends PathCandidate {
   range: IBufferRange;
 }
 
-function locate(from: CellText, c: PathCandidate): Located[] {
-  const range = rangeFor(from, c.start, c.end);
-  return range ? [{ ...c, range }] : [];
-}
-
 function overlaps(a: IBufferRange, b: IBufferRange): boolean {
   const before = (p: IBufferCellPosition, q: IBufferCellPosition) =>
     p.y < q.y || (p.y === q.y && p.x < q.x);
   return !before(a.end, b.start) && !before(b.end, a.start);
 }
 
-// Every path the hovered line may hold. Paths the program itself broke
-// across rows come first: a fragment of one can name a real file too
+// Go stats at most 64 candidates per call (maxResolveCandidates), and
+// the line's own paths need their share.
+const MAX_JOINED = 20;
+
+// The paths that cross a row break the program made. A row that merely
+// ends at the edge looks like a cut one, so every run of consecutive
+// rows is tried, longest first, and the existence check picks.
+function joinedCandidates(
+  term: Terminal,
+  bufferLineNumber: number,
+  mode: 'path' | 'loose',
+): Located[] {
+  const out: Located[] = [];
+  for (const joined of readJoinedRows(term, bufferLineNumber, mode)) {
+    const edges = [0, ...joined.breaks.map((b) => b.at), joined.text.length];
+    for (let span = edges.length - 1; span >= 2; span--) {
+      for (let i = 0; i + span < edges.length; i++) {
+        const text = joined.text.slice(edges[i], edges[i + span]);
+        for (const c of findPathCandidates(text)) {
+          const start = c.start + edges[i];
+          const end = c.end + edges[i];
+          if (!breaksWithin(joined, start, end).length) continue;
+          if (out.some((o) => o.path === c.path)) continue;
+          const range = joinedRange(joined, start, end, bufferLineNumber);
+          if (range) out.push({ ...c, range });
+          if (out.length >= MAX_JOINED) return out;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Every path the hovered line may hold, best answer first.
+//
+// Paths cut at the edge lead: a fragment of one can name a real file too
 // (its parent directory, say), and the whole path is the better answer.
+// Rows joined without that evidence come last, so they count only where
+// no fragment is a file. They cover cuts at a width nobody recorded,
+// such as output from before the GUI started.
 function candidatesOn(term: Terminal, bufferLineNumber: number): Located[] {
-  const joined = readJoinedRows(term, bufferLineNumber);
+  const cut = joinedCandidates(term, bufferLineNumber, 'path');
+  const loose = joinedCandidates(term, bufferLineNumber, 'loose').filter(
+    (c) => !cut.some((o) => o.path === c.path),
+  );
+  const plain: Located[] = [];
   const logical = readLogicalLine(term, bufferLineNumber);
-  return [
-    ...(joined
-      ? findPathCandidates(joined.text)
-          .filter((c) => breaksWithin(joined, c.start, c.end).length > 0)
-          .flatMap((c) => locate(joined, c))
-      : []),
-    ...(logical
-      ? findPathCandidates(logical.text).flatMap((c) => locate(logical, c))
-      : []),
-  ];
+  for (const c of logical ? findPathCandidates(logical.text) : []) {
+    const range = logical && rangeFor(logical, c.start, c.end);
+    if (range) plain.push({ ...c, range });
+  }
+  return [...cut, ...plain, ...loose];
 }
 
 /**
