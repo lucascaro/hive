@@ -4,6 +4,9 @@
 
 import { test, expect, type Page } from '@playwright/test';
 
+// Start from a fresh install, not the suite's stored 'off'.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 async function boot(page: Page, snow?: string, theme = 'hive-dark') {
@@ -36,9 +39,14 @@ const drawn = (page: Page) =>
   });
 
 test.describe('festive snow', () => {
-  test('is off until picked, then applies at once and is remembered', async ({
-    page,
-  }) => {
+  test('is on for the holidays without being asked for', async ({ page }) => {
+    await page.clock.install({ time: new Date(2026, 11, 25, 12) });
+    await boot(page);
+    await expect(page.locator('.snow')).toHaveCount(1);
+  });
+
+  test('applies a choice at once and remembers it', async ({ page }) => {
+    await page.clock.install({ time: new Date(2026, 6, 1, 12) });
     await boot(page);
     await expect(page.locator('.snow')).toHaveCount(0);
 
@@ -79,7 +87,7 @@ test.describe('festive snow', () => {
 
   test('starts by itself when the holidays begin', async ({ page }) => {
     await page.clock.install({ time: new Date(2026, 10, 30, 23, 55) });
-    await boot(page, 'holidays');
+    await boot(page);
     await expect(page.locator('.snow')).toHaveCount(0);
     await page.clock.fastForward('10:00');
     await expect(page.locator('.snow')).toHaveCount(1);

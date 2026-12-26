@@ -9,18 +9,19 @@ const store = (v: string | null) =>
   ({ getItem: () => v }) as unknown as Storage;
 
 describe('readSnow', () => {
-  it('is off when unset, unknown or unreadable', () => {
-    expect(readSnow(store(null))).toBe('off');
-    expect(readSnow(store('blizzard'))).toBe('off');
+  it('follows the holidays when unset, unknown or unreadable', () => {
+    expect(readSnow(store(null))).toBe('holidays');
+    expect(readSnow(store('blizzard'))).toBe('holidays');
     const denied = {
       getItem: () => {
         throw new Error('denied');
       },
     } as unknown as Storage;
-    expect(readSnow(denied)).toBe('off');
+    expect(readSnow(denied)).toBe('holidays');
   });
 
   it('reads back each choice', () => {
+    expect(readSnow(store('off'))).toBe('off');
     expect(readSnow(store('holidays'))).toBe('holidays');
     expect(readSnow(store('always'))).toBe('always');
   });

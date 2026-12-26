@@ -7,14 +7,15 @@
 export type SnowPref = 'off' | 'holidays' | 'always';
 
 export const SNOW_KEY = 'hive.snow';
-// Off: it is an animation over the terminals, so it is asked for.
-export const DEFAULT_SNOW: SnowPref = 'off';
+// The browser tests store 'off' (playwright.config.js), so they do not
+// change with the season.
+export const DEFAULT_SNOW: SnowPref = 'holidays';
 
 // Order is the order the picker shows them.
 export const SNOW_PREFS: readonly { id: SnowPref; label: string }[] = [
-  { id: 'off', label: 'Off' },
   { id: 'holidays', label: 'During the holidays (Dec 1 – Jan 6)' },
-  { id: 'always', label: 'All year' },
+  { id: 'always', label: 'Always on' },
+  { id: 'off', label: 'Always off' },
 ];
 
 const VALID = new Set<string>(SNOW_PREFS.map((p) => p.id));

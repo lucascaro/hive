@@ -35,6 +35,16 @@ export default defineConfig({
     baseURL: 'http://localhost:5175',
     actionTimeout: 10000,
     trace: 'retain-on-failure',
+    // Festive snow is on by default in December; keep runs the same all year.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: 'http://localhost:5175',
+          localStorage: [{ name: 'hive.snow', value: 'off' }],
+        },
+      ],
+    },
   },
   webServer: {
     command: 'VITE_WAILS_REAL=1 VITE_PORT=5175 ./node_modules/.bin/vite',
