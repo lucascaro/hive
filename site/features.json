@@ -1,5 +1,11 @@
 [
   {
+    "title": "Festive snow",
+    "blurb": "Snow drifts behind your terminals over the holidays; keep it on all year or turn it off under Settings › Appearance.",
+    "status": "shipped",
+    "since": "Unreleased"
+  },
+  {
     "title": "Pick your own grid",
     "blurb": "⌘-click (Ctrl-click on Windows and Linux) sessions in the sidebar to tile just those, across projects, then ⌘-click (Ctrl-click) more to add or remove tiles; a plain click leaves the grid.",
     "status": "shipped",

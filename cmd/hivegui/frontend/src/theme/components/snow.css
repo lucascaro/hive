@@ -1,0 +1,18 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Lucas Caro
+ * See LICENSE and ADDITIONAL-TERMS.md.
+ */
+
+/* Festive snow (app/snow.ts), one canvas per .term-body, which clips it.
+   Above the terminal and the ACP transcript (z-index 3), below the find
+   box and the tile overlays (5 and up). The blend is what puts the flakes
+   "behind" the text; see app/snow.ts. */
+.snow {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  mix-blend-mode: lighten;
+}
+.snow.on-light { mix-blend-mode: darken; }

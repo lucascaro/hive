@@ -53,6 +53,8 @@ export async function prepare(page: Page, platform: Platform) {
         sessionStorage.removeItem('hive.sweep.keep');
       } else {
         localStorage.clear();
+        // As playwright.config.js: no seasonal snow in the sweeps.
+        localStorage.setItem('hive.snow', 'off');
         sessionStorage.clear();
       }
     } catch {

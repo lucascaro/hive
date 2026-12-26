@@ -97,6 +97,13 @@ import {
   readDensity,
   type Density,
 } from '../../theme/density.js';
+import {
+  SNOW_KEY,
+  SNOW_PREFS,
+  readSnow,
+  type SnowPref,
+} from '../../theme/snow-pref.js';
+import { setSnow } from '../../app/snow.js';
 import { applyUpdateAndRestart } from '../../app/banners.js';
 import { applyXtermTheme } from '../../app/session-term.js';
 import {
@@ -296,6 +303,7 @@ function SettingsDialog({ root }: { root: HTMLElement }): ReactNode {
   const [theme, setTheme] = useState<ThemeName>(() => readTheme());
   const [pair, setPair] = useState<SystemPair>(() => readPair());
   const [density, setDensity] = useState<Density>(() => readDensity());
+  const [snow, setSnowPref] = useState<SnowPref>(() => readSnow());
   // Applies on change, like density: it is a view preference, not a draft.
   const gridSelectMode = useAppStore((s) => s.gridSelectMode);
   const projectGridKey = useShortcutLabel('toggle-project-grid');
@@ -586,6 +594,16 @@ function SettingsDialog({ root }: { root: HTMLElement }): ReactNode {
     applyDensity(d);
     try {
       localStorage.setItem(DENSITY_KEY, d);
+    } catch {
+      // Denied storage: applied for this session, not remembered.
+    }
+  }
+
+  function selectSnow(p: SnowPref) {
+    setSnowPref(p);
+    setSnow(p);
+    try {
+      localStorage.setItem(SNOW_KEY, p);
     } catch {
       // Denied storage: applied for this session, not remembered.
     }
@@ -1347,6 +1365,27 @@ function SettingsDialog({ root }: { root: HTMLElement }): ReactNode {
             ))}
           </select>
         </label>
+        <label className="hv-field">
+          <span className="hv-field__label">Festive snow</span>
+          <select
+            id="settings-snow"
+            className="hv-input"
+            aria-label="Festive snow"
+            aria-describedby="settings-snow-hint"
+            value={snow}
+            onChange={(e) => selectSnow(e.target.value as SnowPref)}
+          >
+            {SNOW_PREFS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p id="settings-snow-hint" className="settings-hint">
+          Snow drifts behind your text while Hive is the window in front. It
+          stays off if your system is set to reduce motion.
+        </p>
         <label className="settings-check">
           <input
             id="settings-grid-select-auto"

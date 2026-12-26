@@ -24,6 +24,16 @@ export default defineConfig({
     baseURL: 'http://localhost:5174',
     actionTimeout: 5000,
     trace: 'retain-on-failure',
+    // Festive snow is on by default in December; keep runs the same all year.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: 'http://localhost:5174',
+          localStorage: [{ name: 'hive.snow', value: 'off' }],
+        },
+      ],
+    },
   },
   webServer: {
     // env vars via `env` (not shell prefix) so this also starts on Windows.
