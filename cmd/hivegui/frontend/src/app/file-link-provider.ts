@@ -142,8 +142,7 @@ function overlaps(a: IBufferRange, b: IBufferRange): boolean {
   return !before(a.end, b.start) && !before(b.end, a.start);
 }
 
-// Go stats at most 64 candidates per call (maxResolveCandidates), and
-// the line's own paths need their share.
+// Bounds the extra stats one hover costs.
 const MAX_JOINED = 20;
 
 // The paths that cross a row break the program made. A row that merely
@@ -175,14 +174,20 @@ function joinedCandidates(
   return out;
 }
 
-// Every path the hovered line may hold, best answer first.
+// Every path the hovered line may hold, and the order to prefer them in.
 //
 // Paths cut at the edge lead: a fragment of one can name a real file too
 // (its parent directory, say), and the whole path is the better answer.
 // Rows joined without that evidence come last, so they count only where
 // no fragment is a file. They cover cuts at a width nobody recorded,
 // such as output from before the GUI started.
-function candidatesOn(term: Terminal, bufferLineNumber: number): Located[] {
+//
+// The line's own paths are still asked about first: Go answers only the
+// first 64 of a call, and a guess must not cost a certain one its place.
+function candidatesOn(
+  term: Terminal,
+  bufferLineNumber: number,
+): { ask: Located[]; prefer: Located[] } {
   const cut = joinedCandidates(term, bufferLineNumber, 'path');
   const loose = joinedCandidates(term, bufferLineNumber, 'loose').filter(
     (c) => !cut.some((o) => o.path === c.path),
@@ -193,7 +198,10 @@ function candidatesOn(term: Terminal, bufferLineNumber: number): Located[] {
     const range = logical && rangeFor(logical, c.start, c.end);
     if (range) plain.push({ ...c, range });
   }
-  return [...cut, ...plain, ...loose];
+  return {
+    ask: [...plain, ...cut, ...loose],
+    prefer: [...cut, ...plain, ...loose],
+  };
 }
 
 /**
@@ -244,8 +252,8 @@ export function createFileLinkProvider(
   return {
     provideLinks(bufferLineNumber, callback) {
       const baseDir = getBaseDir();
-      const candidates = candidatesOn(term, bufferLineNumber);
-      if (candidates.length === 0) {
+      const { ask, prefer } = candidatesOn(term, bufferLineNumber);
+      if (ask.length === 0) {
         callback(undefined);
         return;
       }
@@ -254,12 +262,13 @@ export function createFileLinkProvider(
       // that check is the whole underline rule (spec criterion 1).
       resolveCached(
         baseDir,
-        candidates.map((c) => c.path),
+        ask.map((c) => c.path),
       )
         .then((resolved) => {
           const links: HiveFileLink[] = [];
-          candidates.forEach((c, i) => {
-            if (!resolved[i]) return;
+          const found = new Set(ask.filter((_, i) => resolved[i]));
+          prefer.forEach((c) => {
+            if (!found.has(c)) return;
             if (links.some((l) => overlaps(l.range, c.range))) return;
             links.push({
               hiveFile: true,

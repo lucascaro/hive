@@ -331,6 +331,18 @@ export function readJoinedRows(
   return out;
 }
 
+// Columns text[start, end) takes on screen. Characters sharing a cell
+// count once and a wide glyph twice.
+function columnsOf(from: CellText, start: number, end: number): number {
+  let columns = 0;
+  for (let i = start; i < end; i++) {
+    const cell = from.cells[i];
+    const next = from.cells[i + 1];
+    columns += next && next.y === cell.y ? next.x - cell.x : 1;
+  }
+  return columns;
+}
+
 /** The program's row breaks that fall inside text[start, end). */
 export function breaksWithin(
   joined: JoinedRows,
@@ -401,7 +413,8 @@ export function createHardWrappedUrlProvider(
           // down whole and cuts only one that does not. A URL that would
           // have fit just happened to end at the edge, and what follows
           // is the next word.
-          if (!breaks.length || breaks.some((b) => uri.length <= b.room)) {
+          const width = columnsOf(joined, start, end);
+          if (!breaks.length || breaks.some((b) => width <= b.room)) {
             continue;
           }
           const range = joinedRange(joined, start, end, bufferLineNumber);

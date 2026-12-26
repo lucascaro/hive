@@ -18,6 +18,7 @@ vi.mock('../../src/bridge.js', () => ({
 }));
 vi.mock('../../src/app/dom.js', () => ({ reportFailure: () => () => {} }));
 
+import { ResolveFilePaths } from '../../src/bridge.js';
 import { createFileLinkProvider } from '../../src/app/file-link-provider.js';
 import {
   createHardWrappedUrlProvider,
@@ -123,7 +124,21 @@ describe('URLs broken by the program', () => {
   });
 });
 
+it('measures a URL in columns, not characters', async () => {
+  // 20 columns of ASCII and 36 wide glyphs: 56 characters, 92 columns.
+  const url = `https://example.com/${'日'.repeat(36)}`;
+  const term = await screen([url.slice(0, 50), url.slice(50)]);
+  expect((await urls(term, 1)).map((l) => l.text)).toEqual([url]);
+});
+
 describe('paths broken by the program', () => {
+  it("asks about the line's own paths before any joined one", async () => {
+    await paths(await screen(PATH_ROWS), 1);
+    const asked = vi.mocked(ResolveFilePaths).mock.lastCall?.[1];
+    expect(asked?.[0]).toBe(PATH.slice(0, PATH.lastIndexOf('/')));
+    expect(asked).toContain(PATH);
+  });
+
   it.each([1, 2])('links the whole path from row %i', async (row) => {
     files.add(PATH);
     const links = await paths(await screen(PATH_ROWS), row);
