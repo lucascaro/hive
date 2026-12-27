@@ -312,6 +312,12 @@ test('the worktree glyph on a session opens the browser', async ({ page }) => {
   const row = `#projects li.hv-session-row[data-sid="${id}"]`;
   const glyph = page.locator(`${row} .hv-session-row__worktree`);
   await expect(glyph).toBeVisible();
+  // A new session's terminal takes the focus a moment after its row
+  // appears. Let it land, or on a slow machine it takes the focus back
+  // from the glyph below.
+  await expect(
+    page.locator(`[data-sid="${id}"] .xterm-helper-textarea`),
+  ).toBeFocused();
 
   // Visible at rest AND still the thing under the cursor once the row is
   // hovered — the state in which a click actually happens.
