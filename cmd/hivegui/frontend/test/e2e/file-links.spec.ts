@@ -290,6 +290,51 @@ test.describe('spec 449 file links', () => {
     ]);
   });
 
+  // Agents wrap their own output: they cut a long word at the edge, move
+  // down and indent the rest, so xterm never marks the row as wrapped.
+  // Real pointer clicks on the SECOND row, because which provider wins
+  // the cell is part of what is under test.
+  test('a URL and a path broken across rows by the program open whole', async ({
+    page,
+  }) => {
+    const cols = await page.evaluate(() => {
+      const app = window.__hive_state;
+      const st = app?.terms.get(app.activeId ?? '') as SessionTerm | undefined;
+      return st?.term.cols ?? 0;
+    });
+    const url = `https://example.com/${'a'.repeat(cols)}/end`;
+    const path = `/tmp/${'b'.repeat(cols)}/report.md`;
+    await page.evaluate((p) => {
+      window.__hive.resetOpenUrl?.();
+      window.__hive.setMockFiles?.([p]);
+    }, path);
+    const click = async (row: number, ctrl: boolean) => {
+      const at = await cellCenter(page, row, 5);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.move(at.x + 1, at.y);
+      if (ctrl) await page.keyboard.down('Control');
+      await page.waitForTimeout(100);
+      await page.mouse.click(at.x + 1, at.y);
+      if (ctrl) await page.keyboard.up('Control');
+    };
+    const broken = (s: string) =>
+      `  ${s.slice(0, cols - 3)} \r\n  ${s.slice(cols - 3)} and more`;
+
+    await writeLine(page, broken(url));
+    const row = await cursorRow(page);
+    await click(row, false);
+    await click(row - 1, false);
+    await expect
+      .poll(async () => page.evaluate(() => window.__hive.openedUrls?.() ?? []))
+      .toEqual([url, url]);
+
+    await writeLine(page, broken(path));
+    await click(await cursorRow(page), true);
+    await expect
+      .poll(async () => (await openCalls(page)).map((c) => c.path))
+      .toEqual([path]);
+  });
+
   test('a failed open is reported in the status bar', async ({ page }) => {
     await writeLine(page, 'edited src/foo.ts');
     const row = await page.evaluate(() => {

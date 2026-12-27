@@ -15,11 +15,32 @@
 //     what a click in a terminal has always done.
 //   - Shift picks the editor over the OS default handler.
 
-import type { IBufferLine, ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+import type {
+  IBufferCellPosition,
+  IBufferLine,
+  IBufferRange,
+  ILink,
+  ILinkProvider,
+  Terminal,
+} from '@xterm/xterm';
 import { OpenFile, ResolveFilePaths } from '../bridge.js';
-import { findPathCandidates, isFileUri } from '../lib/file-links.js';
+import {
+  findPathCandidates,
+  isFileUri,
+  type PathCandidate,
+} from '../lib/file-links.js';
 import { cmdOrCtrl } from '../lib/platform.js';
 import { reportFailure } from './dom.js';
+import {
+  appendRow,
+  breaksWithin,
+  type CellText,
+  joinedRange,
+  MAX_LOGICAL_CHARS,
+  MAX_WRAP_ROWS,
+  rangeFor,
+  readJoinedRows,
+} from './hard-wrap.js';
 
 // A link this provider created. session-term.ts's mouse-protocol
 // workaround checks for this flag before swallowing a click: URL links
@@ -77,36 +98,12 @@ export function openFileLink(
   return true;
 }
 
-// A logical line and the buffer rows it spans. xterm wraps a long line
-// across rows, and a path is exactly the kind of long token that gets
-// split, so provideLinks has to reassemble the logical line and map
-// string offsets back to (x, y) cells.
-interface LogicalLine {
-  text: string;
-  /**
-   * Cell position of each character of `text`, same length as `text`.
-   *
-   * A cell is not a character: a CJK glyph or an emoji occupies two
-   * columns, a combining mark adds a character to the same cell, and a
-   * wrapped row restarts at column 1. Deriving (x, y) from the string
-   * offset arithmetically — offset % cols — is therefore right only for
-   * pure-ASCII lines, and lands the underline on the wrong cells for
-   * everything else.
-   */
-  cells: { x: number; y: number }[];
-}
-
-// Bounds on one reassembly. A logical line is walked cell by cell, so
-// an agent printing a megabyte without a newline would otherwise be
-// walked in full on every hovered row. Past these the line is not
-// plausibly a path any more; give up rather than burn the frame.
-const MAX_WRAP_ROWS = 64;
-const MAX_LOGICAL_CHARS = 8192;
-
+// xterm wraps a long line across rows, and a path is exactly the kind
+// of long token that gets split, so reassemble the logical line.
 function readLogicalLine(
   term: Terminal,
   bufferLineNumber: number,
-): LogicalLine | null {
+): CellText | null {
   const buf = term.buffer.active;
   // xterm hands provideLinks a 1-based line number.
   const lineAt = (y: number): IBufferLine | undefined => buf.getLine(y);
@@ -122,42 +119,89 @@ function readLogicalLine(
   walked = 0;
   while (lineAt(last + 1)?.isWrapped && walked++ < MAX_WRAP_ROWS) last++;
 
-  let text = '';
-  const cells: { x: number; y: number }[] = [];
-  const cell = buf.getNullCell();
+  const out: CellText = { text: '', cells: [] };
   for (let y = first; y <= last; y++) {
     const line = lineAt(y);
     if (!line) break;
-    for (let x = 0; x < line.length; x++) {
-      if (!line.getCell(x, cell)) continue;
-      const width = cell.getWidth();
-      // Width 0 is the trailing half of a wide glyph: it holds no
-      // characters of its own and must not shift the mapping.
-      if (width === 0) continue;
-      const chars = cell.getChars() || ' ';
-      // One entry per UTF-16 code unit, not per code point: the offsets
-      // findPathCandidates returns come from String.matchAll and index
-      // `text` in UTF-16 units. An astral-plane glyph (😀) is one code
-      // point but two units, so iterating code points here would leave
-      // cells shorter than text and shift every later link's range.
-      for (let k = 0; k < chars.length; k++) {
-        text += chars[k];
-        // xterm's buffer ranges are 1-based in both axes.
-        cells.push({ x: x + 1, y: y + 1 });
-      }
-    }
-    if (text.length > MAX_LOGICAL_CHARS) return null;
+    appendRow(term, line, y, out);
+    // An agent printing a megabyte without a newline would otherwise be
+    // walked in full on every hovered row. Past this the line is not
+    // plausibly a path any more; give up rather than burn the frame.
+    if (out.text.length > MAX_LOGICAL_CHARS) return null;
   }
-  return { text, cells };
+  return out;
 }
 
-function rangeFor(logical: LogicalLine, start: number, end: number) {
-  const { cells } = logical;
-  const first = cells[start];
-  // end is exclusive in the candidate, inclusive in xterm's range.
-  const lastCell = cells[Math.min(end, cells.length) - 1];
-  if (!first || !lastCell) return null;
-  return { start: first, end: lastCell };
+interface Located extends PathCandidate {
+  range: IBufferRange;
+}
+
+function overlaps(a: IBufferRange, b: IBufferRange): boolean {
+  const before = (p: IBufferCellPosition, q: IBufferCellPosition) =>
+    p.y < q.y || (p.y === q.y && p.x < q.x);
+  return !before(a.end, b.start) && !before(b.end, a.start);
+}
+
+// Bounds the extra stats one hover costs.
+const MAX_JOINED = 20;
+
+// The paths that cross a row break the program made. A row that merely
+// ends at the edge looks like a cut one, so every run of consecutive
+// rows is tried, longest first, and the existence check picks.
+function joinedCandidates(
+  term: Terminal,
+  bufferLineNumber: number,
+  mode: 'path' | 'loose',
+): Located[] {
+  const out: Located[] = [];
+  for (const joined of readJoinedRows(term, bufferLineNumber, mode)) {
+    const edges = [0, ...joined.breaks.map((b) => b.at), joined.text.length];
+    for (let span = edges.length - 1; span >= 2; span--) {
+      for (let i = 0; i + span < edges.length; i++) {
+        const text = joined.text.slice(edges[i], edges[i + span]);
+        for (const c of findPathCandidates(text)) {
+          const start = c.start + edges[i];
+          const end = c.end + edges[i];
+          if (!breaksWithin(joined, start, end).length) continue;
+          if (out.some((o) => o.path === c.path)) continue;
+          const range = joinedRange(joined, start, end, bufferLineNumber);
+          if (range) out.push({ ...c, range });
+          if (out.length >= MAX_JOINED) return out;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Every path the hovered line may hold, and the order to prefer them in.
+//
+// Paths cut at the edge lead: a fragment of one can name a real file too
+// (its parent directory, say), and the whole path is the better answer.
+// Rows joined without that evidence come last, so they count only where
+// no fragment is a file. They cover cuts at a width nobody recorded,
+// such as output from before the GUI started.
+//
+// The line's own paths are still asked about first: Go answers only the
+// first 64 of a call, and a guess must not cost a certain one its place.
+function candidatesOn(
+  term: Terminal,
+  bufferLineNumber: number,
+): { ask: Located[]; prefer: Located[] } {
+  const cut = joinedCandidates(term, bufferLineNumber, 'path');
+  const loose = joinedCandidates(term, bufferLineNumber, 'loose').filter(
+    (c) => !cut.some((o) => o.path === c.path),
+  );
+  const plain: Located[] = [];
+  const logical = readLogicalLine(term, bufferLineNumber);
+  for (const c of logical ? findPathCandidates(logical.text) : []) {
+    const range = logical && rangeFor(logical, c.start, c.end);
+    if (range) plain.push({ ...c, range });
+  }
+  return {
+    ask: [...plain, ...cut, ...loose],
+    prefer: [...cut, ...plain, ...loose],
+  };
 }
 
 /**
@@ -208,13 +252,8 @@ export function createFileLinkProvider(
   return {
     provideLinks(bufferLineNumber, callback) {
       const baseDir = getBaseDir();
-      const logical = readLogicalLine(term, bufferLineNumber);
-      if (!logical || !logical.text.trim()) {
-        callback(undefined);
-        return;
-      }
-      const candidates = findPathCandidates(logical.text);
-      if (candidates.length === 0) {
+      const { ask, prefer } = candidatesOn(term, bufferLineNumber);
+      if (ask.length === 0) {
         callback(undefined);
         return;
       }
@@ -223,18 +262,18 @@ export function createFileLinkProvider(
       // that check is the whole underline rule (spec criterion 1).
       resolveCached(
         baseDir,
-        candidates.map((c) => c.path),
+        ask.map((c) => c.path),
       )
         .then((resolved) => {
           const links: HiveFileLink[] = [];
-          candidates.forEach((c, i) => {
-            if (!resolved[i]) return;
-            const range = rangeFor(logical, c.start, c.end);
-            if (!range) return;
+          const found = new Set(ask.filter((_, i) => resolved[i]));
+          prefer.forEach((c) => {
+            if (!found.has(c)) return;
+            if (links.some((l) => overlaps(l.range, c.range))) return;
             links.push({
               hiveFile: true,
               text: c.path,
-              range,
+              range: c.range,
               // Underline on hover, but keep the I-beam: the hand
               // cursor promises a plain click does something, and for
               // a file link a plain click deliberately does nothing
